@@ -837,22 +837,6 @@
       "confirmClearTitle": "Confirm Clear Token",
       "confirmClearDesc": "Clearing immediately invalidates the current admin token. Continue?"
     },
-    "llmSync": {
-      "title": "Channel Sync",
-      "syncInterval": {
-        "label": "Auto Sync Interval (hours)",
-        "placeholder": "Enter interval in hours"
-      },
-      "manualSync": {
-        "label": "Manual Channel Sync",
-        "button": "Sync Now",
-        "syncing": "Syncing..."
-      },
-      "lastSync": "Last Sync",
-      "neverSynced": "Never synced",
-      "syncSuccess": "Channel synced successfully",
-      "syncFailed": "Failed to sync channel"
-    },
     "account": {
       "title": "Account Settings",
       "save": "Save",
@@ -1032,7 +1016,7 @@
       },
       "system": {
         "label": "System",
-        "description": "Proxies, cross-origin access, sync, and statistics"
+        "description": "Proxies, cross-origin access, and statistics"
       },
       "logs": {
         "label": "Logs & backup",
@@ -1901,7 +1885,7 @@
       "typeCustomOpenAIChat": "Custom",
       "typeCustomOpenAIChatHint": "Enter the full chat URL (sent as-is); set full URLs in the matching fields for embeddings, images, or video.",
       "typeSystemOne": "SystemOne (Jev)",
-      "typeSystemOneHint": "Enter the base URL. Models do not sync automatically. Refresh the list or enter names manually.",
+      "typeSystemOneHint": "Enter the base URL. Refresh the list or enter names manually.",
       "typeSystemOneRefreshHint": "Refreshing only updates the candidate list. If it is unavailable, enter model names manually.",
       "typeOpenAIDecisions": "OpenAI Decisions",
       "typeOpenAIDecisionsHint": "Enter the base URL. This channel handles audit decisions, not chat.",
@@ -1909,10 +1893,6 @@
       "typeOpenAIModerationHint": "Enter the base URL. This channel handles content moderation, not chat.",
       "openaiChatPath": "Chat endpoint path",
       "openaiModelsPath": "Models endpoint path",
-      "autoSync": "Auto Sync",
-      "autoSyncHint": "Refresh the list on save and on schedule. Enable new models manually before using them in plans.",
-      "autoSyncManualOnlyBadge": "Manual only",
-      "autoSyncDisabledHint": "No scheduled sync; refresh manually or enter model names.",
       "autoGroup": "Model-pool fill",
       "autoGroupNone": "Do not auto add",
       "autoGroupFuzzy": "Smart (recommended)",

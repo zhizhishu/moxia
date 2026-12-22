@@ -69,7 +69,7 @@ test('复制渠道：克隆载荷不带 access_plan_ids（复制不等于复制�
         keys: [{ id: 3, enabled: true, channel_key: 'sk-fixture-copy-1234', remark: '' }],
         model: 'gpt-4o', custom_model: '', discovered_models: [], selected_models: ['gpt-4o'],
         anthropic_context_1m: false, thinking_to_content: false, capabilities: [], proxy: false,
-        auto_sync: false, custom_header: [], cloak: { mode: 'auto', profile_id: 0, shape: '' },
+        custom_header: [], cloak: { mode: 'auto', profile_id: 0, shape: '' },
         channel_proxy: '', param_override: '', match_regex: '',
         openai_chat_path: '', openai_models_path: '', openai_embeddings_path: '', openai_images_path: '',
         model_mapping: {},

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	resp "github.com/zhizhishu/moxia/internal/httperror"
@@ -65,21 +66,54 @@ func formatPreRoutingUnparsableError(stage string, err error) string {
 	}
 }
 
+// Return a client error only for known transport or decoder failures.
+func inboundFailureStatus(stage string, err error) int {
+	var tooLarge *http.MaxBytesError
+	var syntax *json.SyntaxError
+	var wrongType *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &tooLarge):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, context.Canceled):
+		return statusClientClosedRequest
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, context.DeadlineExceeded):
+		return http.StatusBadRequest
+	case stage == "parse" && (errors.As(err, &syntax) || errors.As(err, &wrongType)):
+		return http.StatusBadRequest
+	}
+	// The union-type JSON decoders currently return these untyped sentinels.
+	if stage == "parse" {
+		for e := err; e != nil; e = errors.Unwrap(e) {
+			switch e.Error() {
+			case "model is required", "gemini request model is required", "invalid system prompt format",
+				"invalid input format", "invalid tool choice format", "invalid tool choice type", "invalid stop type", "invalid content type":
+				return http.StatusBadRequest
+			}
+		}
+	}
+	return http.StatusInternalServerError
+}
+
+func rejectInboundFailure(c *gin.Context, kind inbound.InboundType, stage string, err error) {
+	status := inboundFailureStatus(stage, err)
+	label := formatPreRoutingUnparsableError(stage, err)
+	public := label
+	if status == http.StatusRequestEntityTooLarge {
+		public = "request body too large"
+	}
+	resp.Error(c, status, public)
+	// A canceled client cannot take its pre-routing audit row with it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 2*time.Second)
+	defer cancel()
+	savePreRoutingFailureRelayLog(ctx, c, kind, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, status, label)
+}
+
 // parseRequest 解析并验证入站请求
 func parseRequest(inboundType inbound.InboundType, c *gin.Context) (*model.InternalLLMRequest, model.Inbound, error) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxClientRequestBodyBytes)
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			resp.Error(c, http.StatusRequestEntityTooLarge, "request body too large")
-			// 静默窗口补审计：此前这里只写响应不落库（嵌入这类非 CLI 流量尤其容易
-			// 被当成"网关没统计"）。只落库、不碰 c.Writer，响应字节不变。
-			savePreRoutingFailureRelayLog(c.Request.Context(), c, inboundType, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusRequestEntityTooLarge, formatPreRoutingUnparsableError("read", err))
-			return nil, nil, err
-		}
-		resp.Error(c, http.StatusInternalServerError, err.Error())
-		savePreRoutingFailureRelayLog(c.Request.Context(), c, inboundType, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusInternalServerError, formatPreRoutingUnparsableError("read", err))
+		rejectInboundFailure(c, inboundType, "read", err)
 		return nil, nil, err
 	}
 
@@ -89,9 +123,7 @@ func parseRequest(inboundType inbound.InboundType, c *gin.Context) (*model.Inter
 		internalRequest.RawInboundBodyBytes = len(body)
 	}
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
-		// 同上：入站转换失败（含 JSON 解析失败）此前不落库。
-		savePreRoutingFailureRelayLog(c.Request.Context(), c, inboundType, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusInternalServerError, formatPreRoutingUnparsableError("parse", err))
+		rejectInboundFailure(c, inboundType, "parse", err)
 		return nil, nil, err
 	}
 

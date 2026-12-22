@@ -167,12 +167,8 @@ func decodeOpenAIModelsPayload(body []byte) ([]string, error) {
 // joinOpenAIModelsURL is the OpenAI-style model-list URL: the channel's models
 // path override when set, otherwise <base>/v1/models.
 //
-// This used to reject type-7 (systemone) channels with errModelSyncDisabled.
-// Manual "refresh models" now tries the list for them too: the operator asked,
-// so a 404/405 with a clear HTTP error is the honest answer instead of message
-// text pretending the feature does not exist. Automatic/background/post-save
-// sync must still skip 7/8/9 — see ChannelSupportsAutoModelSync, which is what
-// task.SyncModelsTask and admin channel PostProcess consult.
+// If a dedicated provider does not expose a model list, the manual refresh
+// reports its HTTP status instead of silently returning an empty list.
 func joinOpenAIModelsURL(request model.Channel) (string, error) {
 	if strings.TrimSpace(request.OpenAIModelsPath) != "" {
 		return xurl.JoinCustomOpenAIModelsOverride(request.GetBaseUrl(), request.OpenAIModelsPath)
@@ -189,25 +185,6 @@ func joinOpenAIModelsURL(request model.Channel) (string, error) {
 		baseURL = trimmed
 	}
 	return xurl.JoinOpenAIPath(baseURL, "/v1/models")
-}
-
-// ChannelSupportsAutoModelSync reports whether the automatic model-list sync may
-// call this channel's upstream for a model list.
-//
-// Types 7/8/9 (systemone / OpenAI decisions / OpenAI moderation) speak only their
-// own endpoints and have no model-list endpoint. A manual refresh is still allowed
-// to try (and reports the upstream's HTTP status when it is unsupported), but
-// background sync — startup, the timer, and the post-save hook — must never turn a
-// saved auto_sync=true into a stream of 404 log lines, nor let a failed fetch wipe
-// the selected/discovered model lists.
-func ChannelSupportsAutoModelSync(channel model.Channel) bool {
-	switch channel.Type {
-	case outbound.OutboundTypeSystemOne,
-		outbound.OutboundTypeOpenAIDecisions,
-		outbound.OutboundTypeOpenAIModeration:
-		return false
-	}
-	return true
 }
 
 // customModelsCandidate is one bounded attempt at a custom channel's model list.

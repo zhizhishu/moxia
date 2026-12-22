@@ -117,7 +117,6 @@ export function useCopyChannel() {
                 // 用同一个 payload helper，空能力位仍然一个字段都不发（存量形状不变）。
                 ...channelCapabilitiesPayload(source.capabilities),
                 proxy: source.proxy,
-                auto_sync: source.auto_sync,
                 custom_header: (source.custom_header ?? []).map((h) => ({ ...h })),
                 cloak: source.cloak ? { ...source.cloak } : undefined,
                 channel_proxy: source.channel_proxy,

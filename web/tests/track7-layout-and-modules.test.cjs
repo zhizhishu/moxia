@@ -328,7 +328,6 @@ function renderSetting() {
         './Account': widgets('SettingAccount'),
         './AccessToken': widgets('SettingAccessToken'),
         './Info': widgets('SettingInfo'),
-        './LLMSync': widgets('SettingLLMSync'),
         './Log': widgets('SettingLog'),
         './Backup': widgets('SettingBackup'),
         './CircuitBreaker': widgets('SettingCircuitBreaker'),

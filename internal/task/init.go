@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/model"
@@ -14,19 +15,19 @@ import (
 )
 
 const (
-	TaskPriceUpdate         = "price_update"
-	TaskStatsSave           = "stats_save"
-	TaskRelayLogSave        = "relay_log_save"
-	TaskUserBillingSave     = "user_billing_save"
-	TaskUserRelayIPSave     = "user_relay_ip_save"
-	TaskUserAccessSave      = "user_access_save"
-	TaskChannelKeySave      = "channel_key_save"
-	TaskMaintenanceSweep    = "maintenance_sweep"
-	TaskSQLiteWALCheckpoint = "sqlite_wal_checkpoint"
-	TaskSyncLLM             = "sync_llm"
-	TaskCleanLLM            = "clean_llm"
-	TaskBaseUrlDelay        = "base_url_delay"
-	TaskModelAuditQuick     = "model_audit_quick"
+	TaskPriceUpdate                = "price_update"
+	TaskStatsSave                  = "stats_save"
+	TaskRelayLogSave               = "relay_log_save"
+	TaskUserBillingSave            = "user_billing_save"
+	TaskUserRelayIPSave            = "user_relay_ip_save"
+	TaskUserAccessSave             = "user_access_save"
+	TaskChannelKeySave             = "channel_key_save"
+	TaskMaintenanceSweep           = "maintenance_sweep"
+	TaskSQLiteWALCheckpoint        = "sqlite_wal_checkpoint"
+	TaskRelayLogIncrementalReclaim = "relay_log_incremental_reclaim"
+	TaskCleanLLM                   = "clean_llm"
+	TaskBaseUrlDelay               = "base_url_delay"
+	TaskModelAuditQuick            = "model_audit_quick"
 )
 
 // settingIntOr 读一个整数设置，读不到就用默认值继续。
@@ -37,7 +38,6 @@ const (
 //   - TaskStatsSave / TaskRelayLogSave 不注册 → 统计数据永不落库
 //   - price_update 不注册 → 模型价格永不更新
 //   - base_url_delay 不注册 → 渠道延迟永不刷新
-//   - sync_llm 不注册 → 模型列表永不同步
 //
 // 而 relayLogFlushLoop 是独立协程仍在跑，日志看着还在落库，**故障极难被发现**：
 // 服务正常收发请求，只有启动时一行 Error。
@@ -127,24 +127,29 @@ func Init() {
 	// （op.ModelAuditBudgetReserve，全站默认 200 次/天）。
 	Register(TaskModelAuditQuick, scheduledAuditInterval, false, ModelAuditQuickTask)
 	RegisterAuditFollowUp()
-	Register(TaskUserBillingSave, 15*time.Second, false, op.UserBillingFlushTask)
-	Register(TaskUserRelayIPSave, 1*time.Minute, false, op.UserRelayIPSaveDBTask)
-	Register(TaskUserAccessSave, 1*time.Minute, false, op.UserAccessSaveDBTask)
+	Register(TaskUserBillingSave, 15*time.Second, false, singleFlightTask(op.UserBillingFlushTask))
+	Register(TaskUserRelayIPSave, 1*time.Minute, false, singleFlightTask(op.UserRelayIPSaveDBTask))
+	Register(TaskUserAccessSave, 1*time.Minute, false, singleFlightTask(op.UserAccessSaveDBTask))
 
 	// 渠道 key 的计费(TotalCost)/401 隔离态(DisabledReason/At)/末次使用原本只在优雅退出的
 	// SaveCache 里落库, 崩溃/OOM/docker kill 会丢掉自启动以来累计的全部渠道 key 账目(含把坏
 	// key 重新放行的隐患)。周期补一刀, 把丢失窗口从"整个进程生命周期"收敛到一个周期。同样放在
 	// 价格设置读取之前, 免得那处 early-return 把它一起跳过。
-	Register(TaskChannelKeySave, 5*time.Minute, false, func() {
+	Register(TaskChannelKeySave, 5*time.Minute, false, singleFlightTask(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := op.ChannelKeySaveDB(ctx); err != nil {
 			log.Warnf("channel key save db task failed: %v", err)
 		}
-	})
+	}))
 
 	// 放在设置读取之前，避免坏设置跳过维护注册；独立注册便于测试执行真实回调。
 	registerMaintenanceSweep()
+	Register(TaskRelayLogIncrementalReclaim, 2*time.Minute, false, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		op.RelayLogReclaimIncrementalTick(ctx)
+	})
 
 	// SQLite WAL 检查点: 让被撑大过的 data.db-wal 自己缩回去(生产上停在 9.48GB 不动)。
 	// PASSIVE 不挡任何人; 只有 -wal 超过阈值且 PASSIVE 已全部搬完时才用 200ms 预算试 TRUNCATE,
@@ -171,10 +176,6 @@ func Init() {
 	// 注册基础URL延迟任务
 	Register(TaskBaseUrlDelay, 1*time.Hour, true, ChannelBaseUrlDelayTask)
 
-	// 注册LLM同步任务
-	syncLLMInterval := time.Duration(settingIntOr(model.SettingKeySyncLLMInterval, 24)) * time.Hour
-	Register(string(model.SettingKeySyncLLMInterval), syncLLMInterval, true, SyncModelsTask)
-
 	// 注册统计保存任务
 	statsSaveInterval := time.Duration(settingIntOr(model.SettingKeyStatsSaveInterval, 5)) * time.Minute
 	Register(TaskStatsSave, statsSaveInterval, false, op.StatsSaveDBTask)
@@ -188,53 +189,59 @@ func Init() {
 	})
 }
 
-// 周期内存/DB 维护清扫: 把几处"只惰性清、静默期不清"的表定期收一遍——粘性会话(惰性删只在
-// 命中时触发)、responses-session/transcript(仅 record 时剪)、日志流令牌(创建后未消费无 TTL),
-// 以及 response-session 过期绑定的 DB 剪枝(原内联在请求路径且吞错误)。只删确实过期/够旧的项、
-// 不动活数据。
-func registerMaintenanceSweep() {
-	Register(TaskMaintenanceSweep, 5*time.Minute, false, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := op.ResponseSessionPruneExpired(ctx); err != nil {
-			log.Warnf("response session prune failed: %v", err)
+// Drop overlapping ticks rather than queueing a second flush behind a slow one.
+func singleFlightTask(run func()) func() {
+	var active atomic.Bool
+	return func() {
+		if !active.CompareAndSwap(false, true) {
+			return
 		}
+		defer active.Store(false)
+		run()
+	}
+}
+
+// Each DB step gets a fresh budget, independent of earlier timeouts.
+func sweepStep(name string, run func(context.Context) (int64, error)) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	n, err := run(ctx)
+	if err != nil {
+		log.Warnf("%s failed: %v", name, err)
+	} else if n > 0 {
+		log.Infof("%s affected %d row(s)", name, n)
+	}
+}
+
+func registerMaintenanceSweep() {
+	var active atomic.Bool
+	Register(TaskMaintenanceSweep, 5*time.Minute, false, func() {
+		if !active.CompareAndSwap(false, true) {
+			return
+		}
+		defer active.Store(false)
+		sweepStep("response session prune", func(ctx context.Context) (int64, error) {
+			return 0, op.ResponseSessionPruneExpired(ctx)
+		})
 		balancer.SweepExpired(24 * time.Hour)
 		relay.PruneResponsesSessionsExpired()
 		relay.PruneResponsesEncryptedRejectsExpired()
 		op.RelayLogStreamTokenSweep(time.Hour)
-		// 检测记录 90 天到期清理：和手动删除同一套 busy 保护，排队/在跑/收尾中的一律不碰。
-		if err := op.ModelAuditResultPurge(ctx); err != nil {
-			log.Warnf("model audit result purge failed: %v", err)
-		}
-		// 鹈鹕测试的图：7 天前、没收藏、已出完的删掉（收藏的一直留着）。
-		if n, err := op.ModelAuditCreativePurge(ctx, time.Now()); err != nil {
-			log.Warnf("model audit creative purge failed: %v", err)
-		} else if n > 0 {
-			log.Infof("model audit creative purge removed %d item(s)", n)
-		}
-		// 图片异步任务：可证已结算的过期终态行按保留期分批删（过期任务客户端已查不到，
-		// 再多留几天给运维按 task_id 复核）。processing、退款未落地、配额收据未结清、
-		// 以及无法证明已结算的历史行一律保留（见 op.ImageTaskPurgeSettledTerminal）。
-		if n, err := op.ImageTaskPurgeSettledTerminal(ctx, time.Now().Unix(), imageTaskRetention, imageTaskSettlementAtomicSince, imageTaskPurgeBatchLimit); err != nil {
-			log.Warnf("image task purge failed: %v", err)
-		} else if n > 0 {
-			log.Infof("image task purge removed %d settled task(s)", n)
-		}
-		// 风控审查拦截记录分层保留（方案 A，用户 11-29 批）：原文 30 天清空留行、
-		// 元数据 180 天删行；天数跟着 request_audit 设置走（text_retention_days /
-		// row_retention_days，0/缺省 = 30/180）。读配置失败就按默认天数照跑、清理本身
-		// 失败只 warn——5 分钟后下一轮还会再来，不必为此单开任务。
+		sweepStep("model audit result purge", func(ctx context.Context) (int64, error) {
+			return 0, op.ModelAuditResultPurge(ctx)
+		})
+		sweepStep("model audit creative purge", func(ctx context.Context) (int64, error) {
+			return op.ModelAuditCreativePurge(ctx, time.Now())
+		})
+		sweepStep("image task purge", func(ctx context.Context) (int64, error) {
+			return op.ImageTaskPurgeSettledTerminal(ctx, time.Now().Unix(), imageTaskRetention, imageTaskSettlementAtomicSince, imageTaskPurgeBatchLimit)
+		})
 		textDays, rowDays := requestAuditRetentionDays()
-		if n, err := op.RequestAuditRecordTextPurge(ctx, time.Now(), time.Duration(textDays)*24*time.Hour); err != nil {
-			log.Warnf("request audit record text purge failed: %v", err)
-		} else if n > 0 {
-			log.Infof("request audit record text purge cleared %d sample(s) older than %d day(s)", n, textDays)
-		}
-		if n, err := op.RequestAuditRecordPurge(ctx, time.Now(), time.Duration(rowDays)*24*time.Hour); err != nil {
-			log.Warnf("request audit record purge failed: %v", err)
-		} else if n > 0 {
-			log.Infof("request audit record purge removed %d record(s) older than %d day(s)", n, rowDays)
-		}
+		sweepStep("request audit record text purge", func(ctx context.Context) (int64, error) {
+			return op.RequestAuditRecordTextPurge(ctx, time.Now(), time.Duration(textDays)*24*time.Hour)
+		})
+		sweepStep("request audit record purge", func(ctx context.Context) (int64, error) {
+			return op.RequestAuditRecordPurge(ctx, time.Now(), time.Duration(rowDays)*24*time.Hour)
+		})
 	})
 }

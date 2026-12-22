@@ -1,9 +1,13 @@
 package task
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/zhizhishu/moxia/internal/helper"
+)
 
 func TestReconcileSyncedChannelModelsPreservesManualSelection(t *testing.T) {
-	retained, deleted, changed := reconcileSyncedChannelModels(
+	retained, deleted, changed := helper.ReconcileSelectedModelsWithFetched(
 		[]string{"gpt-4.1", "claude-sonnet-4.5"},
 		[]string{"gpt-4.1", "gpt-4o", "claude-sonnet-4.5", "claude-opus-4.7"},
 	)
@@ -18,7 +22,7 @@ func TestReconcileSyncedChannelModelsPreservesManualSelection(t *testing.T) {
 }
 
 func TestReconcileSyncedChannelModelsKeepsEmptySelection(t *testing.T) {
-	retained, deleted, changed := reconcileSyncedChannelModels(
+	retained, deleted, changed := helper.ReconcileSelectedModelsWithFetched(
 		nil,
 		[]string{"gpt-4.1", "gpt-4.1", "claude-sonnet-4.5"},
 	)
@@ -32,7 +36,7 @@ func TestReconcileSyncedChannelModelsKeepsEmptySelection(t *testing.T) {
 }
 
 func TestReconcileSyncedChannelModelsRemovesMissingSelectionOnly(t *testing.T) {
-	retained, deleted, changed := reconcileSyncedChannelModels(
+	retained, deleted, changed := helper.ReconcileSelectedModelsWithFetched(
 		[]string{"gpt-4.1", "missing-model", "claude-sonnet-4.5"},
 		[]string{"gpt-4.1", "gpt-4o", "claude-sonnet-4.5"},
 	)
@@ -45,7 +49,7 @@ func TestReconcileSyncedChannelModelsRemovesMissingSelectionOnly(t *testing.T) {
 }
 
 func TestReconcileSyncedChannelModelsKeepsFetchedCasing(t *testing.T) {
-	retained, deleted, changed := reconcileSyncedChannelModels(
+	retained, deleted, changed := helper.ReconcileSelectedModelsWithFetched(
 		[]string{"GPT-4O"},
 		[]string{"gpt-4o", "gpt-4o-mini"},
 	)

@@ -1,11 +1,13 @@
 package task
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +19,7 @@ import (
 //
 // 回归背景：三处 `SettingGetInt` 失败就 `return`，直接把后面所有 Register 跳过。
 // SettingGetInt 只在 settingCache 里查，key 缺失 / 值是空串 / 写成 "5.5" 都会 err。
-// 一旦命中，TaskStatsSave、TaskRelayLogSave、price_update、base_url_delay、sync_llm
+// 一旦命中，TaskStatsSave、TaskRelayLogSave、price_update、base_url_delay
 // 全部不注册 —— 统计数据永不落库、价格永不更新、渠道延迟永不刷新。
 // 而 relayLogFlushLoop 是独立协程仍在跑，日志看着还在落库，
 // 于是服务"看起来完全正常"，只有启动时一行 Error。
@@ -27,7 +29,7 @@ import (
 //
 // 回归背景：三处 `SettingGetInt` 失败就 `return`，把后面所有 Register 全跳过。
 // SettingGetInt 只在 settingCache 里查，key 缺失 / 值是空串 / 写成 "5.5" 都返回 err。
-// 一旦命中，TaskStatsSave、TaskRelayLogSave、price_update、base_url_delay、sync_llm
+// 一旦命中，TaskStatsSave、TaskRelayLogSave、price_update、base_url_delay
 // 全部不注册 —— 统计数据永不落库、价格永不更新、渠道延迟永不刷新。
 // 而 relayLogFlushLoop 是独立协程仍在跑，日志看着还在落库，于是服务"看起来完全正常"，
 // 只有启动时一行 Error。一个配错的值不该让整台机器半瘫。
@@ -96,10 +98,13 @@ func TestInitDoesNotReturnBeforeRegisteringAllTasks(t *testing.T) {
 		}
 		if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "Register" && len(call.Args) > 0 {
 			// 第一个参数可能是常量(TaskStatsSave)，也可能是
-			// string(model.SettingKeyXxx) —— 后者按设置键名注册（price_update / sync_llm）。
+			// string(model.SettingKeyXxx) —— 后者按设置键名注册（price_update）。
 			switch a := call.Args[0].(type) {
 			case *ast.Ident:
 				registered[a.Name] = true
+				if a.Name == "TaskRelayLogIncrementalReclaim" {
+					assertIncrementalRegistration(t, call)
+				}
 			case *ast.CallExpr:
 				ast.Inspect(a, func(n ast.Node) bool {
 					if sel, ok := n.(*ast.SelectorExpr); ok {
@@ -159,9 +164,12 @@ func TestInitDoesNotReturnBeforeRegisteringAllTasks(t *testing.T) {
 	if prunePairs != 1 {
 		t.Errorf("maintenance callback must prune encrypted rejects immediately after sessions; got %d pairs", prunePairs)
 	}
+	if registered["SettingKeySyncLLMInterval"] {
+		t.Error("retired model discovery must not be scheduled")
+	}
 	for _, want := range []string{
 		"TaskStatsSave", "TaskRelayLogSave",
-		"SettingKeyModelInfoUpdateInterval", "SettingKeySyncLLMInterval",
+		"SettingKeyModelInfoUpdateInterval", "TaskRelayLogIncrementalReclaim",
 		"TaskBaseUrlDelay", "TaskMaintenanceSweep",
 	} {
 		if !registered[want] {
@@ -228,5 +236,94 @@ func TestMaintenanceSweepRegisteredCallbackRuns(t *testing.T) {
 	}
 	if len(keptAudits) != 1 || keptAudits[0].ID != audits[1].ID || keptAudits[0].SampleText != "live sample" {
 		t.Fatalf("maintenance did not prune only the expired audit: %+v", keptAudits)
+	}
+}
+
+func assertIncrementalRegistration(t *testing.T, call *ast.CallExpr) {
+	t.Helper()
+	isDuration := func(e ast.Expr, amount, unit string) bool {
+		mul, ok := e.(*ast.BinaryExpr)
+		if !ok || mul.Op != token.MUL {
+			return false
+		}
+		n, ok := mul.X.(*ast.BasicLit)
+		sel, selected := mul.Y.(*ast.SelectorExpr)
+		if !ok || !selected || n.Value != amount || sel.Sel.Name != unit {
+			return false
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		return ok && pkg.Name == "time"
+	}
+	if len(call.Args) != 4 || !isDuration(call.Args[1], "2", "Minute") {
+		t.Fatal("incremental reclaim needs a two-minute interval")
+	}
+	start, ok := call.Args[2].(*ast.Ident)
+	if !ok || start.Name != "false" {
+		t.Fatal("incremental reclaim may not run at start")
+	}
+	bounded, invokesTick := false, false
+	ast.Inspect(call.Args[3], func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := c.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if pkg.Name == "context" && sel.Sel.Name == "WithTimeout" && len(c.Args) == 2 {
+			bounded = isDuration(c.Args[1], "45", "Second")
+		}
+		if pkg.Name == "op" && sel.Sel.Name == "RelayLogReclaimIncrementalTick" && len(c.Args) == 1 {
+			arg, ok := c.Args[0].(*ast.Ident)
+			invokesTick = ok && arg.Name == "ctx"
+		}
+		return true
+	})
+	if !bounded || !invokesTick {
+		t.Fatal("incremental reclaim must call the dedicated tick with a 45-second budget")
+	}
+}
+
+func TestSweepBudgetIsFreshForEachStep(t *testing.T) {
+	var first context.Context
+	sweepStep("first", func(ctx context.Context) (int64, error) { first = ctx; return 0, nil })
+	sweepStep("second", func(ctx context.Context) (int64, error) {
+		deadline, ok := ctx.Deadline()
+		if first.Err() != context.Canceled || ctx.Err() != nil || !ok || time.Until(deadline) <= 0 {
+			t.Fatal("sweep reused an expired budget")
+		}
+		return 0, nil
+	})
+}
+
+func TestSingleFlightTaskDropsOverlappingTick(t *testing.T) {
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	run := singleFlightTask(func() {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+	})
+	go func() { defer close(done); run() }()
+	<-entered
+	skipped := make(chan struct{})
+	go func() { defer close(skipped); run() }()
+	select {
+	case <-skipped:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("second tick blocked instead of dropping")
+	}
+	close(release)
+	<-done
+	run()
+	if calls.Load() != 2 {
+		t.Fatalf("got %d real runs, want 2", calls.Load())
 	}
 }

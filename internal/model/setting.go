@@ -34,7 +34,7 @@ const (
 	SettingKeyStatsSaveInterval       SettingKey = "stats_save_interval"        // 将统计信息写入数据库的周期(分钟)
 	SettingKeyStatsTimezone           SettingKey = "stats_timezone"             // 统计"当天/小时"按此 IANA 时区(如 America/Los_Angeles)划分自然日; 空=跟随容器本地时区(向后兼容)。修复容器时区领先用户时区时"今天"统计被提前清零
 	SettingKeyModelInfoUpdateInterval SettingKey = "model_info_update_interval" // 模型信息更新间隔(小时)
-	SettingKeySyncLLMInterval         SettingKey = "sync_llm_interval"          // LLM 同步间隔(小时)
+	SettingKeySyncLLMInterval         SettingKey = "sync_llm_interval"          // 已退役：旧设置/备份兼容，无定时任务
 	// 价格自动更新: 每隔 model_info_update_interval 小时拉一次 models.dev 后, 是否把
 	// 跟随价库的行(新增 / 变了)直接写进价格表。手动改过的行永远不动。
 	SettingKeyPriceAutoSyncEnabled SettingKey = "price_auto_sync_enabled"
@@ -622,7 +622,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyStatsTimezone, Value: ""},                 // 空=跟随容器本地时区(向后兼容); 设 IANA 名(如 America/Los_Angeles)则统计按该时区划分自然日, 修复"服务器跨天导致今天统计清零"
 		{Key: SettingKeyCORSAllowOrigins, Value: ""},              // CORS 默认不允许跨域，设置为 "*" 才允许所有来源
 		{Key: SettingKeyModelInfoUpdateInterval, Value: "24"},     // 默认24小时更新一次模型信息
-		{Key: SettingKeySyncLLMInterval, Value: "24"},             // 默认24小时同步一次LLM
+		{Key: SettingKeySyncLLMInterval, Value: "24"},             // 兼容历史设置，不调度渠道模型同步
 		{Key: SettingKeyPriceAutoSyncEnabled, Value: "true"},      // 默认开: 跟随价库的行按时跟上游价走(手动改过的不动)
 		{Key: SettingKeyPriceSyncHoldBigChange, Value: "true"},    // 默认开: 涨跌超过一半的先不自动改
 		{Key: SettingKeyRelayLogKeepPeriod, Value: "30"},          // 默认日志保存30天(与日志页“1个月”快捷范围对齐；旧版7天会让“1个月”只查到7天)

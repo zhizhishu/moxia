@@ -13,6 +13,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/telemetry"
 	"github.com/zhizhishu/moxia/internal/utils/log"
+	"gorm.io/gorm"
 )
 
 // 用户页「客户端指纹」：每个通过 API Key 鉴权的入站请求，按 (用户, Key, 指纹) 聚合进
@@ -28,6 +29,7 @@ const (
 
 var (
 	userClientPendingMu      sync.Mutex
+	userClientFlushMu        sync.Mutex
 	userClientPending        = make(map[string]*model.UserClientFingerprint)
 	userClientPendingDropped int64
 	userClientLastPrune      time.Time
@@ -124,76 +126,59 @@ func cutBytes(s string, n int) string {
 
 // UserClientSaveDB 把内存里攒的指纹合进表，并每小时清一次：90 天没再出现的、每个 (用户, Key) 超过上限的。
 func UserClientSaveDB(ctx context.Context) error {
+	userClientFlushMu.Lock()
+	defer userClientFlushMu.Unlock()
 	userClientPendingMu.Lock()
-	pending := userClientPending
-	userClientPending = make(map[string]*model.UserClientFingerprint, len(pending))
 	dropped := userClientPendingDropped
 	userClientPendingDropped = 0
 	userClientPendingMu.Unlock()
 	if dropped > 0 {
 		log.Warnf("user client fingerprint: dropped %d new fingerprints (pending cap %d)", dropped, userClientPendingMax)
 	}
-	var firstErr error
-	for _, row := range pending {
-		if err := userClientUpsert(ctx, *row); err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("failed to save user client fingerprint: %w", err)
-		}
-	}
+	firstErr := flushCountedAudit(ctx, &userClientPendingMu, &userClientPending, func(r *model.UserClientFingerprint) *int64 { return &r.Requests }, userClientUpsert)
 	if time.Since(userClientLastPrune) >= userAccessPruneEvery {
-		userClientLastPrune = time.Now()
-		if err := userClientPrune(ctx, time.Now()); err != nil && firstErr == nil {
+		err := db.WriteTx(ctx, func(tx *gorm.DB) error { return userClientPrune(tx, time.Now()) })
+		if err == nil {
+			userClientLastPrune = time.Now()
+		} else if firstErr == nil {
 			firstErr = err
 		}
 	}
 	return firstErr
 }
 
-// userClientUpsert：先 UPDATE 再 INSERT，撞唯一键再 UPDATE 一次（同 userAccessUpsert）。
-// 「最近」那几列放在 last_seen 之前赋值：MySQL 的单表 UPDATE 从左到右用已更新的值，
-// 先赋 last_ip 等列才能拿旧的 last_seen 比较；PostgreSQL / SQLite 本来就用旧值。
-func userClientUpsert(ctx context.Context, row model.UserClientFingerprint) error {
-	update := func() (int64, error) {
-		res := db.GetDB().WithContext(ctx).Exec(
-			"UPDATE user_client_fingerprints SET "+
-				"last_ip = CASE WHEN last_seen <= ? THEN ? ELSE last_ip END, "+
-				"last_path = CASE WHEN last_seen <= ? THEN ? ELSE last_path END, "+
-				"notable = CASE WHEN last_seen <= ? THEN ? ELSE notable END, "+
-				"country = CASE WHEN last_seen <= ? AND ? <> '' THEN ? ELSE country END, "+
-				"requests = requests + ?, "+
-				"first_seen = CASE WHEN first_seen > ? THEN ? ELSE first_seen END, "+
-				"last_seen = CASE WHEN last_seen < ? THEN ? ELSE last_seen END "+
-				"WHERE seen_key = ?",
-			row.LastSeen, row.LastIP,
-			row.LastSeen, row.LastPath,
-			row.LastSeen, row.Notable,
-			row.LastSeen, row.Country, row.Country,
-			row.Requests,
-			row.FirstSeen, row.FirstSeen,
-			row.LastSeen, row.LastSeen,
-			row.SeenKey,
-		)
-		return res.RowsAffected, res.Error
+func userClientUpsert(tx *gorm.DB, row model.UserClientFingerprint) error {
+	res := tx.Exec(
+		"UPDATE user_client_fingerprints SET "+
+			"last_ip = CASE WHEN last_seen <= ? THEN ? ELSE last_ip END, "+
+			"last_path = CASE WHEN last_seen <= ? THEN ? ELSE last_path END, "+
+			"notable = CASE WHEN last_seen <= ? THEN ? ELSE notable END, "+
+			"country = CASE WHEN last_seen <= ? AND ? <> '' THEN ? ELSE country END, "+
+			"requests = requests + ?, "+
+			"first_seen = CASE WHEN first_seen > ? THEN ? ELSE first_seen END, "+
+			"last_seen = CASE WHEN last_seen < ? THEN ? ELSE last_seen END "+
+			"WHERE seen_key = ?",
+		row.LastSeen, row.LastIP,
+		row.LastSeen, row.LastPath,
+		row.LastSeen, row.Notable,
+		row.LastSeen, row.Country, row.Country,
+		row.Requests,
+		row.FirstSeen, row.FirstSeen,
+		row.LastSeen, row.LastSeen,
+		row.SeenKey,
+	)
+	if res.Error != nil || res.RowsAffected != 0 {
+		return res.Error
 	}
-	n, err := update()
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		return nil
-	}
+	// A concurrent insert collision rolls back this transaction and leaves
+	// the delta pending. Never issue a second increment after an unknown commit.
 	row.ID = 0
-	if err := db.GetDB().WithContext(ctx).Create(&row).Error; err != nil {
-		if n2, err2 := update(); err2 == nil && n2 > 0 {
-			return nil
-		}
-		return err
-	}
-	return nil
+	return tx.Create(&row).Error
 }
 
-func userClientPrune(ctx context.Context, now time.Time) error {
+func userClientPrune(tx *gorm.DB, now time.Time) error {
 	cutoff := now.Add(-UserAccessKeepDays * 24 * time.Hour).Unix()
-	if err := db.GetDB().WithContext(ctx).Where("last_seen < ?", cutoff).Delete(&model.UserClientFingerprint{}).Error; err != nil {
+	if err := tx.Where("last_seen < ?", cutoff).Delete(&model.UserClientFingerprint{}).Error; err != nil {
 		return fmt.Errorf("failed to prune user client fingerprints: %w", err)
 	}
 	type over struct {
@@ -202,14 +187,14 @@ func userClientPrune(ctx context.Context, now time.Time) error {
 		N        int64
 	}
 	var overs []over
-	if err := db.GetDB().WithContext(ctx).Model(&model.UserClientFingerprint{}).
+	if err := tx.Model(&model.UserClientFingerprint{}).
 		Select("user_id, api_key_id, COUNT(*) AS n").Group("user_id, api_key_id").
 		Having("COUNT(*) > ?", model.UserClientPerKeyMax).Scan(&overs).Error; err != nil {
 		return fmt.Errorf("failed to count user client fingerprints: %w", err)
 	}
 	for _, o := range overs {
 		var keep []int64
-		if err := db.GetDB().WithContext(ctx).Model(&model.UserClientFingerprint{}).
+		if err := tx.Model(&model.UserClientFingerprint{}).
 			Where("user_id = ? AND api_key_id = ?", o.UserID, o.APIKeyID).
 			Order("last_seen DESC, id DESC").Limit(model.UserClientPerKeyMax).Pluck("id", &keep).Error; err != nil {
 			return fmt.Errorf("failed to list user client fingerprints: %w", err)
@@ -217,7 +202,7 @@ func userClientPrune(ctx context.Context, now time.Time) error {
 		if len(keep) == 0 {
 			continue
 		}
-		if err := db.GetDB().WithContext(ctx).
+		if err := tx.
 			Where("user_id = ? AND api_key_id = ? AND id NOT IN ?", o.UserID, o.APIKeyID, keep).
 			Delete(&model.UserClientFingerprint{}).Error; err != nil {
 			return fmt.Errorf("failed to trim user client fingerprints: %w", err)

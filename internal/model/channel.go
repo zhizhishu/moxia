@@ -97,7 +97,7 @@ type Channel struct {
 	// B bank card, E email, G gitleaks. Empty = all detectors (HPSIBEG).
 	RedactFlags  string         `json:"redact_flags" gorm:"default:''"`
 	Proxy        bool           `json:"proxy" gorm:"default:false"`
-	AutoSync     bool           `json:"auto_sync" gorm:"default:false"`
+	AutoSync     bool           `json:"auto_sync" gorm:"default:false"` // Legacy database/backup field; never enables upstream discovery.
 	CustomHeader []CustomHeader `json:"custom_header" gorm:"serializer:json"`
 	Cloak        ChannelCloak   `json:"cloak" gorm:"serializer:json"`
 	// ThinkingToContent (opt-in, default false), new-api style: on /v1/chat/completions
@@ -264,7 +264,6 @@ type ChannelUpdateRequest struct {
 	ThinkingToContent     *bool               `json:"thinking_to_content,omitempty"`
 	Capabilities          *[]string           `json:"capabilities,omitempty"`
 	Proxy                 *bool               `json:"proxy,omitempty"`
-	AutoSync              *bool               `json:"auto_sync,omitempty"`
 	CustomHeader          *[]CustomHeader     `json:"custom_header,omitempty"`
 	Cloak                 *ChannelCloak       `json:"cloak,omitempty"`
 	ChannelProxy          *string             `json:"channel_proxy,omitempty"`

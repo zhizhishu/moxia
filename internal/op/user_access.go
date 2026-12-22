@@ -13,6 +13,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/log"
+	"gorm.io/gorm"
 )
 
 // 用户页「IP / 客户端」与「异常切换」提示。
@@ -45,6 +46,7 @@ const (
 
 var (
 	userAccessPendingMu      sync.Mutex
+	userAccessFlushMu        sync.Mutex
 	userAccessPending        = make(map[string]*model.UserAccessSeen)
 	userAccessPendingDropped int64
 	userAccessLastPrune      time.Time
@@ -95,9 +97,9 @@ func UserAccessRecord(userID, apiKeyID int, ip, ua string, at int64) {
 // UserAccessSaveDB 把内存里攒的来源记录合进 user_access_seen，并顺手清掉 UserAccessKeepDays
 // 天没再出现的行（每小时最多清一次）。
 func UserAccessSaveDB(ctx context.Context) error {
+	userAccessFlushMu.Lock()
+	defer userAccessFlushMu.Unlock()
 	userAccessPendingMu.Lock()
-	pending := userAccessPending
-	userAccessPending = make(map[string]*model.UserAccessSeen, len(pending))
 	dropped := userAccessPendingDropped
 	userAccessPendingDropped = 0
 	userAccessPendingMu.Unlock()
@@ -105,51 +107,36 @@ func UserAccessSaveDB(ctx context.Context) error {
 		log.Warnf("user access record: dropped %d new ip/client combos (pending cap %d)", dropped, userAccessPendingMax)
 	}
 
-	var firstErr error
-	for _, row := range pending {
-		if err := userAccessUpsert(ctx, *row); err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("failed to save user access: %w", err)
-		}
-	}
-
+	firstErr := flushCountedAudit(ctx, &userAccessPendingMu, &userAccessPending, func(r *model.UserAccessSeen) *int64 { return &r.Requests }, userAccessUpsert)
 	if time.Since(userAccessLastPrune) >= userAccessPruneEvery {
-		userAccessLastPrune = time.Now()
 		cutoff := time.Now().Add(-UserAccessKeepDays * 24 * time.Hour).Unix()
-		if err := db.GetDB().WithContext(ctx).Where("last_seen < ?", cutoff).Delete(&model.UserAccessSeen{}).Error; err != nil && firstErr == nil {
+		err := db.WriteExec(ctx, func(conn *gorm.DB) error {
+			return conn.Where("last_seen < ?", cutoff).Delete(&model.UserAccessSeen{}).Error
+		})
+		if err == nil {
+			userAccessLastPrune = time.Now()
+		} else if firstErr == nil {
 			firstErr = fmt.Errorf("failed to prune user access: %w", err)
 		}
 	}
 	return firstErr
 }
 
-// userAccessUpsert：先 UPDATE（累加次数、取更早的首次 / 更晚的最近），没命中再 INSERT；
-// INSERT 撞唯一键（并发的另一个写者先插了）就再 UPDATE 一次。三种库通用，不依赖方言的 ON CONFLICT 语法。
-func userAccessUpsert(ctx context.Context, row model.UserAccessSeen) error {
-	update := func() (int64, error) {
-		res := db.GetDB().WithContext(ctx).Exec(
-			"UPDATE user_access_seen SET requests = requests + ?, "+
-				"last_seen = CASE WHEN last_seen < ? THEN ? ELSE last_seen END, "+
-				"first_seen = CASE WHEN first_seen > ? THEN ? ELSE first_seen END "+
-				"WHERE seen_key = ?",
-			row.Requests, row.LastSeen, row.LastSeen, row.FirstSeen, row.FirstSeen, row.SeenKey,
-		)
-		return res.RowsAffected, res.Error
+func userAccessUpsert(tx *gorm.DB, row model.UserAccessSeen) error {
+	res := tx.Exec(
+		"UPDATE user_access_seen SET requests = requests + ?, "+
+			"last_seen = CASE WHEN last_seen < ? THEN ? ELSE last_seen END, "+
+			"first_seen = CASE WHEN first_seen > ? THEN ? ELSE first_seen END "+
+			"WHERE seen_key = ?",
+		row.Requests, row.LastSeen, row.LastSeen, row.FirstSeen, row.FirstSeen, row.SeenKey,
+	)
+	if res.Error != nil || res.RowsAffected != 0 {
+		return res.Error
 	}
-	n, err := update()
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		return nil
-	}
+	// A concurrent insert collision rolls back this transaction and leaves
+	// the delta pending. Never issue a second increment after an unknown commit.
 	row.ID = 0
-	if err := db.GetDB().WithContext(ctx).Create(&row).Error; err != nil {
-		if n2, err2 := update(); err2 == nil && n2 > 0 {
-			return nil
-		}
-		return err
-	}
-	return nil
+	return tx.Create(&row).Error
 }
 
 // UserAccessSaveDBTask 是周期任务入口。
@@ -159,8 +146,10 @@ func UserAccessSaveDBTask() {
 	if err := UserAccessSaveDB(ctx); err != nil {
 		log.Warnf("user access save db error: %v", err)
 	}
-	// 客户端指纹（user_client_fingerprints）同一个周期落库。
-	if err := UserClientSaveDB(ctx); err != nil {
+	// Independent budget: a slow access flush must not starve fingerprints.
+	clientCtx, stop := context.WithTimeout(context.Background(), userAccessSaveTimeout)
+	defer stop()
+	if err := UserClientSaveDB(clientCtx); err != nil {
 		log.Warnf("user client fingerprint save db error: %v", err)
 	}
 }

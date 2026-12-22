@@ -9,8 +9,7 @@
 //      中文只留在选项之外的说明文字里；
 //   2. type 6 默认落到 'custom'（配置里那个完整网址），其它类型的默认值不变；
 //   3. 'Custom (full URL)' 只在 type 6 渲染——别的渠道选到它就是一条走不通的端点；
-//   4. type 6 的手动刷新可用（错误原文由既有 toast 露出），自动同步仍然关着
-//      （6/7/8/9 一律「仅手动」：灰标徽标 + 一句短说明）。
+//   4. 各渠道手动刷新可用，错误原文由既有 toast 露出。
 //
 // harness 与 channel-test-ui.test.cjs 同源：轻量 hook 实现 + 组件桩，
 // 无浏览器、无上游调用、无额外依赖。
@@ -114,7 +113,7 @@ function draft(overrides = {}) {
         cloak_shape: '', channel_proxy: '', param_override: '', keys: [{ enabled: true, channel_key: 'fixture-key' }],
         model: 'sample-model', custom_model: '', discovered_models: [], selected_models: ['sample-model'],
         anthropic_context_1m: false, thinking_to_content: false, capabilities: [], enabled: true,
-        proxy: false, auto_sync: false, match_regex: '', openai_chat_path: '', openai_models_path: '',
+        proxy: false, match_regex: '', openai_chat_path: '', openai_models_path: '',
         openai_embeddings_path: '', openai_images_path: '', access_plan_ids: [], ...overrides,
     };
 }
@@ -301,78 +300,26 @@ test('edit form keeps an explicit choice across rerenders and resets on type cha
 
 const formHelpers = load('src/components/modules/channel/form/helpers.ts', { '@/api/endpoints/channel': { ChannelType } });
 
-/** 直接钉住两个 helpers 的口径：手动刷新对所有类型开，自动同步只对 6/7/8/9 关。 */
-test('modelRefreshDisabled is false for every type while modelListSyncDisabled stays true for 6/7/8/9', () => {
-    for (const type of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
-        assert.equal(formHelpers.modelRefreshDisabled(type), false, `type ${type} 手动刷新不该被类型禁用`);
-    }
-    for (const type of [6, 7, 8, 9]) {
-        assert.equal(formHelpers.modelListSyncDisabled(type), true, `type ${type} 自动同步仍关闭`);
-    }
-    for (const type of [0, 1, 2, 3, 5]) {
-        assert.equal(formHelpers.modelListSyncDisabled(type), false, `type ${type} 自动同步不被类型禁用`);
+test('manual refresh is not blocked by channel type', () => {
+    for (const type of Object.values(ChannelType)) {
+        assert.equal(formHelpers.modelRefreshDisabled(type), false);
     }
 });
 
-/** 手动刷新：type 6 与 type 7 都可点（手动是显式动作），自动同步仍关着。 */
-test('manual refresh is enabled for custom and SystemOne channels while auto-sync stays off', () => {
-    const custom = formHarness(draft({ type: 6 }));
-    custom.render();
-    assert.equal(custom.refresh().props.disabled, false, 'type 6 手动刷新必须可点');
-    // auto-sync 那一行仍显示「自定义渠道不支持自动同步」的说明（autoSyncHint 不出现）。
-    assert.match(text(custom.tree()), /typeCustomOpenAIChatHint/);
-    assert.doesNotMatch(text(custom.tree()), /autoSyncHint/);
-    // 锁住的那一行换成灰标徽标 + 一句短说明，不再借用 Base URLs 下的长文案。
-    assert.match(text(custom.tree()), /autoSyncManualOnlyBadge/);
-    assert.match(text(custom.tree()), /autoSyncDisabledHint/);
-
-    const chat = formHarness(draft({ type: 0 }));
-    chat.render();
-    assert.equal(chat.refresh().props.disabled, false);
-    assert.match(text(chat.tree()), /autoSyncHint/);
-
-    // type 7 现在也允许手动刷新（只拉候选模型，不是端点授权）；自动同步仍然关着。
-    const decision = formHarness(draft({ type: 7 }));
-    decision.render();
-    assert.equal(decision.refresh().props.disabled, false, 'type 7 手动刷新必须可点');
-    assert.doesNotMatch(text(decision.tree()), /autoSyncHint/);
-    assert.match(text(decision.tree()), /typeSystemOneHint/);
-    assert.match(text(decision.tree()), /typeSystemOneRefreshHint/);
-    assert.match(text(decision.tree()), /autoSyncManualOnlyBadge/);
-    assert.match(text(decision.tree()), /autoSyncDisabledHint/);
-});
-
-/**
- * 自动同步关着的四类渠道（6/7/8/9）在表单里只说一次「只能手动」：
- * 灰标徽标 + 一句短说明；四条 type*Hint 仍只在 Base URLs 下各出现一次，
- * 自动同步那颗 Switch 处于禁用态。type 0 反过来，仍是定时同步的说明。
- */
-test('type 6/7/8/9 show the manual-only badge and keep each type hint rendered once', () => {
-    const cases = [
-        [6, 'typeCustomOpenAIChatHint'],
-        [7, 'typeSystemOneHint'],
-        [8, 'typeOpenAIDecisionsHint'],
-        [9, 'typeOpenAIModerationHint'],
-    ];
-    for (const [type, hintKey] of cases) {
+test('channel forms offer manual refresh, keep type-specific hints, and omit the sync switch', () => {
+    for (const [type, hint] of [
+        [0, null], [6, 'typeCustomOpenAIChatHint'], [7, 'typeSystemOneHint'],
+        [8, 'typeOpenAIDecisionsHint'], [9, 'typeOpenAIModerationHint'],
+    ]) {
         const h = formHarness(draft({ type }));
-        h.render();
-        const body = text(h.tree());
-        assert.match(body, /autoSyncManualOnlyBadge/, `type ${type} 缺少「仅手动」徽标`);
-        assert.match(body, /autoSyncDisabledHint/, `type ${type} 缺少手动同步说明`);
-        assert.doesNotMatch(body, /autoSyncHint/, `type ${type} 不该复用定时同步说明`);
-        assert.equal((body.match(new RegExp(hintKey, 'g')) || []).length, 1,
-            `type ${type} 的 ${hintKey} 只该在 Base URLs 下出现一次`);
-        assert.equal(find(h.tree(), (node) => node.type === 'Switch' && node.props.disabled === true).length, 1,
-            `type ${type} 只有自动同步那颗 Switch 被禁用`);
+        const tree = h.render();
+        assert.equal(h.refresh().props.disabled, false);
+        assert.equal(find(tree, (node) => node.type === 'Switch' && node.props?.id?.endsWith?.('-enabled')).length, 1);
+        assert.equal(find(tree, (node) => node.props?.id?.endsWith?.('-auto-sync')).length, 0);
+        if (hint) assert.equal((text(tree).match(new RegExp(hint, 'g')) || []).length, 1);
+        if (type === 7) assert.match(text(tree), /typeSystemOneRefreshHint/);
+        assert.equal(h.fetchCalls.length, 0);
     }
-
-    const chat = formHarness(draft({ type: 0 }));
-    chat.render();
-    const plain = text(chat.tree());
-    assert.doesNotMatch(plain, /autoSyncManualOnlyBadge/);
-    assert.doesNotMatch(plain, /autoSyncDisabledHint/);
-    assert.match(plain, /autoSyncHint/);
 });
 
 /**
@@ -403,10 +350,10 @@ test('custom refresh sends the full URL plus path fields and surfaces the backen
     assert.deepEqual(payload.keys, [{ enabled: true, channel_key: 'fixture-key' }]);
 
     // 后端拒绝（例如没配标准模型地址）时，原文走既有 toast.error，界面不吞错。
-    callbacks.onError(new Error('this channel does not auto-sync a model list; enter model names by hand'));
+    callbacks.onError(new Error('model list unavailable; enter model names by hand'));
     assert.equal(h.toastCalls.length, 1);
     assert.equal(h.toastCalls[0].message, 'modelRefreshFailed');
-    assert.match(h.toastCalls[0].options.description, /does not auto-sync a model list/);
+    assert.match(h.toastCalls[0].options.description, /model list unavailable/);
 });
 
 /**
@@ -426,10 +373,10 @@ test('SystemOne refresh sends type 7 with the root URL and surfaces the backend 
     assert.deepEqual(payload.keys, [{ enabled: true, channel_key: 'fixture-key' }]);
 
     // 后端说没有 models 接口 / 拒绝时，错误原样弹出，不吞错。
-    callbacks.onError(new Error('this channel does not auto-sync a model list; enter model names by hand'));
+    callbacks.onError(new Error('model list unavailable; enter model names by hand'));
     assert.equal(h.toastCalls.length, 1);
     assert.equal(h.toastCalls[0].message, 'modelRefreshFailed');
-    assert.match(h.toastCalls[0].options.description, /does not auto-sync a model list/);
+    assert.match(h.toastCalls[0].options.description, /model list unavailable/);
 });
 
 /** 测试对话框：type 6 默认只选 'Custom (full URL)'，普通渠道没有这颗胶囊。 */

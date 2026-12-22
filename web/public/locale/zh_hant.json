@@ -837,22 +837,6 @@
       "confirmClearTitle": "確認清除權杖",
       "confirmClearDesc": "清除後目前管理員權杖將立刻失效。確認繼續？"
     },
-    "llmSync": {
-      "title": "供應源同步",
-      "syncInterval": {
-        "label": "自動同步間隔（小時）",
-        "placeholder": "請輸入間隔（小時）"
-      },
-      "manualSync": {
-        "label": "手動同步供應源",
-        "button": "立即同步",
-        "syncing": "同步中..."
-      },
-      "lastSync": "上次同步",
-      "neverSynced": "從未同步",
-      "syncSuccess": "供應源同步成功",
-      "syncFailed": "供應源同步失敗"
-    },
     "account": {
       "title": "帳戶設定",
       "save": "儲存",
@@ -1032,7 +1016,7 @@
       },
       "system": {
         "label": "系統",
-        "description": "代理、跨網域、同步與統計"
+        "description": "代理、跨網域與統計"
       },
       "logs": {
         "label": "日誌與備份",
@@ -1901,7 +1885,7 @@
       "typeCustomOpenAIChat": "Custom",
       "typeCustomOpenAIChatHint": "填完整聊天網址，原樣發送；嵌入、圖片或影片請在對應路徑填完整網址。",
       "typeSystemOne": "SystemOne (Jev)",
-      "typeSystemOneHint": "填根位址即可。模型不會自動同步，請手動重新整理或手填模型名稱。",
+      "typeSystemOneHint": "填根位址即可。請手動重新整理或手填模型名稱。",
       "typeSystemOneRefreshHint": "重新整理只會更新候選清單。沒有清單時可手填模型名稱。",
       "typeOpenAIDecisions": "OpenAI Decisions（決策）",
       "typeOpenAIDecisionsHint": "填根位址即可。只做審查決策，不接收聊天請求。",
@@ -1909,10 +1893,6 @@
       "typeOpenAIModerationHint": "填根位址即可。只做內容審查，不接收聊天請求。",
       "openaiChatPath": "Chat 端點路徑",
       "openaiModelsPath": "Models 端點路徑",
-      "autoSync": "自動同步",
-      "autoSyncHint": "儲存後和定時同步時更新清單。新模型要手動啟用後才能用於方案。",
-      "autoSyncManualOnlyBadge": "僅手動",
-      "autoSyncDisabledHint": "此類型不定時同步，可手動刷新或手填模型。",
       "autoGroup": "模型池補全",
       "autoGroupNone": "不自動加入",
       "autoGroupFuzzy": "模糊比對",

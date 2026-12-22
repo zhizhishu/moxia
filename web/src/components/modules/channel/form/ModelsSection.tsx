@@ -27,7 +27,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
         testModel, handleTestCurrentChannel, testMismatches, applyTestMismatch, channelTestResultEndpoint } = testing;
     const modelsCore = (
         <fieldset disabled={channelTest.isPending} className="min-w-0 space-y-2">
-            <div className={`flex items-center justify-between ${INTENT_ROW}`}>
+            <div className="flex items-center justify-between">
                 <label className="text-sm font-medium text-card-foreground">{t('model')}</label>
                 <div className="flex items-center gap-1">
                     <span title={!channelId || channelId <= 0 ? '先保存再测试' : undefined} className="inline-flex">
@@ -44,21 +44,19 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                             {t('modelTest')}
                         </Button>
                     </span>
-                    <IntentActions>
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={handleRefreshModels}
-                            disabled={modelRefreshDisabled(formData.type) || !formData.base_urls?.[0]?.url || !effectiveKey || fetchModel.isPending}
-                            title={modelRefreshDisabled(formData.type) ? t('typeSystemOneHint') : undefined}
-                            data-compact="true"
-                            className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
-                        >
-                            <RefreshCw className={`h-3 w-3 mr-1 ${fetchModel.isPending ? 'animate-spin' : ''}`} />
-                            {t('modelRefresh')}
-                        </Button>
-                    </IntentActions>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleRefreshModels}
+                        disabled={modelRefreshDisabled(formData.type) || !formData.base_urls?.[0]?.url || !effectiveKey || fetchModel.isPending}
+                        title={modelRefreshDisabled(formData.type) ? t('typeSystemOneHint') : undefined}
+                        data-compact="true"
+                        className="h-6 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
+                    >
+                        <RefreshCw className={`h-3 w-3 mr-1 ${fetchModel.isPending ? 'animate-spin' : ''}`} />
+                        {t('modelRefresh')}
+                    </Button>
                 </div>
             </div>
             {isDedicatedAuditChannel(formData.type) && (

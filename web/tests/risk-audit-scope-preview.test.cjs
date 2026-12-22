@@ -205,7 +205,7 @@ test('withScopeTargets / withScopeExcludeTargets only touch their own three keys
 test('orderedComboChannels puts the plan members first, then the rest, no cartesian product', () => {
     const ordered = scope.orderedComboChannels(CHANNELS, PLANS[0]);
     assert.deepEqual(ordered.map((channel) => channel.id), [12, 34, 93], '成员优先且按 id，其余跟在后面');
-    // 成员为空（auto_sync / 还没勾）：所有真实渠道都在，按 id 排序。
+    // 成员为空（自动纳入成员 / 还没勾）：所有真实渠道都在，按 id 排序。
     assert.deepEqual(scope.orderedComboChannels(CHANNELS, PLANS[1]).map((channel) => channel.id), [12, 34, 93]);
     assert.deepEqual(scope.orderedComboChannels(CHANNELS, undefined).map((channel) => channel.id), [12, 34, 93]);
     assert.equal(scope.orderedComboChannels(CHANNELS, PLANS[0]).length, CHANNELS.length, '只列真实渠道，不产生组合');

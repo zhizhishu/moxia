@@ -307,17 +307,7 @@ const cbMocks = {
     '@/components/animate-ui/components/animate/tooltip': widgets('Tooltip TooltipContent TooltipProvider TooltipTrigger'),
     'lucide-react': lucide,
 };
-const llmSyncMocks = {
-    '@/components/ui/input': widgets('Input'),
-    '@/components/ui/button': widgets('Button'),
-    '@/api/endpoints/channel': {
-        useSyncChannel: () => ({ mutate() {}, isPending: false }),
-        useLastSyncTime: () => ({ data: undefined }),
-    },
-    'lucide-react': lucide,
-};
 const makeCbHarness = (settings) => makeHarness('src/components/modules/setting/CircuitBreaker.tsx', 'SettingCircuitBreaker', settings, cbMocks);
-const makeLlmSyncHarness = (settings) => makeHarness('src/components/modules/setting/LLMSync.tsx', 'SettingLLMSync', settings, llmSyncMocks);
 
 test('A: upstreamHeaderTimeout loads on its own key while the adjacent dataTimeout key is missing', async () => {
     const h = makeSystemHarness([{ key: 'upstream_header_timeout_seconds', value: '123' }]);
@@ -481,37 +471,7 @@ test('U10: circuit breaker save success confirms, updates the baseline, and a re
     assert.equal(h.mutation.writes.length, 1, 'unchanged confirmed value is a no-op');
 });
 
-test('U10: llm sync interval save failure keeps the draft and toasts once', async () => {
-    for (const [label, error] of errorClasses) {
-        const h = makeLlmSyncHarness([{ key: 'sync_llm_interval', value: '60' }]);
-        await h.render();
-        h.inputByPlaceholder('llmSync.syncInterval.placeholder').props.onChange({ target: { value: '120' } });
-        await h.render();
-        h.inputByPlaceholder('llmSync.syncInterval.placeholder').props.onBlur();
-        assert.deepEqual(h.mutation.writes.map((w) => w.variables), [{ key: 'sync_llm_interval', value: '120' }], `${label}: write reaches the wire`);
-        h.mutation.settle(false, error);
-        assert.equal(h.notes.filter(([kind]) => kind === 'error').length, 1, `${label}: exactly one error toast`);
-        assert.ok(!h.notes.some(([kind]) => kind === 'success'), `${label}: failure must not fake success`);
-        await h.render();
-        assert.equal(String(h.inputByPlaceholder('llmSync.syncInterval.placeholder').props.value), '120', `${label}: failed draft is kept (retry by re-blur)`);
-    }
-});
-
-test('U10: llm sync interval save success confirms and does not resubmit', async () => {
-    const h = makeLlmSyncHarness([{ key: 'sync_llm_interval', value: '60' }]);
-    await h.render();
-    h.inputByPlaceholder('llmSync.syncInterval.placeholder').props.onChange({ target: { value: '120' } });
-    await h.render();
-    h.inputByPlaceholder('llmSync.syncInterval.placeholder').props.onBlur();
-    h.mutation.settle(true);
-    assert.ok(h.notes.some(([kind]) => kind === 'success'));
-    await h.render();
-    assert.equal(String(h.inputByPlaceholder('llmSync.syncInterval.placeholder').props.value), '120');
-    h.inputByPlaceholder('llmSync.syncInterval.placeholder').props.onBlur();
-    assert.equal(h.mutation.writes.length, 1, 'unchanged confirmed value is a no-op');
-});
-
-test('U10: pending save blocks further blurs across fields (circuit breaker / llm sync)', async () => {
+test('U10: pending save blocks further blurs across fields (circuit breaker)', async () => {
     const cb = makeCbHarness([{ key: 'circuit_breaker_threshold', value: '50' }]);
     await cb.render();
     cb.inputByPlaceholder('circuitBreaker.threshold.placeholder').props.onChange({ target: { value: '80' } });
@@ -522,17 +482,6 @@ test('U10: pending save blocks further blurs across fields (circuit breaker / ll
     await cb.render();
     cb.inputByPlaceholder('circuitBreaker.threshold.placeholder').props.onBlur();
     assert.equal(cb.mutation.writes.length, 1, 'pending save blocks a second submit');
-
-    const llm = makeLlmSyncHarness([{ key: 'sync_llm_interval', value: '60' }]);
-    await llm.render();
-    llm.inputByPlaceholder('llmSync.syncInterval.placeholder').props.onChange({ target: { value: '120' } });
-    await llm.render();
-    llm.inputByPlaceholder('llmSync.syncInterval.placeholder').props.onBlur();
-    assert.equal(llm.mutation.writes.length, 1);
-    llm.inputByPlaceholder('llmSync.syncInterval.placeholder').props.onChange({ target: { value: '240' } });
-    await llm.render();
-    llm.inputByPlaceholder('llmSync.syncInterval.placeholder').props.onBlur();
-    assert.equal(llm.mutation.writes.length, 1, 'pending save blocks a second submit');
 });
 
 test('U11: system numeric save survives 401/403/500/offline with one error toast and rollback', async () => {
@@ -586,7 +535,7 @@ test('U12: poll with unchanged data keeps the failed-save draft (log keepPeriod)
     assert.equal(String(h.inputByPlaceholder('log.keepPeriod.placeholder').props.value), '30', 'same-value poll must keep the failed draft');
 });
 
-test('U12: poll with unchanged data keeps the draft (system streamKeepalive / llm sync)', async () => {
+test('U12: poll with unchanged data keeps the draft (system streamKeepalive)', async () => {
     const sys = makeSystemHarness([{ key: 'relay_stream_keepalive_interval_seconds', value: '15' }]);
     await sys.render();
     sys.inputByLabel('streamKeepalive.label').props.onChange({ target: { value: '45' } });
@@ -594,14 +543,6 @@ test('U12: poll with unchanged data keeps the draft (system streamKeepalive / ll
     sys.setSettings([{ key: 'relay_stream_keepalive_interval_seconds', value: '15' }]);
     await sys.render();
     assert.equal(String(sys.inputByLabel('streamKeepalive.label').props.value), '45', 'same-value poll must keep the draft');
-
-    const llm = makeLlmSyncHarness([{ key: 'sync_llm_interval', value: '60' }]);
-    await llm.render();
-    llm.inputByPlaceholder('llmSync.syncInterval.placeholder').props.onChange({ target: { value: '120' } });
-    await llm.render();
-    llm.setSettings([{ key: 'sync_llm_interval', value: '60' }]);
-    await llm.render();
-    assert.equal(String(llm.inputByPlaceholder('llmSync.syncInterval.placeholder').props.value), '120', 'same-value poll must keep the draft');
 });
 
 test('U12: external server change still overwrites the displayed value', async () => {
@@ -622,12 +563,6 @@ test('U12: external server change still overwrites the displayed value', async (
     log.setSettings([{ key: 'relay_log_keep_period', value: '14' }]);
     await log.render();
     assert.equal(String(log.inputByPlaceholder('log.keepPeriod.placeholder').props.value), '14', 'a real server change is applied');
-
-    const llm = makeLlmSyncHarness([{ key: 'sync_llm_interval', value: '60' }]);
-    await llm.render();
-    llm.setSettings([{ key: 'sync_llm_interval', value: '600' }]);
-    await llm.render();
-    assert.equal(String(llm.inputByPlaceholder('llmSync.syncInterval.placeholder').props.value), '600', 'a real server change is applied');
 });
 
 test('U12: a newer local edit survives a post-save refetch of the same value', async () => {

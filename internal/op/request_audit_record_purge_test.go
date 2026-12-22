@@ -66,8 +66,8 @@ func TestRequestAuditCostByDay(t *testing.T) {
 		{CreatedAt: now, Method: "decisions", Verdict: "pass", RulesHit: "a,b"},
 		{CreatedAt: now, Method: "local", Verdict: "block", RulesHit: "blocked"},
 		{CreatedAt: now, Method: "local", Verdict: "pass"},
-		{CreatedAt: now.Truncate(24 * time.Hour).AddDate(0, 0, -6).Add(-time.Second), Method: "local"},
-		{CreatedAt: now.Truncate(24 * time.Hour).AddDate(0, 0, 1), Method: "local"},
+		{CreatedAt: now.Truncate(24*time.Hour).AddDate(0, 0, -6).Add(-time.Second), Method: "local"},
+		{CreatedAt: now.Truncate(24*time.Hour).AddDate(0, 0, 1), Method: "local"},
 	}
 	if err := db.GetDB().Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -244,5 +244,28 @@ func TestRequestAuditRetentionCutoffStaysInRange(t *testing.T) {
 	// 天数 × 24h 乘爆成负数：任何负数都必须按「不动」处理。
 	if _, ok := requestAuditRetentionCutoff(now, -time.Hour); ok {
 		t.Fatal("负数保留期必须按不动处理（否则会把刚写的记录清掉）")
+	}
+}
+
+func TestAuditMaintenanceBatchLimit(t *testing.T) {
+	ctx := setupAuditQueueTest(t)
+	now := time.Now()
+	old := now.Add(-200 * 24 * time.Hour)
+	for i := 0; i < 201; i++ {
+		seedAuditRecord(t, "block", "sample", old)
+		seedCreative(t, model.CreativeDone, false, old)
+	}
+	for _, want := range []int64{200, 1, 0} {
+		if n, err := RequestAuditRecordTextPurge(ctx, now, 24*time.Hour); err != nil || n != want {
+			t.Fatalf("clear got %d, want %d: %v", n, want, err)
+		}
+		if n, err := ModelAuditCreativePurge(ctx, now); err != nil || n != want {
+			t.Fatalf("creative got %d, want %d: %v", n, want, err)
+		}
+	}
+	for _, want := range []int64{200, 1, 0} {
+		if n, err := RequestAuditRecordPurge(ctx, now, 24*time.Hour); err != nil || n != want {
+			t.Fatalf("delete got %d, want %d: %v", n, want, err)
+		}
 	}
 }

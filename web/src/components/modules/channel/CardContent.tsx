@@ -27,8 +27,7 @@ import { ProbeHistoryList } from './ProbeHistoryList';
 import { channelProtectionFields, getSelectedChannelModels } from './channel-utils';
 import { normalizePlanIds, samePlanIds } from './channel-plan-utils';
 import { mappingPatch, readMappingFields } from './form/model-mapping';
-// 自动同步闸门的唯一出处：创建与编辑都问同一个 helper，类型 6/7/8/9 才不会一边关一边漏。
-import { buildChannelCloakPayload, modelListSyncDisabled, normalizeCloakFastMode } from './form/helpers';
+import { buildChannelCloakPayload, normalizeCloakFastMode } from './form/helpers';
 
 export function CardContent({ channel, stats }: { channel: Channel; stats: StatsMetricsFormatted }) {
     const { setIsOpen } = useMorphingDialog();
@@ -88,7 +87,6 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         thinking_to_content: channel.thinking_to_content ?? false,
         capabilities: channel.capabilities ?? [],
         proxy: channel.proxy,
-        auto_sync: channel.auto_sync,
         match_regex: channel.match_regex ?? '',
         openai_chat_path: channel.openai_chat_path ?? '',
         openai_models_path: channel.openai_models_path ?? '',
@@ -154,13 +152,6 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         if (formData.anthropic_context_1m !== (channel.anthropic_context_1m ?? false)) req.anthropic_context_1m = formData.anthropic_context_1m;
         if (formData.thinking_to_content !== (channel.thinking_to_content ?? false)) req.thinking_to_content = formData.thinking_to_content;
         if (formData.proxy !== channel.proxy) req.proxy = formData.proxy;
-        // 编辑也要把「这个类型不自动同步」落库：旧行 auto_sync 已是真的（例如从 Chat 改成 8/9）必须显式发 false。
-        const modelSyncOff = modelListSyncDisabled(formData.type);
-        if (modelSyncOff) {
-            if (channel.auto_sync) req.auto_sync = false;
-        } else if (formData.auto_sync !== channel.auto_sync) {
-            req.auto_sync = formData.auto_sync;
-        }
 
         if (!headersEqual(formData.custom_header, channel.custom_header)) {
             req.custom_header = (formData.custom_header ?? [])

@@ -52,7 +52,6 @@ export interface ChannelFormData {
     access_plan_ids: number[];
     enabled: boolean;
     proxy: boolean;
-    auto_sync: boolean;
     match_regex: string;
     openai_chat_path: string;
     openai_models_path: string;

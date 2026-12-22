@@ -227,7 +227,7 @@ export function scopeFullyExcluded(config: ScopeCarrier): boolean {
 }
 
 /**
- * 「方案内渠道」的候选顺序：同方案成员渠道优先，其余真实渠道跟在后面（auto_sync 或成员为空的方案
+ * 「方案内渠道」的候选顺序：同方案成员渠道优先，其余真实渠道跟在后面（自动纳入成员或成员为空的方案
  * 也能直接选任意真实渠道）；不构造方案 × 渠道的笛卡尔积。
  */
 export function orderedComboChannels<T extends { id: number }>(channels: T[] = [], plan?: { member_channel_ids?: number[] }): T[] {

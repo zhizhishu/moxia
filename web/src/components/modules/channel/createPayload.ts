@@ -9,7 +9,7 @@ import { ChannelType } from '@/api/endpoints/channel/hooks/types';
 import type { Channel, CreateChannelRequest, UpdateChannelRequest } from '@/api/endpoints/channel/hooks/types';
 import { dedupeKeys, type PasteDraft } from './import-parser';
 import { isPlaceholder, stripBearer } from './import-parser-formats';
-import { buildChannelCloakPayload, normalizeBaseUrlForChannelType, modelListSyncDisabled } from './form/helpers';
+import { buildChannelCloakPayload, normalizeBaseUrlForChannelType } from './form/helpers';
 import type { ChannelFormData } from './form/types';
 import { normalizeAliasOnly } from './form/model-mapping';
 import { normalizePlanIds } from './channel-plan-utils';
@@ -67,7 +67,7 @@ export function createInitialChannelFormData(debianProfileId = 0): ChannelFormDa
         model: '', custom_model: '', discovered_models: [], selected_models: [],
         anthropic_context_1m: false, thinking_to_content: false, capabilities: [],
         access_plan_ids: [],
-        auto_sync: false, enabled: true, proxy: false, match_regex: '',
+        enabled: true, proxy: false, match_regex: '',
         openai_chat_path: '', openai_models_path: '',
         openai_embeddings_path: '', openai_images_path: '',
     };
@@ -103,7 +103,6 @@ export function buildCreateChannelPayload(formData: ChannelFormData): CreateChan
         thinking_to_content: formData.thinking_to_content,
         ...channelCapabilitiesPayload(formData.capabilities),
         proxy: formData.proxy,
-        auto_sync: modelListSyncDisabled(formData.type) ? false : formData.auto_sync,
         custom_header: headers,
         cloak: buildChannelCloakPayload(formData),
         channel_proxy: (formData.channel_proxy ?? '').trim(),

@@ -430,15 +430,15 @@ const imageTaskBillingModeToken = "token"
 // 收据判据必须进 SQL（在 LIMIT 之前）：先在 Go 里取 limit 条再过滤，会让一堆未结算老行
 // 占满预算、后面的已结算行永远删不掉（队头饿死）。source_key 用 SUBSTR(source_key, 7) =
 // task_id 匹配：|| / CONCAT 三种方言不一致，SUBSTR 三家都有；paths 都走主键探测，不是扫描。
-func imageTaskPurgeScope(ctx context.Context, now, cutoff, settledSince int64) *gorm.DB {
-	q := db.GetDB().WithContext(ctx).Model(&model.ImageTask{}).
+func imageTaskPurgeScope(tx *gorm.DB, now, cutoff, settledSince int64) *gorm.DB {
+	q := tx.Model(&model.ImageTask{}).
 		Where("status IN ?", []string{model.ImageTaskStatusCompleted, model.ImageTaskStatusFailed}).
 		Where("completed_at > 0 AND completed_at <= ?", cutoff).
 		Where("expires_at > 0 AND expires_at <= ?", now).
 		// failed 且 cost > 0 = 退款还没落地，是欠用户的账。
 		Where("NOT (status = ? AND cost > 0)", model.ImageTaskStatusFailed)
 	proof := "(completed_at >= ? OR (status = ? AND (billing_mode IS NULL OR billing_mode <> ?)))"
-	if db.GetDB().Migrator().HasTable(&model.UserQuotaReceipt{}) {
+	if tx.Migrator().HasTable(&model.UserQuotaReceipt{}) {
 		// 已结算收据 = 结算凭据；未结算收据 = 钱还没落账，任何情况下都不删。
 		proof += " OR EXISTS (SELECT 1 FROM user_quota_receipts s WHERE s.settled_at > 0" +
 			" AND s.source_key LIKE 'image:%' AND SUBSTR(s.source_key, 7) = image_tasks.task_id)"
@@ -465,19 +465,7 @@ func ImageTaskPurgeSettledTerminal(ctx context.Context, now int64, retention tim
 	if cutoff <= 0 {
 		return 0, nil
 	}
-	var candidates []model.ImageTask
-	if err := imageTaskPurgeScope(ctx, now, cutoff, settledSince).
-		Select("id").Order("id").Limit(limit).Find(&candidates).Error; err != nil {
-		return 0, err
-	}
-	if len(candidates) == 0 {
-		return 0, nil
-	}
-	ids := make([]int64, 0, len(candidates))
-	for _, task := range candidates {
-		ids = append(ids, task.ID)
-	}
-	// 删除时用同一份判据再写一遍：候选与删除之间行可能被别的写者改过。
-	res := imageTaskPurgeScope(ctx, now, cutoff, settledSince).Where("id IN ?", ids).Delete(&model.ImageTask{})
-	return res.RowsAffected, res.Error
+	return maintenancePurgeBatch(ctx, limit, func(tx *gorm.DB) *gorm.DB {
+		return imageTaskPurgeScope(tx, now, cutoff, settledSince)
+	}, func(q *gorm.DB) *gorm.DB { return q.Delete(&model.ImageTask{}) })
 }

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -113,7 +114,7 @@ func relayLogReclaimDue(ctx context.Context, now time.Time) (bool, int64, int64,
 	}
 
 	due, reason := relayLogReclaimDecision(free, total, last, now)
-	if short && !due {
+	if short && !due && !incrementalReclaimDue(free, total) {
 		reclaimCooldownMu.Lock()
 		if relayLogLastReclaimUnix.Load() == stamp {
 			relayLogReclaimShortCooldown.Store(false)
@@ -160,6 +161,10 @@ func relayLogReclaimDecision(free, total int64, lastReclaim, now time.Time) (boo
 // 但会把原因写进日志（Debugf 级别：磁盘不够时跳过是预期行为，每 10 分钟报 WARN
 // 只会把真正的问题淹掉）。
 func RelayLogReclaimDeadSpace(ctx context.Context) error {
+	return relayLogReclaimDeadSpace(ctx, relayLogVacuumDetailed)
+}
+
+func relayLogReclaimDeadSpace(ctx context.Context, vacuum func(context.Context, incrementalVacuumOptions) (string, incrementalVacuumResult, error)) error {
 	// 开关优先，且必须最先判：这是用户应急关掉自动回收的唯一入口。
 	//
 	// 抄 axonhub 的做法（vacuum_enabled），但默认值相反——它默认关，让用户自己
@@ -175,43 +180,191 @@ func RelayLogReclaimDeadSpace(ctx context.Context) error {
 	}
 
 	now := time.Now()
+	if !db.IsSQLite(db.GetDB()) {
+		return nil
+	}
 	due, free, _, reason := relayLogReclaimDue(ctx, now)
 	if !due {
 		log.Debugf("relay log dead-space reclaim skipped: %s", reason)
 		return nil
 	}
 
-	// 先记时间戳再动手：如果 VACUUM 把进程拖死/被 OOM 杀掉，重启后不会立刻又
-	// 扑上来重排一次。宁可晚 6 小时回收，也不要形成"重启→VACUUM→被杀"的死循环。
-	recordReclaimCooldown(false)
-	log.Infof("relay log dead-space reclaim starting: %s", reason)
-	start := time.Now()
-	mode, inc, err := relayLogVacuumDetailed(ctx, autoIncrementalVacuumOptions())
-	if err != nil {
-		if isSQLiteBusyErr(err) || errors.Is(err, ErrDBCompactBusy) {
-			recordReclaimCooldown(true)
+	// Never arm the long cooldown until the outcome is known.
+	recordReclaimCooldown(true)
+	path := sqliteMainPath(ctx)
+	startBytes := reclaimFileBytes(path)
+	mode, inc, runErr := vacuum(ctx, autoIncrementalVacuumOptions())
+	if mode == "" {
+		mode = "auto"
+	}
+	after, total := int64(-1), int64(0)
+	if runErr == nil {
+		runErr = db.GetDB().WithContext(ctx).Raw("SELECT freelist_count, page_count FROM pragma_freelist_count, pragma_page_count").Row().Scan(&after, &total)
+	}
+	stop := reclaimStop(runErr)
+	short := transientReclaimError(runErr)
+	if runErr == nil {
+		short = incrementalReclaimDue(after, total)
+		switch {
+		case inc.StoppedBusy:
+			stop = "busy"
+		case short:
+			stop = "backlog"
 		}
-		logVacuumFailure("relay log dead-space reclaim", err)
-		return nil
 	}
-	more := mode == "incremental" && inc.partial()
-	recordReclaimCooldown(more)
-
-	// 复核实际效果：不假装成功。这里读的是回收后的真实数字。
-	var afterFree int64
-	verifyErr := db.GetDB().WithContext(ctx).Raw("PRAGMA freelist_count").Row().Scan(&afterFree)
-	if verifyErr != nil {
-		log.Infof("relay log dead-space reclaim finished in %s (无法复核空闲页: %v)", time.Since(start).Truncate(time.Second), verifyErr)
-		return nil
+	recordReclaimCooldown(short)
+	delay := relayLogReclaimCooldown
+	if short {
+		delay = relayLogReclaimPartialCooldown
 	}
-
-	var pageSize int64
-	if err := db.GetDB().WithContext(ctx).Raw("PRAGMA page_size").Row().Scan(&pageSize); err != nil {
-		pageSize = 4096
+	moved := inc.ReclaimedPages
+	if mode == "full" && after >= 0 {
+		moved = max(int64(0), free-after)
 	}
-	log.Infof("relay log dead-space reclaim finished in %s: mode=%s batches=%d free pages %d → %d (reclaimed ~%s) retry_soon=%t",
-		time.Since(start).Truncate(time.Second), mode, inc.Batches, free, afterFree, humanBytes((free-afterFree)*pageSize), more)
+	if after < 0 && inc.Batches > 0 {
+		after = inc.RemainingFree // last successful sample, before the failure
+	}
+	regularReclaimReport.observe(mode, moved, free, after, startBytes, reclaimFileBytes(path), stop, delay)
 	return nil
+}
+
+func transientReclaimError(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, ErrDBCompactBusy) || isSQLiteBusyErr(err)
+}
+
+func reclaimStop(err error) string {
+	switch {
+	case err == nil:
+		return "complete"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, ErrDBCompactBusy), isSQLiteBusyErr(err):
+		return "busy"
+	default:
+		return "error"
+	}
+}
+
+// Only this incremental path accepts absolute backlog without the ratio gate.
+// In particular a low ratio must not authorize the regular task's full VACUUM.
+func incrementalReclaimDue(free, total int64) bool {
+	return total > 0 && free >= relayLogReclaimMinFreePages &&
+		(free >= 65536 || float64(free)/float64(total) >= relayLogReclaimFreeRatio)
+}
+
+const tickReclaimCooldown = time.Minute
+
+var tickReclaimNext, tickReclaimKnownFree atomic.Int64
+
+// RelayLogReclaimIncrementalTick is independent of the regular, potentially
+// full VACUUM cooldown. It never requests a mode conversion or full VACUUM.
+func RelayLogReclaimIncrementalTick(ctx context.Context) {
+	// Flush only pending eligible summaries, including a final, now-drained burst.
+	tickReclaimReport.flush()
+	regularReclaimReport.flush()
+	enabled, err := SettingGetBool(model.SettingKeyRelayLogReclaimEnabled)
+	if err != nil || !enabled || ctx.Err() != nil || !db.IsSQLite(db.GetDB()) {
+		return
+	}
+	now := time.Now()
+	prev := tickReclaimNext.Load()
+	if prev > now.UnixNano() {
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+	var path string
+	var av, free, total int64
+	err = db.GetReadDB().WithContext(probeCtx).Raw("SELECT file, auto_vacuum, freelist_count, page_count FROM pragma_database_list, pragma_auto_vacuum, pragma_freelist_count, pragma_page_count WHERE name='main'").Row().Scan(&path, &av, &free, &total)
+	cancel()
+	if err != nil {
+		// Never warn for unknown/idle databases. A failed subsequent probe on a
+		// previously eligible backlog is observable, with unknown values explicit.
+		last := tickReclaimKnownFree.Load()
+		if last > 0 && tickReclaimNext.CompareAndSwap(prev, now.Add(tickReclaimCooldown).UnixNano()) {
+			tickReclaimReport.observe("incremental", 0, last, -1, -1, -1, "probe_"+reclaimStop(err), tickReclaimCooldown)
+		}
+		return
+	}
+	if path == "" || av != 2 || !incrementalReclaimDue(free, total) {
+		tickReclaimKnownFree.Store(0)
+		return
+	}
+	tickReclaimKnownFree.Store(free)
+	if !tickReclaimNext.CompareAndSwap(prev, now.Add(tickReclaimCooldown).UnixNano()) {
+		return
+	}
+	startBytes := reclaimFileBytes(path)
+	moved, after := int64(0), free
+	stop := "busy"
+	if dbVacuumMu.TryLock() {
+		func() {
+			defer dbVacuumMu.Unlock()
+			moved, after, stop = runLowPriorityReclaim(ctx, free)
+		}()
+	}
+	if stop == "below_threshold" || stop == "ineligible" {
+		tickReclaimKnownFree.Store(0)
+	}
+	tickReclaimReport.observe("incremental", moved, free, after, startBytes, reclaimFileBytes(path), stop, tickReclaimCooldown)
+}
+
+// -1 means unavailable; never report a failed stat as a successful truncation.
+func reclaimFileBytes(path string) int64 {
+	if info, err := os.Stat(path); err == nil {
+		return info.Size()
+	}
+	return -1
+}
+
+type reclaimWarnWindow struct {
+	mu                    sync.Mutex
+	last                  time.Time
+	attempts, pages       int64
+	firstFree, firstBytes int64
+	lastFree, lastBytes   int64
+	mode, stop            string
+	delay                 time.Duration
+}
+
+var regularReclaimReport, tickReclaimReport reclaimWarnWindow
+
+// Call only after observing eligible free pages. Suppress normal idle polls;
+// report the first real movement or two unsuccessful attempts, then aggregate.
+func (w *reclaimWarnWindow) observe(mode string, moved, before, after, bytesBefore, bytesAfter int64, stop string, delay time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.attempts == 0 {
+		w.firstFree, w.firstBytes = before, bytesBefore
+	}
+	w.attempts++
+	w.pages += moved
+	w.lastFree, w.lastBytes = after, bytesAfter
+	w.mode, w.stop, w.delay = mode, stop, delay
+	w.flushLocked(time.Now())
+}
+
+func (w *reclaimWarnWindow) flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.flushLocked(time.Now())
+}
+
+func (w *reclaimWarnWindow) flushLocked(now time.Time) {
+	if w.attempts == 0 || (w.pages == 0 && w.attempts < 2) || now.Sub(w.last) < 15*time.Minute {
+		return
+	}
+	mb := func(n int64) float64 {
+		if n < 0 {
+			return -1
+		}
+		return float64(n) / (1 << 20)
+	}
+	log.Warnf("relay log reclaim: mode=%s pages_moved=%d freelist_before=%d freelist_after=%d file_mb_before=%.2f file_mb_after=%.2f stop_reason=%s next_cooldown=%s attempts=%d",
+		w.mode, w.pages, w.firstFree, w.lastFree, mb(w.firstBytes), mb(w.lastBytes), w.stop, w.delay, w.attempts)
+	w.last, w.attempts, w.pages = now, 0, 0
 }
 
 func logVacuumFailure(action string, err error) {

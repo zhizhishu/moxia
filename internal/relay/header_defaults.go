@@ -650,44 +650,37 @@ func codexIdentityPair(inboundUserAgent string, fp resolvedFingerprint) (userAge
 	return fp.CodexUserAgent(), fp.CodexOriginator()
 }
 
-// Models that reject or must avoid the Lite route upstream. The gpt-5.5 base
-// slug is confirmed by a live 400 ("This model is not supported when using
-// X-OpenAI-Internal-Codex-Responses-Lite"); the pro variants are family
-// inference, not yet live-probed. Note sub2api's own no-Lite list targets
-// gpt-5.6-* for custom-key providers (openai_codex_models_service.go) — a
-// different concern, but a hint that Lite eligibility is per-model and shifts;
-// revisit if a 5.6 model ever 400s on Lite. Mapping-renamed models never reach
-// this check, so only unmapped client names land here.
+// Models that reject the Lite route or its paired reasoning.context=all_turns
+// upstream (live-confirmed 400s: gpt-5.5 on Lite header, gpt-5-mini on
+// reasoning.context=all_turns; pro variants are family inference).
 var codexResponsesLiteDeniedModels = map[string]struct{}{
 	"gpt-5.5":     {},
 	"gpt-5.5-pro": {},
 	"gpt-5-5-pro": {},
+	"gpt-5-mini":  {},
 }
 
 func applyCodexResponsesLiteHeader(headers http.Header, internalRequest *model.InternalLLMRequest) {
-	// The gpt-5.5 family denylist rejects the Lite route before inference. Delete
-	// rather than merely omit so a downstream client or operator custom header
-	// cannot add the incompatible capability back after Octopus has selected the
-	// actual upstream model.
+	// Denylisted models reject the Lite route or its paired body fields. Delete
+	// rather than omit so downstream/custom headers cannot re-inject it after
+	// upstream model selection.
 	if internalRequest != nil && !codexResponsesLiteApplies(internalRequest.Model) {
 		headers.Del("X-Openai-Internal-Codex-Responses-Lite")
 		return
 	}
 
-	// Codex 0.144.x emits this header for Lite-capable models. Unknown models retain the
-	// established wire contract; only an upstream-confirmed incompatibility is denied.
+	// Codex 0.144.x emits this header for Lite-capable models; deny only confirmed incompatibilities.
 	setHeaderIfMissing(headers, "X-Openai-Internal-Codex-Responses-Lite", "true")
 }
 
-// codexResponsesLiteApplies reports whether the Lite capability header will be on the
-// wire for this model. The codex shaper gates the body-side pairing fields
-// (reasoning.context=all_turns, parallel_tool_calls=false) on the SAME decision, so a
-// denylisted model never ships headless pairing constraints the header no longer justifies.
-// One seam here; no duplicated list in the shaper.
+// codexResponsesLiteApplies is the single shared decision for the Lite header
+// and its paired body fields (reasoning.context=all_turns, parallel_tool_calls=false).
 func codexResponsesLiteApplies(modelName string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(modelName))
-	_, denied := codexResponsesLiteDeniedModels[normalized]
-	return !denied
+	if _, denied := codexResponsesLiteDeniedModels[normalized]; denied {
+		return false
+	}
+	return !strings.HasPrefix(normalized, "gpt-5-mini-")
 }
 
 func setHeaderIfMissing(headers http.Header, key, value string) {

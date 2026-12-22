@@ -28,16 +28,20 @@ func RelayLogSaveDBTask(ctx context.Context) error {
 		flushCtx, cancel := context.WithTimeout(ctx, relayLogFlushTimeout)
 		flushErr := relayLogFlushToDB(flushCtx)
 		cancel()
-		cleanupErr := relayLogCleanup(ctx)
+		workCtx, finishWork := relayLogBeforeReclaimContext(ctx)
+		cleanupErr := relayLogCleanup(workCtx)
 		// 日志删完再清扫图片：刚失去最后一条引用的文件这一轮就能看到。
-		relayLogImageSweepLogged(ctx, RelayLogImageOrphanGrace)
-		_, freedChunkBytes, sweepErr := RelayLogSweepOrphanBodyChunks(ctx, 2000)
+		relayLogImageSweepLogged(workCtx, RelayLogImageOrphanGrace)
+		_, freedChunkBytes, sweepErr := RelayLogSweepOrphanBodyChunks(workCtx, 2000)
 		relayLogInvalidateFreedChunks(freedChunkBytes)
-		compacted, savedLegacyBytes, compactErr := RelayLogCompactLegacyBodies(ctx, 128, 20*time.Second)
-		if compacted > 0 || freedChunkBytes > 0 || savedLegacyBytes > 0 {
-			if reclaimErr := RelayLogReclaimDeadSpace(ctx); reclaimErr != nil {
-				log.Debugf("relay log chunk-space reclaim: %v", reclaimErr)
-			}
+		_, _, compactErr := RelayLogCompactLegacyBodies(workCtx, 128, 20*time.Second)
+		finishWork()
+		// Reclaim historical free pages even when this sweep made no new garbage.
+		// Use the parent's reserved tail, not the (possibly exhausted) scan budget.
+		if ctx.Err() == nil {
+			reclaimCtx, stop := context.WithTimeout(ctx, 45*time.Second)
+			_ = RelayLogReclaimDeadSpace(reclaimCtx)
+			stop()
 		}
 		// 用量汇总按自己的保留天数（stats_keep_period）清理，与日志清理互不影响。
 		rollupErr := StatsUsageRollupCleanup(ctx)
@@ -59,6 +63,16 @@ func RelayLogSaveDBTask(ctx context.Context) error {
 
 	_, auditErr := RedactEventsPrune(ctx, RedactAuditKeepDays())
 	return errors.Join(StatsUsageRollupCleanup(ctx), auditErr)
+}
+
+// The flush keeps priority. Bound optional scans/compaction so they cannot consume
+// the entire remaining parent deadline before the independent reclaim probe.
+func relayLogBeforeReclaimContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if deadline, ok := parent.Deadline(); ok {
+		reserve := min(45*time.Second, max(time.Duration(0), time.Until(deadline)/3))
+		return context.WithDeadline(parent, deadline.Add(-reserve))
+	}
+	return context.WithCancel(parent)
 }
 
 func relayLogCleanup(ctx context.Context) error {
@@ -138,15 +152,7 @@ func relayLogCleanupByStorage(ctx context.Context) error {
 	// 内存与数据量无关。详见 log_storage.go。
 	//
 	// Reuse one completed paged measurement; reclaim follows committed deletes.
-	deleted, cleanupErr := relayLogCleanupStorageMeasured(ctx)
-	if deleted > 0 {
-		if vacuumErr := relayLogVacuum(ctx); vacuumErr != nil {
-			logVacuumFailure("relay log vacuum after deleting rows", vacuumErr)
-		}
-	} else if err := RelayLogReclaimDeadSpace(ctx); err != nil {
-		// 回收失败不该中断清理主流程：空间没还回去不是故障，下次还会再试。
-		log.Debugf("relay log dead-space reclaim error: %v", err)
-	}
+	_, cleanupErr := relayLogCleanupStorageMeasured(ctx)
 	return cleanupErr
 }
 

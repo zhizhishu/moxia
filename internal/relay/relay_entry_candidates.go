@@ -246,17 +246,20 @@ attemptChannels:
 				h.recordRoutingTryEnd("skipped", 0, result.SkipReason, skipMs, 0)
 				continue
 			}
-			h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err)
-			if result.Err == nil {
-				h.req.releaseRescueDeadline()
-			}
-			if h.requestState.consumeRescueRequest() && !result.Success && !result.Written {
+			if !isDeterministicClientRejection(result.Err) && h.requestState.consumeRescueRequest() && !result.Success && !result.Written {
 				h.operatorRescueRequested = true
 				h.lastErr = errRunningRequestRescue
 				rescueMs := time.Since(raceStartedAt).Milliseconds()
 				h.requestState.finishRound(h.lastErr.Error(), rescueMs)
 				h.recordRoutingTryEnd("error", result.StatusCode, h.lastErr.Error(), rescueMs, int(result.RetryAfter.Seconds()))
 				break attemptChannels
+			}
+			terminal := terminalCandidateResult(result)
+			if !terminal {
+				h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err)
+			}
+			if result.Err == nil {
+				h.req.releaseRescueDeadline()
 			}
 			raceLatency := time.Since(raceStartedAt).Milliseconds()
 			if result.Success {
@@ -283,9 +286,9 @@ attemptChannels:
 			}
 			h.lastErr = result.Err
 			h.retryAfterFloor = max(h.retryAfterFloor, result.RetryAfter)
-			if result.Fatal {
+			if terminal {
 				h.fatalClientErr = result.Err
-				break
+				break attemptChannels
 			}
 			// Every eligible key in the grouped peers was exhausted by the waves.
 			continue
@@ -380,11 +383,7 @@ attemptChannels:
 				h.recordRoutingTryEnd("skipped", 0, result.SkipReason, skipMs, 0)
 				break
 			}
-			h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err)
-			if result.Err == nil {
-				h.req.releaseRescueDeadline()
-			}
-			if h.requestState.consumeRescueRequest() && !result.Success && !result.Written {
+			if !isDeterministicClientRejection(result.Err) && h.requestState.consumeRescueRequest() && !result.Success && !result.Written {
 				h.operatorRescueRequested = true
 				h.lastErr = errRunningRequestRescue
 				rescueMs := time.Since(attemptStartTime).Milliseconds()
@@ -392,9 +391,17 @@ attemptChannels:
 				h.recordRoutingTryEnd("error", result.StatusCode, h.lastErr.Error(), rescueMs, int(result.RetryAfter.Seconds()))
 				break attemptChannels
 			}
-			if stopErr := rescueStopError(h.interventionCtx, h.originalRequest.Context(), h.rescueFired); stopErr != nil {
+			terminal := terminalCandidateResult(result)
+			if !terminal {
+				h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err)
+			}
+			if result.Err == nil {
+				h.req.releaseRescueDeadline()
+			}
+			if stopErr := rescueStopError(h.interventionCtx, h.originalRequest.Context(), h.rescueFired); !terminal && stopErr != nil {
 				result.Err = stopErr
 				result.Retryable = false
+				terminal = true
 			}
 			attemptLatency := time.Since(attemptStartTime).Milliseconds()
 
@@ -428,20 +435,14 @@ attemptChannels:
 			}
 			h.lastErr = result.Err
 			h.retryAfterFloor = max(h.retryAfterFloor, result.RetryAfter)
-			if result.Fatal {
-				// Deterministic client rejection (context-window overflow / malformed
-				// request body): no other channel or key will accept the same payload —
-				// stop iterating, do not start the rescue loop, and return the upstream's
-				// own 4xx (real status + code + reason) as-is.
+			if terminal {
+				// The fallback and automatic/manual rescue gates consume this same latch.
 				h.fatalClientErr = result.Err
-				break
+				break attemptChannels
 			}
 			if !result.Retryable && !shouldTryNextChannelKey(result.StatusCode) {
 				break
 			}
-		}
-		if h.fatalClientErr != nil {
-			break
 		}
 	}
 	h.classifyHostedImageExhaustion(hostedImage)

@@ -18,7 +18,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/zhizhishu/moxia/internal/server/router"
-	"github.com/zhizhishu/moxia/internal/task"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 	"github.com/zhizhishu/moxia/internal/utils/safe"
 )
@@ -76,16 +75,8 @@ func registerChannelRoutes() {
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).
 		AddRoute(
-			router.NewRoute("/sync", http.MethodPost).
-				Handle(syncChannel),
-		).
-		AddRoute(
 			router.NewRoute("/import-csv", http.MethodPost).
 				Handle(importChannelCSV),
-		).
-		AddRoute(
-			router.NewRoute("/last-sync-time", http.MethodGet).
-				Handle(getLastSyncTime),
 		)
 }
 
@@ -119,6 +110,7 @@ func createChannel(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
+	channel.AutoSync = false // Old clients may still send the retired bit on create.
 	if err := channel.NormalizeCircuitProtection(); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
@@ -163,7 +155,7 @@ func updateChannel(c *gin.Context) {
 	}
 	scheduleChannelPostProcess([]model.Channel{*channel})
 	// An enable/disable toggled through the edit form must reconcile access-plan routes
-	// promptly, not only at the tail of post-process (which can wait on model fetch). The
+	// promptly, not only at the tail of post-process (which can wait on delay probes). The
 	// sync is idempotent + mutex-serialized, so this extra call is a cheap safety net.
 	if req.Enabled != nil {
 		scheduleAccessPlanChannelSync()
@@ -245,7 +237,7 @@ func runAccessPlanChannelSync(ctx context.Context) {
 }
 
 // scheduleAccessPlanChannelSync runs the incremental access-plan channel sync in the
-// background so channel enable/disable/sync/delete returns immediately.
+// background so channel enable/disable/delete returns immediately.
 func scheduleAccessPlanChannelSync() {
 	safe.SafeGo("access-plan-sync", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -380,17 +372,6 @@ func testChannel(c *gin.Context) {
 		return
 	}
 	resp.Success(c, result)
-}
-
-func syncChannel(c *gin.Context) {
-	task.SyncModelsTask()
-	scheduleAccessPlanChannelSync()
-	resp.Success(c, nil)
-}
-
-func getLastSyncTime(c *gin.Context) {
-	time := task.GetLastSyncModelsTime()
-	resp.Success(c, time)
 }
 
 // testChannelProxy tests TCP/HTTP reachability of base_url through the given

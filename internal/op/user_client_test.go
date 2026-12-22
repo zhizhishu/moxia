@@ -1,6 +1,7 @@
 package op
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +134,27 @@ func TestUserClientBounded(t *testing.T) {
 	userClientPendingMu.Unlock()
 	if size != userClientPendingMax || dropped != 10 {
 		t.Fatalf("pending %d dropped %d", size, dropped)
+	}
+}
+
+func TestClientCanceledFlushRetainsLatestSample(t *testing.T) {
+	ctx := setupUserTest(t)
+	resetUserClientPending(t)
+	now := time.Now().Unix()
+	UserClientRecord(1, 2, "192.0.2.1", snap("batch", "ua", "old"), now)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := UserClientSaveDB(cancelled); err == nil {
+		t.Fatal("canceled batch unexpectedly succeeded")
+	}
+	UserClientRecord(1, 2, "192.0.2.2", snap("batch", "ua", "new"), now+1)
+	for range 2 {
+		if err := UserClientSaveDB(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var row model.UserClientFingerprint
+	if err := db.GetDB().Where("fp_hash = ?", "batch").First(&row).Error; err != nil || row.Requests != 2 || row.FirstSeen != now || row.LastSeen != now+1 || row.LastIP != "192.0.2.2" {
+		t.Fatalf("bad retry: count=%d last=%d ip=%q err=%v", row.Requests, row.LastSeen, row.LastIP, err)
 	}
 }

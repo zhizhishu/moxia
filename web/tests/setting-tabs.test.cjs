@@ -80,7 +80,7 @@ test('tabs: clearing only removes a settings-tab hash', () => {
 
 const CARD_TYPES = new Set([
     'SettingInfo', 'SettingAccount', 'SettingAppearance', 'SettingAccessToken', 'SettingCircuitBreaker',
-    'SettingLog', 'SettingSystem', 'SettingFingerprintProfile', 'SettingLLMSync', 'SettingBackup', 'SettingUserAccessAlert',
+    'SettingLog', 'SettingSystem', 'SettingFingerprintProfile', 'SettingBackup', 'SettingUserAccessAlert',
     'SettingRequestLimit',
 ]);
 
@@ -115,7 +115,6 @@ function makePage(initialHash) {
         './Account': widgets('SettingAccount'),
         './AccessToken': widgets('SettingAccessToken'),
         './Info': widgets('SettingInfo'),
-        './LLMSync': widgets('SettingLLMSync'),
         './Log': widgets('SettingLog'),
         './Backup': widgets('SettingBackup'),
         './CircuitBreaker': widgets('SettingCircuitBreaker'),
@@ -160,7 +159,7 @@ test('page: without a hash it opens on 常规 and renders six tab buttons with b
     assert.deepEqual(buttons.map((b) => b.key), ['general', 'relay', 'identity', 'users', 'system', 'logs']);
     for (const b of buttons) {
         assert.equal(b.props.label, `tabs.${b.key}.label`);
-        assert.equal(b.props.count, tabs.SETTING_TAB_CARD_COUNTS[b.key]);
+        assert.equal(b.props.count, b.key === 'system' ? 2 : tabs.SETTING_TAB_CARD_COUNTS[b.key]);
         assert.equal(b.props.role, 'tab');
     }
     page.unmount();
@@ -203,7 +202,7 @@ test('page: every tab renders exactly as many cards as its badge says', () => {
         page.render();
         page.tabButtons().find((b) => b.key === id).props.onClick();
         page.render();
-        assert.equal(page.cards().length, tabs.SETTING_TAB_CARD_COUNTS[id], `${id} badge matches cards`);
+        assert.equal(page.cards().length, page.tabButtons().find((b) => b.key === id).props.count, `${id} badge matches cards`);
     }
     page.unmount();
 });

@@ -235,3 +235,43 @@ func TestAPIKeyModelsForUserFollowsUserPlans(t *testing.T) {
 		t.Fatal("unknown user must fail")
 	}
 }
+
+func TestLastActivityCanceledFlushMergesNewerRecords(t *testing.T) {
+	ctx, _, owner, _ := setupAPIKeyAdminTest(t)
+	key := newTestKey(t, ctx, owner, "activity-retry")
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	record := func(ip string, at int64) {
+		t.Helper()
+		APIKeyRecordUse(key.ID, ip, at)
+		if err := UserRecordRelayIP(owner.ID, ip, at, ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("192.0.2.1", 100)
+	if err := APIKeyLastUsedSaveDB(cancelled); err == nil {
+		t.Fatal("key flush should have failed")
+	}
+	if err := UserRelayIPSaveDB(cancelled); err == nil {
+		t.Fatal("user flush should have failed")
+	}
+	if apiKeyLastUsedPending[key.ID].relayAt != 100 || userRelayIPPending[owner.ID].relayAt != 100 {
+		t.Fatal("canceled flush lost the pending row")
+	}
+	record("192.0.2.3", 300)
+	record("192.0.2.2", 200)
+	if err := APIKeyLastUsedSaveDB(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := UserRelayIPSaveDB(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var gotKey model.APIKey
+	var gotUser model.User
+	if err := db.GetDB().First(&gotKey, key.ID).Error; err != nil || gotKey.LastUsedAt != 300 || gotKey.LastUsedIP != "192.0.2.3" {
+		t.Fatalf("key timestamp=%d ip=%q err=%v", gotKey.LastUsedAt, gotKey.LastUsedIP, err)
+	}
+	if err := db.GetDB().First(&gotUser, owner.ID).Error; err != nil || gotUser.LastRelayAt != 300 || gotUser.LastRelayIP != "192.0.2.3" {
+		t.Fatalf("user timestamp=%d ip=%q err=%v", gotUser.LastRelayAt, gotUser.LastRelayIP, err)
+	}
+}

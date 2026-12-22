@@ -76,7 +76,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [redact](web/src/components/modules/redact/index.tsx) (11 files): `access-plan`, `channel`, `redact`, `setting`
 - [risk-audit](web/src/components/modules/risk-audit/index.tsx) (35 files): `access-plan`, `apikey`, `channel`, `decision-base`, `log`,
   `model`, `request-audit`, `request-audit-contract`, `request-audit-guard`, `request-audit-reply-guard`, `setting`
-- [setting](web/src/components/modules/setting/index.tsx) (36 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
+- [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
   `update`, `user`
 - [toolbar](web/src/components/modules/toolbar/index.tsx) (4 files): no direct endpoint imports
 - [usage](web/src/components/modules/usage.tsx) (1 files): `usage-report`, `user`
@@ -95,7 +95,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
   Static path matches: access_plan
 - [apikey](web/src/api/endpoints/apikey.ts): 1 files, 9 URL patterns; `/api/v1/apikey/batch`, `/api/v1/apikey/create`
   Static path matches: apikey
-- [channel](web/src/api/endpoints/channel.ts): 9 files, 15 URL patterns; `/api/v1/channel/circuits/{expr}`, `/api/v1/channel/create`
+- [channel](web/src/api/endpoints/channel.ts): 9 files, 13 URL patterns; `/api/v1/channel/circuits/{expr}`, `/api/v1/channel/create`
   Static path matches: channel, circuit_probe
 - [dashboard](web/src/api/endpoints/dashboard.ts): 1 files, 3 URL patterns; `/api/v1/stats/breakdown`, `/api/v1/stats/daily`
   Static path matches: stats
@@ -158,7 +158,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-64 groups / 307 route declarations; paths below are group-relative.
+64 groups / 305 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -179,11 +179,11 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `GET /images/batches/:id/download`; `GET /images/batches/:id/items`
   `GET /images/batches/:id/items/:custom_id/content`; `GET /images/batches/models`; `POST /images/batches`
   `POST /images/batches/:id/cancel`
-- [channel](internal/server/handlers/channel.go#L27) `/api/v1/channel` [Auth, AdminOnly, RequireJSON]
+- [channel](internal/server/handlers/channel.go#L26) `/api/v1/channel` [Auth, AdminOnly, RequireJSON]
   `DELETE /delete/:id`; `GET /circuits/:id`; `GET /list`; `GET /rpm`; `POST /create`; `POST /enable`
   `POST /fetch-model`; `POST /reset-circuit`; `POST /test`; `POST /test-proxy`; `POST /update`
-- [channel](internal/server/handlers/channel.go#L75) `/api/v1/channel` [Auth, AdminOnly]
-  `GET /last-sync-time`; `POST /import-csv`; `POST /sync`
+- [channel](internal/server/handlers/channel.go#L74) `/api/v1/channel` [Auth, AdminOnly]
+  `POST /import-csv`
 - [circuit_probe](internal/server/handlers/circuit_probe.go#L19) `/api/v1/channel` [Auth, AdminOnly]
   `GET /probe-stats`; `GET /probes/:id`; `POST /probe`
 - [count_tokens](internal/server/handlers/count_tokens.go#L15) `/v1` [APIKeyAuth, RequireJSON]
@@ -358,10 +358,10 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (100 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (302 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (305 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (535 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (537 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (9 Go files, including tests): shared cache snapshots and narrow runtime ports.

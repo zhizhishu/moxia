@@ -11,7 +11,6 @@ import { SettingFingerprintProfile } from './FingerprintProfile';
 import { SettingAccount } from './Account';
 import { SettingAccessToken } from './AccessToken';
 import { SettingInfo } from './Info';
-import { SettingLLMSync } from './LLMSync';
 import { SettingLog } from './Log';
 import { SettingBackup } from './Backup';
 import { SettingCircuitBreaker } from './CircuitBreaker';
@@ -26,6 +25,8 @@ import {
     writeSettingTabHash,
     type SettingTabId,
 } from './tabs';
+
+const SYSTEM_SECTIONS = ['network', 'stats'] as const;
 
 const TAB_ICONS: Record<SettingTabId, LucideIcon> = {
     general: User,
@@ -90,11 +91,7 @@ function renderTabRows(tab: SettingTabId): ReactNode[] {
         case 'system':
             return [
                 <div key="system" className={TWO_COLUMNS}>
-                    <SettingSystem section="network" />
-                    <div className="grid min-w-0 gap-4">
-                        <SettingLLMSync />
-                        <SettingSystem section="stats" />
-                    </div>
+                    {SYSTEM_SECTIONS.map((section) => <SettingSystem key={section} section={section} />)}
                 </div>,
             ];
         case 'logs':
@@ -164,7 +161,7 @@ export function Setting() {
                                     controls={`setting-panel-${id}`}
                                     icon={<Icon className="size-3.5 shrink-0" />}
                                     label={t(`tabs.${id}.label`)}
-                                    count={SETTING_TAB_CARD_COUNTS[id]}
+                                    count={id === 'system' ? SYSTEM_SECTIONS.length : SETTING_TAB_CARD_COUNTS[id]}
                                     active={tab === id}
                                     onClick={() => selectTab(id)}
                                 />

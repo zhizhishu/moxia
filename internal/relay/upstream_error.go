@@ -10,19 +10,20 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/zhizhishu/moxia/internal/utils/xredact"
 	"unicode"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
+	"github.com/zhizhishu/moxia/internal/utils/xredact"
 )
 
 const upstreamErrorBodyLimit = 16 * 1024
 const statusClientClosedRequest = 499
 
 type upstreamError struct {
-	statusCode    int
+	statusCode    int // actual upstream HTTP status, before relay classification
+	policyDenial  bool
 	code          string
 	strategy      string
 	message       string
@@ -32,19 +33,34 @@ type upstreamError struct {
 }
 
 func newUpstreamError(statusCode int, body []byte) *upstreamError {
-	providerCode := normalizeErrorCode(extractUpstreamErrorCode(body))
+	providerCode, providerType := upstreamErrorFields(body)
 	code := upstreamErrorCode(statusCode)
 	strategy := "preserve_status_sanitize_body"
-	if providerCode != "" {
+	if normalizeErrorCode(firstNonEmpty(providerCode, providerType)) != "" {
 		strategy = "preserve_status_sanitize_body_provider_code_observed"
+	}
+	policyDenial := false
+	// Preserve the transport status on the attempt; the relay classification is a refusal.
+	if denial, ok := errorjudge.StructuredPolicyDenial(errorjudge.Evidence{Code: providerCode, Type: providerType}); ok &&
+		(statusCode == http.StatusBadGateway || statusCode == http.StatusServiceUnavailable || (statusCode >= 400 && statusCode < 500 && statusCode != 401 && statusCode != 429)) {
+		policyDenial = true
+		code = denial
+		strategy = fmt.Sprintf("structured_policy_denial;upstream_http_status=%d", statusCode)
+	}
+	// Some relays flatten a provider enum into an error message. Stop THIS
+	// dispatch, but never promote prose to cross-request replay evidence.
+	if !policyDenial && (statusCode == 502 || statusCode == 503) && mentionsProhibitedContent(body) {
+		policyDenial, code = true, "content_policy_violation"
+		strategy = fmt.Sprintf("provider_policy_marker;upstream_http_status=%d", statusCode)
 	}
 	message := fmt.Sprintf("Upstream request failed (status %d, code %s).", statusCode, code)
 	return &upstreamError{
-		statusCode: statusCode,
-		code:       code,
-		strategy:   strategy,
-		message:    message,
-		body:       string(body),
+		statusCode:   statusCode,
+		policyDenial: policyDenial,
+		code:         code,
+		strategy:     strategy,
+		message:      message,
+		body:         string(body),
 	}
 }
 
@@ -53,6 +69,9 @@ func (e *upstreamError) Error() string {
 }
 
 func (e *upstreamError) StatusCode() int {
+	if e.policyDenial && e.statusCode >= 500 {
+		return http.StatusForbidden
+	}
 	return e.statusCode
 }
 
@@ -68,12 +87,7 @@ func (e *upstreamError) Body() string {
 	return e.body
 }
 
-// DetailedMessage is the admin-facing audit message: the generic wrapper plus a
-// sanitized, length-limited extract of the upstream response body, so an
-// administrator reading the log can see exactly why the upstream rejected the
-// request (e.g. "only Claude Code clients", "model load reached limit") instead
-// of an opaque "service_busy". This is for the audit log / per-attempt record
-// ONLY — the API-client-facing surface stays redacted via relayErrorResponse.
+// DetailedMessage is for admin-only audit; clients use the separate redacted projection.
 func (e *upstreamError) DetailedMessage() string {
 	if e == nil {
 		return ""
@@ -166,15 +180,7 @@ func localRelayErrorDetails(err error) (status int, code string, strategy string
 	return localErr.status, localErr.code, localErr.strategy, true
 }
 
-// firstTokenTimeoutError is the relay's own "the upstream answered but produced no
-// content before the group's first-token budget" failure. It is a dedicated type so
-// the unified failure referee can recognise the pre-commit first-token timeout
-// without re-parsing text — a first-token timeout must switch candidates instead of
-// being lost in fallback.ambiguous (see errorjudge baseDecision).
-//
-// Error() is byte-identical to the plain error these call sites used to return, so
-// audit messages, logs and the client-visible failure shape are unchanged: the type
-// carries information to the referee only, never to the wire.
+// Typed pre-content deadline evidence; the existing Error string is unchanged.
 type firstTokenTimeoutError struct{ seconds int }
 
 func (e *firstTokenTimeoutError) Error() string {
@@ -446,47 +452,57 @@ func isClientAbortError(err error) bool {
 }
 
 func extractUpstreamErrorCode(body []byte) string {
-	if len(body) == 0 {
+	var root map[string]any
+	if json.Unmarshal(body, &root) != nil {
 		return ""
 	}
-	var root any
-	if err := json.Unmarshal(body, &root); err != nil {
-		return ""
-	}
-	if m, ok := root.(map[string]any); ok {
-		if code := stringValue(m["code"]); code != "" {
-			return code
-		}
-		if errObj, ok := m["error"].(map[string]any); ok {
-			if code := stringValue(errObj["code"]); code != "" {
-				return code
-			}
-			if code := stringValue(errObj["type"]); code != "" {
-				return code
-			}
-		}
-	}
-	return ""
+	detail, _ := root["error"].(map[string]any)
+	return firstNonEmpty(stringValue(root["code"]), stringValue(detail["code"]), stringValue(detail["type"]))
 }
 
-// upstreamErrorFields keeps code and type distinct for policy evidence. A
-// numeric or generic code must not prevent a structured type from being read.
+// Translate only documented structured provider fields, never prompt text, prose or a bare 5xx.
 func upstreamErrorFields(body []byte) (code, typ string) {
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(body, &root); err != nil {
+	var root map[string]any
+	if json.Unmarshal(body, &root) != nil {
 		return "", ""
 	}
-	field := func(raw json.RawMessage) string {
-		var value string
-		if json.Unmarshal(raw, &value) != nil {
-			return ""
+	detail, _ := root["error"].(map[string]any)
+	code = firstNonEmpty(stringValue(detail["code"]), stringValue(root["code"]))
+	typ = firstNonEmpty(stringValue(detail["type"]), stringValue(root["type"]))
+	for _, obj := range []map[string]any{detail, root} {
+		feedback, _ := obj["promptFeedback"].(map[string]any)
+		for _, v := range []any{obj["code"], obj["type"], obj["reason"], obj["status"], feedback["blockReason"]} {
+			if prohibitedContentReason(v) {
+				return "content_policy_violation", typ
+			}
 		}
-		return strings.TrimSpace(value)
+		candidates, _ := obj["candidates"].([]any)
+		for _, candidate := range candidates {
+			entry, _ := candidate.(map[string]any)
+			if prohibitedContentReason(entry["finishReason"]) {
+				return "content_policy_violation", typ
+			}
+		}
 	}
-	var detail map[string]json.RawMessage
-	_ = json.Unmarshal(root["error"], &detail)
-	return firstNonEmpty(field(detail["code"]), field(root["code"])),
-		firstNonEmpty(field(detail["type"]), field(root["type"]))
+	return code, typ
+}
+
+func prohibitedContentReason(v any) bool {
+	switch strings.ToUpper(stringValue(v)) {
+	case "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT":
+		return true
+	}
+	return false
+}
+
+func mentionsProhibitedContent(body []byte) bool {
+	msg := extractUpstreamErrorMessage(body)
+	for _, token := range strings.FieldsFunc(msg, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
+		if prohibitedContentReason(token) {
+			return true
+		}
+	}
+	return false
 }
 
 func stringValue(value any) string {
@@ -496,10 +512,7 @@ func stringValue(value any) string {
 	return ""
 }
 
-// extractUpstreamErrorMessage pulls the human-readable message out of a JSON
-// upstream error body, covering the shapes octopus actually sees in the wild:
-// {"error":{"message":...}}, {"message":...}, {"error":"...."} (string),
-// {"detail":...}.
+// Extract only a provider error message, never process arbitrary prompt fields.
 func extractUpstreamErrorMessage(body []byte) string {
 	if len(body) == 0 {
 		return ""
@@ -722,21 +735,7 @@ func isTransientCapacityUpstreamError(err error) bool {
 	return false
 }
 
-// isRequestInvalidUpstreamError reports whether an upstream rejection is a
-// deterministic REQUEST-shape error — the upstream refused THIS request's body —
-// as opposed to a channel-health failure. A strict OpenAI-compatible gateway
-// (e.g. DeepSeek via ele-deepseek) answers a malformed body with a 400/422 whose
-// payload carries invalid_request_error / INVALID_ARGUMENT / FAILED_PRECONDITION,
-// or a raw serde "failed to deserialize the JSON body ... did not match any
-// variant" message. Such a rejection is deterministic for that request shape and
-// says nothing about the channel's health, so it must never be charged to the
-// channel circuit breaker: doing so benches a perfectly good channel for a
-// client/gateway-shape mismatch and shrinks the very failover pool that should
-// route around it. Mirrors CLIProxyAPI's isRequestInvalidError.
-//
-// A context-window overflow is a request-shape 400 too, but keeps its own
-// isContextWindowError predicate (distinct client-facing message); this one
-// covers the general malformed-body case.
+// Recognize deterministic request-shape errors, not credential or channel faults.
 func isRequestInvalidUpstreamError(err error) bool {
 	var upErr *upstreamError
 	if !errors.As(err, &upErr) || upErr == nil {
@@ -789,18 +788,16 @@ func matchRequestInvalidText(lower string) bool {
 	return false
 }
 
-// isDeterministicClientRejection reports whether an upstream failure is a rejection of
-// THIS request's payload rather than a channel-health problem: a context-window overflow
-// or a malformed/unsupported request shape. Such an error is stable across channels —
-// re-sending the identical body to a different channel cannot succeed — so the relay
-// stops iterating and the rescue loop never starts: the caller gets the real 4xx instead
-// of a gateway-shaped 502 or a 300s rescue that could only end in the same rejection.
+// Deterministic payload refusals are terminal across keys, channels and rescue rounds.
 func isDeterministicClientRejection(err error) bool {
 	if _, code, _, ok := localRelayErrorDetails(err); ok && code == redactBodyTooLargeCode {
 		// A body over the redaction scan limit is refused for the same reason no matter
 		// which channel is picked (the scan runs before that channel's send), so sweeping
 		// channels or starting a rescue round can only waste the client's time:
 		// short-circuit to the real 413 instead.
+		return true
+	}
+	if up := upstreamErrorOf(err); up != nil && up.policyDenial {
 		return true
 	}
 	return isContextWindowError(err) || (isRequestInvalidUpstreamError(err) && !isCandidateRotationUpstreamError(upstreamErrorOf(err)))

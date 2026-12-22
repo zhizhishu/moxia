@@ -44,14 +44,14 @@ func modelsRecordingUpstream(t *testing.T, counter *atomic.Int32) *httptest.Serv
 	return server
 }
 
-// 回归：保存后的自动同步（PostProcess）同样不许为类型 7/8/9 渠道拉模型
-// 清单——它们只服务各自端点。列表与选中项必须原样保留。
-func TestPostProcessSkipsAutoSyncForSystemOneChannel(t *testing.T) {
+// Even a true flag restored from a legacy backup must not trigger discovery.
+func TestPostProcessPreservesStoredModelsWithoutDiscovery(t *testing.T) {
 	cases := []struct {
 		name     string
 		typ      outbound.OutboundType
 		baseTail string
 	}{
+		{"openai chat", outbound.OutboundTypeOpenAIChat, "/v1"},
 		{"systemone", outbound.OutboundTypeSystemOne, "/v1/systemone"},
 		{"openai decisions", outbound.OutboundTypeOpenAIDecisions, "/v1/decisions"},
 		{"openai moderation", outbound.OutboundTypeOpenAIModeration, "/v1/moderations"},
@@ -76,7 +76,22 @@ func TestPostProcessSkipsAutoSyncForSystemOneChannel(t *testing.T) {
 				t.Fatalf("create channel: %v", err)
 			}
 
+			if err := op.LLMCreate(model.LLMInfo{
+				Name: "orphan-manual", Source: model.LLMSourceManual, LLMPrice: model.LLMPrice{PerCall: 3},
+			}, ctx); err != nil {
+				t.Fatal(err)
+			}
 			PostProcess(ctx, &channel)
+			PostProcess(ctx, &channel) // Repeating a save must not replace manual rows.
+			if _, err := op.LLMGet("dedicated-1"); err != nil {
+				t.Fatalf("missing price placeholder for selected model: %v", err)
+			}
+			if _, err := op.LLMGet("dedicated-1-preview"); err == nil {
+				t.Fatal("created a price row for an unselected discovery")
+			}
+			if got, ok := op.LLMGetInfo("orphan-manual"); !ok || got.Source != model.LLMSourceManual || got.PerCall != 3 {
+				t.Fatalf("unrelated manual price changed: %+v", got)
+			}
 
 			if got := requests.Load(); got != 0 {
 				t.Fatalf("the post-save sync must not fetch a model list for a type-%d channel, got %d request(s)", tc.typ, got)
@@ -92,41 +107,5 @@ func TestPostProcessSkipsAutoSyncForSystemOneChannel(t *testing.T) {
 				t.Fatalf("a skipped post-save sync must preserve selected models, got %#v", saved.SelectedModels)
 			}
 		})
-	}
-}
-
-// 同一个钩子对普通 auto_sync 渠道必须照旧生效——跳过规则不能扩大成"谁都不同步"。
-func TestPostProcessStillSyncsOrdinaryAutoSyncChannel(t *testing.T) {
-	ctx := setupPostProcessDB(t)
-	var requests atomic.Int32
-	upstream := modelsRecordingUpstream(t, &requests)
-
-	channel := model.Channel{
-		Name:           "ordinary-post-save",
-		Type:           outbound.OutboundTypeOpenAIChat,
-		Enabled:        true,
-		AutoSync:       true,
-		BaseUrls:       []model.BaseUrl{{URL: upstream.URL + "/v1"}},
-		Keys:           []model.ChannelKey{{Enabled: true, ChannelKey: "sk-post-save"}},
-		SelectedModels: []string{"model-a"},
-	}
-	if err := op.ChannelCreate(&channel, ctx); err != nil {
-		t.Fatalf("create channel: %v", err)
-	}
-
-	PostProcess(ctx, &channel)
-
-	if got := requests.Load(); got != 1 {
-		t.Fatalf("an ordinary auto-sync channel must still be synced once, got %d request(s)", got)
-	}
-	saved, err := op.ChannelGet(channel.ID, ctx)
-	if err != nil {
-		t.Fatalf("read back channel: %v", err)
-	}
-	if len(saved.DiscoveredModels) != 2 || saved.DiscoveredModels[0] != "model-a" || saved.DiscoveredModels[1] != "model-b" {
-		t.Fatalf("discovered models = %#v, want the fetched catalog", saved.DiscoveredModels)
-	}
-	if len(saved.SelectedModels) != 1 || saved.SelectedModels[0] != "model-a" {
-		t.Fatalf("selected models = %#v, want the selection untouched", saved.SelectedModels)
 	}
 }

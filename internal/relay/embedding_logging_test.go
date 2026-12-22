@@ -215,8 +215,8 @@ func TestUnparsableRequestBodyWritesRelayLog(t *testing.T) {
 
 	Handler(inbound.InboundTypeOpenAIEmbedding, c)
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("expected 500 for an unparsable body (parseRequest writes it), got %d body %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for an unparsable body (parseRequest writes it), got %d body %s", rec.Code, rec.Body.String())
 	}
 
 	logs, err := op.RelayLogList(ctx, nil, nil, 1, 50, nil)
@@ -238,8 +238,8 @@ func TestUnparsableRequestBodyWritesRelayLog(t *testing.T) {
 	if log.ErrorCode != dbmodel.RelayLogErrorCodeRequestUnparsable {
 		t.Fatalf("error_code = %q, want %q", log.ErrorCode, dbmodel.RelayLogErrorCodeRequestUnparsable)
 	}
-	if log.ErrorStatus != http.StatusInternalServerError {
-		t.Fatalf("error_status = %d, want 500", log.ErrorStatus)
+	if log.ErrorStatus != http.StatusBadRequest {
+		t.Fatalf("error_status = %d, want 400", log.ErrorStatus)
 	}
 	if log.RequestEndpoint != "embeddings" {
 		t.Fatalf("request_endpoint = %q, want \"embeddings\"", log.RequestEndpoint)
@@ -312,7 +312,7 @@ func TestParseRequestUnparsableAuditRecordsSafeReason(t *testing.T) {
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", tc.body)
 			_, _, err := parseRequest(inbound.InboundTypeOpenAIChat, c)
-			if err == nil || rec.Code != http.StatusInternalServerError {
+			if err == nil || rec.Code != http.StatusBadRequest {
 				t.Fatalf("parseRequest: err=%v status=%d", err, rec.Code)
 			}
 			logs, err := op.RelayLogList(ctx, nil, nil, 1, 50, nil)
@@ -327,7 +327,7 @@ func TestParseRequestUnparsableAuditRecordsSafeReason(t *testing.T) {
 				if strings.Contains(l.Error, private) {
 					t.Fatal("audit contains request content")
 				}
-				if l.Error == prefix+tc.suffix && l.ErrorStatus == http.StatusInternalServerError {
+				if l.Error == prefix+tc.suffix && l.ErrorStatus == http.StatusBadRequest {
 					found = true
 				}
 			}

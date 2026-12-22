@@ -437,7 +437,7 @@ func ModelAuditJobDetail(ctx context.Context, jobID int64) (model.ModelAuditJob,
 func ModelAuditResultPurge(ctx context.Context) error {
 	cutoff := time.Now().Add(-auditResultRetention)
 
-	return db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return db.WriteTx(ctx, func(tx *gorm.DB) error {
 		var oldJobIDs []int64
 		// busy（结果行仍 pending/running）的任务在**查询时**就排除，而不是捞回来再过滤：
 		// 卡住的 busy 行不会随时间自己消失，先捞后滤会让最老 200 条全 busy 时

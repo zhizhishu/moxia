@@ -333,8 +333,7 @@ func TestFetchModelsCustomChannelDoesNotMutateConfiguration(t *testing.T) {
 
 // 类型 7/8/9 手动刷新模型：不在准入处拒绝，而是真的 GET 一次 /v1/models。
 // base 尾巴是自家完整/短端点时拼装必须剥掉它（尤其 xurl 不认 /v1/decisions，
-// 不能拼成 /v1/decisions/v1/models）。自动同步是否跳过它们是另一条规则，
-// 见 ChannelSupportsAutoModelSync。
+// 不能拼成 /v1/decisions/v1/models）。
 func TestFetchModelsDedicatedChannelManualFetchAttemptsOpenAIModelsPath(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -459,31 +458,6 @@ func TestFetchModelsDedicatedChannelUnsupportedUpstreamReportsHTTPError(t *testi
 				t.Fatalf("requests = %#v, want exactly one attempt", got)
 			}
 		})
-	}
-}
-
-// 自动同步的准入排除 7/8/9：其余类型一律照旧。
-func TestChannelSupportsAutoModelSyncSkipsDedicatedChannels(t *testing.T) {
-	for _, channelType := range []outbound.OutboundType{
-		outbound.OutboundTypeSystemOne,
-		outbound.OutboundTypeOpenAIDecisions,
-		outbound.OutboundTypeOpenAIModeration,
-	} {
-		if ChannelSupportsAutoModelSync(model.Channel{Type: channelType}) {
-			t.Fatalf("automatic sync must skip channel type %d", channelType)
-		}
-	}
-	for _, channelType := range []outbound.OutboundType{
-		outbound.OutboundTypeOpenAIChat,
-		outbound.OutboundTypeOpenAIResponse,
-		outbound.OutboundTypeAnthropic,
-		outbound.OutboundTypeGemini,
-		outbound.OutboundTypeOpenAIEmbedding,
-		outbound.OutboundTypeCustomOpenAIChat,
-	} {
-		if !ChannelSupportsAutoModelSync(model.Channel{Type: channelType}) {
-			t.Fatalf("automatic sync must keep working for channel type %d", channelType)
-		}
 	}
 }
 

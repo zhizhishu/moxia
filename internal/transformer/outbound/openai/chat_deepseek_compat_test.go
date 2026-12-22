@@ -84,3 +84,41 @@ func TestApplyThirdPartyChatParamCompat(t *testing.T) {
 		}
 	}
 }
+
+func TestChatParticipantNamePreflight(t *testing.T) {
+	name := "reader"
+	for _, role := range []string{"system", "developer", "user", "assistant", "tool", "function"} {
+		want := role != "tool" && role != "function"
+		if got := hasNamedChatParticipant([]model.Message{{Role: role, Name: &name}}); got != want {
+			t.Errorf("named %s: got %t, want %t", role, got, want)
+		}
+		if hasNamedChatParticipant([]model.Message{{Role: role}}) {
+			t.Errorf("unnamed %s generated a diagnostic", role)
+		}
+	}
+}
+
+func TestChatParticipantNamesAndToolLinksOnWire(t *testing.T) {
+	const fixture = `{"model":"gpt-4o","messages":[{"role":"user","name":"reader","content":"hello"},{"role":"assistant","name":"agent","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},{"role":"tool","name":"lookup","tool_call_id":"call_1","content":"ok"},{"role":"function","name":"legacy","content":"ok"}]}`
+	for _, base := range []string{"https://api.openai.com/v1", "https://third-party.example/v1"} {
+		var req model.InternalLLMRequest
+		if err := json.Unmarshal([]byte(fixture), &req); err != nil {
+			t.Fatal(err)
+		}
+		body := chatBodyWithBase(t, &req, base)
+		messages := body["messages"].([]any)
+		if len(messages) != 4 {
+			t.Fatalf("%s: got %d messages", base, len(messages))
+		}
+		for i, want := range []string{"reader", "agent", "lookup", "legacy"} {
+			if got := messages[i].(map[string]any)["name"]; got != want {
+				t.Errorf("%s: message %d name=%v, want %s", base, i, got, want)
+			}
+		}
+		call := messages[1].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)
+		if call["id"] != "call_1" || call["function"].(map[string]any)["name"] != "lookup" ||
+			messages[2].(map[string]any)["tool_call_id"] != call["id"] {
+			t.Errorf("%s: lost tool name or call association", base)
+		}
+	}
+}

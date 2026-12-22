@@ -64,7 +64,6 @@ export function useChannelTest({ formData, channelId, t }: FormContext, { inputV
         discovered_models: formData.discovered_models?.map(cleanOneMillionModelName).filter(Boolean),
         anthropic_context_1m: formData.anthropic_context_1m,
         proxy: formData.proxy,
-        auto_sync: formData.auto_sync,
         custom_header: formData.custom_header?.filter((header) => header.header_key.trim()) || [],
         cloak: buildChannelCloakPayload(formData),
         channel_proxy: formData.channel_proxy?.trim() || null,

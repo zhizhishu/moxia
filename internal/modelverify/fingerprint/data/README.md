@@ -45,7 +45,7 @@ lm-detector @ `99c77bca4a9e07c9d17b9f3e44fd0c274e3356b7`，MIT。参考库 2026-
 
 ## Linux 离线验收
 
-主线程已在 `go.mod`/`go.sum` 固定纯 Go 运行时 `github.com/tetratelabs/wazero v1.9.0`（与上游 SDK 对齐、零 CGO、默认随正式构建一并编入）。内核实例串行执行，10s 超时，128 MiB 内存页上限。正常启用前校验固定集 top-1/3、NLL、近邻与误判风险阈值。不可混搭旧近邻、旧黄金或旧分差策略。
+主线程已在 `go.mod`/`go.sum` 固定纯 Go 运行时 `github.com/tetratelabs/wazero v1.9.0`（与上游 SDK 对齐、零 CGO、默认随正式构建一并编入）。内核实例串行执行，15s 超时，128 MiB 内存页上限。正常启用前校验固定集 top-1/3、NLL、近邻与误判风险阈值。不可混搭旧近邻、旧黄金或旧分差策略。
 
 ```sh
 node --experimental-strip-types internal/modelverify/fingerprint/testdata/generate-reference.mjs \

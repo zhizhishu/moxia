@@ -8,22 +8,36 @@ import (
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
 	"github.com/zhizhishu/moxia/internal/relay/intervention"
 )
 
-// isEligibleForInterventionRescue evaluates whether a final error is eligible for machine-first
-// automatic rescue / manual intervention (e.g. transient 429 / 5xx / network hiccups).
-// Deterministic 4xx (except 429 and 401), context-window overflow, malformed request, and client
-// abort are not eligible; 401 is rescued because flaky gateways throw spurious ones during bad
-// windows (see the StatusUnauthorized branch below).
-func isEligibleForInterventionRescue(err error) bool {
-	if err == nil {
+// terminalCandidateResult reports request-wide terminal refusals (policy denial,
+// deterministic client/payload fault, or client abort) that must stop remaining
+// keys, channels, fallback pools, and rescue loops. Channel-local non-retryable
+// failures (ambiguous first-token timeout, prelude-only empty stream) return
+// false so the outer candidate loop still fails over to the next channel.
+func terminalCandidateResult(r attemptResult) bool {
+	if r.Success || r.Written || r.Skipped || r.Err == nil {
 		return false
 	}
-	// All rescue decisions are owned by the unified failure referee. Legacy
-	// detector helpers still feed evidence in errorjudge_bridge.go, but this hook
-	// must not make a second, independent retry/rescue judgment.
-	return judgeFailureEvidence(err, 0, false, false).Rescue
+	if r.Fatal || isClientAbortError(r.Err) || isDeterministicClientRejection(r.Err) {
+		return true
+	}
+	if r.Retryable {
+		return false
+	}
+	answered := r.StatusCode >= 200 && r.StatusCode < 300
+	d := judgeFailureEvidence(r.Err, r.StatusCode, answered, false)
+	return d.Category == errorjudge.CategoryContentPolicy || d.Category == errorjudge.CategoryClientError
+}
+
+func isEligibleForInterventionRescue(err error) bool {
+	if err == nil || isClientAbortError(err) || isDeterministicClientRejection(err) {
+		return false
+	}
+	d := judgeFailureEvidence(err, 0, false, false)
+	return d.Rescue && d.Category != errorjudge.CategoryContentPolicy
 }
 
 // isExhaustedQuotaWithoutRetryWindow matches only specific provider quota

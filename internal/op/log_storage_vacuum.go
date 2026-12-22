@@ -79,7 +79,10 @@ func sqliteVacuumLockedWithOpts(ctx context.Context, opts incrementalVacuumOptio
 }
 
 func sqliteFullVacuumLocked(ctx context.Context) (string, error) {
-	safe, reason := relayLogVacuumSafe(ctx)
+	safe, reason, probeErr := relayLogVacuumSafety(ctx)
+	if probeErr != nil {
+		return "", probeErr
+	}
 	if !safe {
 		return "", errors.New(reason)
 	}
@@ -127,18 +130,23 @@ func sqliteFullVacuumLocked(ctx context.Context) (string, error) {
 // 判据：可用空间 > 当前库大小 + 512MB 余量。拿不到库大小或可用空间时一律
 // 判不安全(保守)，因为误判"够"的代价远大于少回收一次空间。
 func relayLogVacuumSafe(ctx context.Context) (bool, string) {
+	safe, reason, _ := relayLogVacuumSafety(ctx)
+	return safe, reason
+}
+
+func relayLogVacuumSafety(ctx context.Context) (bool, string, error) {
 	var pageCount, pageSize int64
 	row := db.GetDB().WithContext(ctx).Raw("PRAGMA page_count").Row()
 	if err := row.Scan(&pageCount); err != nil {
-		return false, "无法读取数据库大小，已跳过空间回收"
+		return false, "无法读取数据库大小，已跳过空间回收", err
 	}
 	row = db.GetDB().WithContext(ctx).Raw("PRAGMA page_size").Row()
 	if err := row.Scan(&pageSize); err != nil {
-		return false, "无法读取数据库页大小，已跳过空间回收"
+		return false, "无法读取数据库页大小，已跳过空间回收", err
 	}
 	dbBytes := pageCount * pageSize
 	if dbBytes <= 0 {
-		return false, "数据库大小异常，已跳过空间回收"
+		return false, "数据库大小异常，已跳过空间回收", nil
 	}
 
 	var dbPath string
@@ -146,8 +154,11 @@ func relayLogVacuumSafe(ctx context.Context) (bool, string) {
 	// database_list 返回 (seq, name, file) 三列
 	var seq int64
 	var name string
-	if err := row.Scan(&seq, &name, &dbPath); err != nil || dbPath == "" {
-		return false, "无法定位数据库文件，已跳过空间回收"
+	if err := row.Scan(&seq, &name, &dbPath); err != nil {
+		return false, "无法定位数据库文件，已跳过空间回收", err
+	}
+	if dbPath == "" {
+		return false, "无法定位数据库文件，已跳过空间回收", nil
 	}
 	// 取数据库文件所在目录的可用空间
 	dir := dbPath
@@ -157,14 +168,14 @@ func relayLogVacuumSafe(ctx context.Context) (bool, string) {
 
 	free, ok := diskspace.Available(dir)
 	if !ok {
-		return false, "无法读取磁盘可用空间，已跳过空间回收"
+		return false, "无法读取磁盘可用空间，已跳过空间回收", nil
 	}
 
 	const margin = 512 << 20 // 512MB 余量，留给正常写入
 	if free < dbBytes+margin {
-		return false, "磁盘可用空间不足以安全回收(需要约 " + humanBytes(dbBytes+margin) + "，实际可用 " + humanBytes(free) + ")，已跳过"
+		return false, "磁盘可用空间不足以安全回收(需要约 " + humanBytes(dbBytes+margin) + "，实际可用 " + humanBytes(free) + ")，已跳过", nil
 	}
-	return true, ""
+	return true, "", nil
 }
 
 // humanBytes 把字节数格式化成便于阅读的形式，只用于给用户看的说明文字。

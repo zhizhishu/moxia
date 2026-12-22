@@ -92,7 +92,7 @@ function draft(overrides = {}) {
         cloak_shape: '', channel_proxy: '', param_override: '', keys: [{ enabled: true, channel_key: 'fixture-key' }],
         model: 'sample-model', custom_model: '', discovered_models: [], selected_models: ['sample-model'],
         anthropic_context_1m: false, thinking_to_content: false, capabilities: [], enabled: true,
-        proxy: false, auto_sync: false, match_regex: '', openai_chat_path: '', openai_models_path: '',
+        proxy: false, match_regex: '', openai_chat_path: '', openai_models_path: '',
         openai_embeddings_path: '', openai_images_path: '', access_plan_ids: [], ...overrides,
     };
 }

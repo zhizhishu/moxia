@@ -1,6 +1,8 @@
 package op
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"gorm.io/gorm"
 )
 
 func accessRow(ip, ua string, key int, first, last int64) model.UserAccessSeen {
@@ -405,5 +408,59 @@ func TestUserAccessPruneOldRows(t *testing.T) {
 	db.GetDB().Model(&model.UserAccessSeen{}).Count(&n)
 	if n != 0 {
 		t.Fatalf("old row not pruned, %d left", n)
+	}
+}
+
+// A statement can succeed before a later statement aborts the same transaction.
+// New ingress during that failure and the original snapshot must both survive.
+func TestAuditCountSnapshotRetriesRollbackWithoutDoubleCounting(t *testing.T) {
+	ctx := setupUserTest(t)
+	resetUserAccessPending(t)
+	now := time.Now().Unix()
+	key := model.UserAccessSeenKey(19, 2, "192.0.2.1", "audit")
+	add := func(at int64) { UserAccessRecord(19, 2, "192.0.2.1", "audit", at) }
+	add(now)
+	count := func(r *model.UserAccessSeen) *int64 { return &r.Requests }
+	rejected := errors.New("rollback fixture")
+	err := flushCountedAudit(ctx, &userAccessPendingMu, &userAccessPending, count, func(tx *gorm.DB, row model.UserAccessSeen) error {
+		if err := userAccessUpsert(tx, row); err != nil {
+			return err
+		}
+		add(now + 3)
+		return rejected
+	})
+	if !errors.Is(err, rejected) {
+		t.Fatalf("rollback error %v", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := UserAccessSaveDB(cancelled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled flush: %v", err)
+	}
+	for range 2 {
+		if err := UserAccessSaveDB(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got model.UserAccessSeen
+	if err := db.GetDB().Where("seen_key = ?", key).First(&got).Error; err != nil || got.Requests != 2 || got.FirstSeen != now || got.LastSeen != now+3 {
+		t.Fatalf("counts=%d first=%d last=%d err=%v", got.Requests, got.FirstSeen, got.LastSeen, err)
+	}
+
+	// A sample arriving during a *successful* commit must not be acknowledged
+	// with the older snapshot: only the committed count is subtracted.
+	add(now + 5)
+	err = flushCountedAudit(ctx, &userAccessPendingMu, &userAccessPending, count, func(tx *gorm.DB, row model.UserAccessSeen) error {
+		add(now + 8)
+		return userAccessUpsert(tx, row)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := UserAccessSaveDB(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GetDB().First(&got, got.ID).Error; err != nil || got.Requests != 4 || got.LastSeen != now+8 {
+		t.Fatalf("merged count=%d last=%d err=%v", got.Requests, got.LastSeen, err)
 	}
 }

@@ -116,7 +116,6 @@ export type Channel = {
     probe_max_failures?: number;
     probe_model?: string;
     proxy: boolean;
-    auto_sync: boolean;
     custom_header: CustomHeader[];
     cloak: ChannelCloak;
     param_override?: string | null;
@@ -190,7 +189,6 @@ export type CreateChannelRequest = {
     probe_max_failures?: number;
     probe_model?: string;
     proxy?: boolean;
-    auto_sync?: boolean;
     custom_header?: CustomHeader[];
     cloak?: ChannelCloak;
     channel_proxy?: string | null;
@@ -242,7 +240,6 @@ export type UpdateChannelRequest = {
     thinking_to_content?: boolean;
     capabilities?: string[];
     proxy?: boolean;
-    auto_sync?: boolean;
     custom_header?: CustomHeader[];
     cloak?: ChannelCloak;
     channel_proxy?: string | null;
@@ -299,7 +296,6 @@ export type ChannelTestConfig = {
     selected_models?: string[];
     anthropic_context_1m?: boolean;
     proxy?: boolean;
-    auto_sync?: boolean;
     custom_header?: CustomHeader[];
     cloak?: ChannelCloak;
     channel_proxy?: string | null;

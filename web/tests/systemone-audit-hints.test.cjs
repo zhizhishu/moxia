@@ -40,12 +40,10 @@ test('typeOpenAIDecisions and typeOpenAIModeration labels and hints exist in eve
 test('typeSystemOneHint asks for a base URL and makes manual refresh and entry explicit', () => {
     const manual = { zh_hans: /手动刷新/, zh_hant: /手動重新整理/, en: /Refresh the list/ };
     const typeByHand = { zh_hans: /手填模型名/, zh_hant: /手填模型名稱/, en: /enter names manually/ };
-    const noAuto = { zh_hans: /不会自动同步/, zh_hant: /不會自動同步/, en: /do not sync automatically/ };
     for (const name of LOCALES) {
         const hint = readLocale(name).channel.form.typeSystemOneHint;
         assert.ok(hint, `${name}: typeSystemOneHint missing`);
         assert.match(hint, /根地址|根位址|base URL/);
-        assert.match(hint, noAuto[name], `${name}: 必须说明不自动同步`);
         assert.match(hint, manual[name], `${name}: 必须说明可手动刷新拉候选`);
         assert.match(hint, typeByHand[name], `${name}: 必须说明没有 models 接口时可手填`);
     }

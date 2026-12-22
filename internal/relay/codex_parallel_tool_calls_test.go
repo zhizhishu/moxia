@@ -37,23 +37,25 @@ func TestEnsureCodexParallelToolCallsDefaultsFalseWhenNil(t *testing.T) {
 // wire, so there is no pairing rule to satisfy. An unset field must stay unset (no
 // headless coercion) and an explicit true stays the client's own choice.
 func TestEnsureCodexParallelToolCallsSkipsLiteDeniedModels(t *testing.T) {
-	trueVal := true
-	nilModelReq := &transformerModel.InternalLLMRequest{
-		Model: "gpt-5.5",
-	}
-	explicitTrueReq := &transformerModel.InternalLLMRequest{
-		Model:             "gpt-5.5",
-		ParallelToolCalls: &trueVal,
-	}
+	for _, modelName := range []string{"gpt-5.5", "gpt-5-mini", "gpt-5-mini-2025-08-07"} {
+		trueVal := true
+		nilModelReq := &transformerModel.InternalLLMRequest{
+			Model: modelName,
+		}
+		explicitTrueReq := &transformerModel.InternalLLMRequest{
+			Model:             modelName,
+			ParallelToolCalls: &trueVal,
+		}
 
-	ensureCodexParallelToolCalls(nilModelReq)
-	ensureCodexParallelToolCalls(explicitTrueReq)
+		ensureCodexParallelToolCalls(nilModelReq)
+		ensureCodexParallelToolCalls(explicitTrueReq)
 
-	if nilModelReq.ParallelToolCalls != nil {
-		t.Fatalf("expected parallel_tool_calls to stay unset for a Lite-denied model, got %#v", nilModelReq.ParallelToolCalls)
-	}
-	if explicitTrueReq.ParallelToolCalls == nil || !*explicitTrueReq.ParallelToolCalls {
-		t.Fatalf("expected explicit client true to survive for a Lite-denied model, got %#v", explicitTrueReq.ParallelToolCalls)
+		if nilModelReq.ParallelToolCalls != nil {
+			t.Fatalf("expected parallel_tool_calls to stay unset for Lite-denied model %q, got %#v", modelName, nilModelReq.ParallelToolCalls)
+		}
+		if explicitTrueReq.ParallelToolCalls == nil || !*explicitTrueReq.ParallelToolCalls {
+			t.Fatalf("expected explicit client true to survive for Lite-denied model %q, got %#v", modelName, explicitTrueReq.ParallelToolCalls)
+		}
 	}
 }
 

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import { logger } from '@/lib/logger';
 import type { ChannelTestRequest, FetchModelRequest } from './types';
@@ -57,52 +57,6 @@ export function useFetchModel() {
         },
         onError: (error) => {
             logger.error('模型列表获取失败:', error);
-        },
-    });
-}
-
-/**
- * 获取渠道最后同步时间 Hook
- * 
- * @example
- * const lastSyncTime = useLastSyncTime();
- * 
- * if (lastSyncTime) {
- *   console.log('最后同步时间:', new Date(lastSyncTime).toLocaleString());
- * }
- */
-export function useLastSyncTime() {
-    return useQuery({
-        queryKey: ['channels', 'last-sync-time'],
-        queryFn: async () => {
-            return apiClient.get<string>('/api/v1/channel/last-sync-time');
-        },
-        refetchInterval: 30000,
-    });
-}
-/**
- * 同步渠道 Hook
- * 
- * @example
- * const syncChannel = useSyncChannel();
- * 
- * syncChannel.mutate();
- */
-export function useSyncChannel() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: async () => {
-            return apiClient.post<null>('/api/v1/channel/sync');
-        },
-        onSuccess: () => {
-            logger.log('渠道同步成功');
-            queryClient.invalidateQueries({ queryKey: ['channels', 'last-sync-time'] });
-            queryClient.invalidateQueries({ queryKey: ['channels', 'list'] });
-            queryClient.invalidateQueries({ queryKey: ['models', 'channel'] });
-            queryClient.invalidateQueries({ queryKey: ['models', 'list'] });
-        },
-        onError: (error) => {
-            logger.error('渠道同步失败:', error);
         },
     });
 }

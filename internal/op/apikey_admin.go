@@ -19,6 +19,7 @@ var apiKeyCacheLock sync.Mutex
 // 与 userRelayIPPending 同一思路：转发路径只改内存，周期任务批量补齐 DB。
 var apiKeyLastUsedPending = make(map[int]userRelayIPRecord)
 var apiKeyLastUsedPendingLock sync.Mutex
+var apiKeyLastUsedFlushMu sync.Mutex
 
 const apiKeyBatchMaxIDs = 500
 
@@ -42,15 +43,17 @@ func APIKeyRecordUse(apiKeyID int, requestIP string, usedAt int64) {
 		key.LastUsedIP = requestIP
 	}
 	apiKeyCache.Set(apiKeyID, key)
-	apiKeyCacheLock.Unlock()
 
 	apiKeyLastUsedPendingLock.Lock()
 	apiKeyLastUsedPending[apiKeyID] = userRelayIPRecord{ip: key.LastUsedIP, relayAt: usedAt}
 	apiKeyLastUsedPendingLock.Unlock()
+	apiKeyCacheLock.Unlock()
 }
 
-// APIKeyLastUsedSaveDB 把待落库的「最近使用」批量写进数据库。写失败不回队（同 UserRelayIPSaveDB）。
+// APIKeyLastUsedSaveDB 把待落库的「最近使用」批量写进数据库。同一 Key 的失败项按时间合并回队。
 func APIKeyLastUsedSaveDB(ctx context.Context) error {
+	apiKeyLastUsedFlushMu.Lock()
+	defer apiKeyLastUsedFlushMu.Unlock()
 	apiKeyLastUsedPendingLock.Lock()
 	if len(apiKeyLastUsedPending) == 0 {
 		apiKeyLastUsedPendingLock.Unlock()
@@ -60,16 +63,7 @@ func APIKeyLastUsedSaveDB(ctx context.Context) error {
 	apiKeyLastUsedPending = make(map[int]userRelayIPRecord, len(pending))
 	apiKeyLastUsedPendingLock.Unlock()
 
-	var firstErr error
-	for id, record := range pending {
-		if err := db.GetDB().WithContext(ctx).Model(&model.APIKey{}).Where("id = ?", id).Updates(map[string]any{
-			"last_used_ip": record.ip,
-			"last_used_at": record.relayAt,
-		}).Error; err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("failed to record API key last use: %w", err)
-		}
-	}
-	return firstErr
+	return flushLastActivity(ctx, pending, &apiKeyLastUsedPendingLock, &apiKeyLastUsedPending, &model.APIKey{}, "last_used_ip", "last_used_at")
 }
 
 // apiKeyOverlayPendingLastUsed 让「从库重载缓存」不丢掉还没落库的最近使用。

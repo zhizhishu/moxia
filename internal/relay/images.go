@@ -371,7 +371,7 @@ runIterator:
 			// EffectDisableChannel 停渠道）与 channel.DisableCircuitBreaker 这个按渠道的豁免
 			// 在图片链**没有**接上——今天仍是 base 的行为。要接属于产品取舍（一次图片错误
 			// 就硬停渠道/Key 的影响面），不在这一包里顺手改。
-			breakerCounted := decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
+			breakerCounted := decision.Category != errorjudge.CategoryContentPolicy && decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
 			if !channel.DisableCircuitBreaker && breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
@@ -409,9 +409,7 @@ runIterator:
 				return
 			}
 
-			// 记下「未提交首字超时」这次失败：候选（含回退池）全跑完后要在当前渠道补一轮（见
-			// 下方 firstTokenRetryPending 收尾）。其它失败不补——这里只把裁判的消费接上，
-			// 不改图片链原有的一次性候选遍历口径。
+			// 未提交首字超时在候选跑完后按 firstTokenRetryPending 补一轮。
 			if decision.RuleID == errorjudge.RuleFirstTokenTimeoutUncommitted && decision.ShouldRetry() {
 				firstTokenRetryItem = candidateItem
 				firstTokenRetryPending = true
@@ -420,8 +418,10 @@ runIterator:
 			}
 
 			lastErr = fmt.Errorf("channel %s failed: %w", channel.Name, fwdErr)
-			// 重试方向由裁判定（开关开：首字超时未提交 → 继续跑候选；开关关：维持改动前的
-			// fallback.ambiguous → 不重试）；429 保留既有的同渠道换 Key 口径。
+			if decision.Category == errorjudge.CategoryContentPolicy || decision.Category == errorjudge.CategoryClientError || isDeterministicClientRejection(fwdErr) || isClientAbortError(fwdErr) {
+				allAttempts = append(allAttempts, iter.Attempts()...)
+				goto finishImages
+			}
 			if !decision.ShouldRetry() && !shouldTryNextChannelKey(recordStatusCode) {
 				break
 			}
@@ -480,6 +480,7 @@ runIterator:
 		}
 	}
 
+finishImages:
 	finalErr := lastErr
 	// 整轮候选全被闸门拒（一次真实发送都没有）：终态同 relay.go——429 channel_rate_limited，
 	// 而不是 routeSelectionErrorFromAttempts 的「没渠道」503。

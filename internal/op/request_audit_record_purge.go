@@ -6,6 +6,7 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"gorm.io/gorm"
 )
 
 // 拦截记录的分层保留（next-1129b 第 4 件，方案 A，用户 11-29 拍板）。
@@ -50,10 +51,9 @@ func RequestAuditRecordTextPurge(ctx context.Context, now time.Time, textRetenti
 	if !ok {
 		return 0, nil
 	}
-	res := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{}).
-		Where("created_at < ? AND sample_text <> ''", cutoff).
-		Update("sample_text", "")
-	return res.RowsAffected, res.Error
+	return maintenancePurgeBatch(ctx, 200, func(tx *gorm.DB) *gorm.DB {
+		return tx.Model(&model.RequestAuditRecord{}).Where("created_at < ? AND sample_text <> ''", cutoff)
+	}, func(q *gorm.DB) *gorm.DB { return q.Update("sample_text", "") })
 }
 
 // RequestAuditRecordPurge 删行：created_at 早于 cutoff 的整行删除（元数据也不留了）。
@@ -62,8 +62,30 @@ func RequestAuditRecordPurge(ctx context.Context, now time.Time, rowRetention ti
 	if !ok {
 		return 0, nil
 	}
-	res := db.GetDB().WithContext(ctx).
-		Where("created_at < ?", cutoff).
-		Delete(&model.RequestAuditRecord{})
-	return res.RowsAffected, res.Error
+	return maintenancePurgeBatch(ctx, 200, func(tx *gorm.DB) *gorm.DB {
+		return tx.Model(&model.RequestAuditRecord{}).Where("created_at < ?", cutoff)
+	}, func(q *gorm.DB) *gorm.DB { return q.Delete(&model.RequestAuditRecord{}) })
+}
+
+// One bounded transaction per tick. Reapply the eligibility predicate on write;
+// a changed row must not be purged merely because it appeared in the candidate set.
+func maintenancePurgeBatch(ctx context.Context, limit int, scope func(*gorm.DB) *gorm.DB, apply func(*gorm.DB) *gorm.DB) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	var affected int64
+	err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		affected = 0
+		var ids []int64
+		if err := scope(tx).Order("id").Limit(min(limit, 200)).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+			return err
+		}
+		res := apply(scope(tx).Where("id IN ?", ids))
+		affected = res.RowsAffected
+		return res.Error
+	})
+	if err != nil {
+		return 0, err
+	}
+	return affected, nil
 }

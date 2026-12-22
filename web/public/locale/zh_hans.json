@@ -837,22 +837,6 @@
       "confirmClearTitle": "确认清除令牌",
       "confirmClearDesc": "清除后当前管理员令牌将立刻失效。确认继续？"
     },
-    "llmSync": {
-      "title": "渠道同步",
-      "syncInterval": {
-        "label": "自动同步间隔（小时）",
-        "placeholder": "请输入间隔（小时）"
-      },
-      "manualSync": {
-        "label": "手动同步渠道",
-        "button": "立即同步",
-        "syncing": "同步中..."
-      },
-      "lastSync": "上次同步",
-      "neverSynced": "从未同步",
-      "syncSuccess": "渠道同步成功",
-      "syncFailed": "渠道同步失败"
-    },
     "account": {
       "title": "账户设置",
       "save": "保存",
@@ -1032,7 +1016,7 @@
       },
       "system": {
         "label": "系统",
-        "description": "代理、跨域、同步与统计"
+        "description": "代理、跨域与统计"
       },
       "logs": {
         "label": "日志与备份",
@@ -1901,7 +1885,7 @@
       "typeCustomOpenAIChat": "Custom",
       "typeCustomOpenAIChatHint": "填完整聊天地址，原样发送；嵌入、图片或视频请在对应路径填完整地址。",
       "typeSystemOne": "SystemOne (Jev)",
-      "typeSystemOneHint": "填根地址即可。模型不会自动同步，请手动刷新或手填模型名。",
+      "typeSystemOneHint": "填根地址即可。请手动刷新或手填模型名。",
       "typeSystemOneRefreshHint": "刷新只会更新候选列表。没有列表时可手填模型名。",
       "typeOpenAIDecisions": "OpenAI Decisions（决策）",
       "typeOpenAIDecisionsHint": "填根地址即可。只做审查决策，不接收聊天请求。",
@@ -1909,10 +1893,6 @@
       "typeOpenAIModerationHint": "填根地址即可。只做内容审查，不接收聊天请求。",
       "openaiChatPath": "Chat 端点路径",
       "openaiModelsPath": "Models 端点路径",
-      "autoSync": "自动同步",
-      "autoSyncHint": "保存后和定时同步时更新列表。新模型要手动启用后才能用于方案。",
-      "autoSyncManualOnlyBadge": "仅手动",
-      "autoSyncDisabledHint": "此类型不定时同步，可手动刷新或手填模型。",
       "autoGroup": "模型池补全",
       "autoGroupNone": "不自动加入",
       "autoGroupFuzzy": "智能（推荐）",

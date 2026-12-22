@@ -90,6 +90,8 @@ func TestApplyChannelWireHeadersDropsLiteForGPT55AfterCustomHeaders(t *testing.T
 	}{
 		{model: "gpt-5.5", want: ""},
 		{model: "gpt-5.5-pro", want: ""},
+		{model: "gpt-5-mini", want: ""},
+		{model: "gpt-5-mini-2025-08-07", want: ""},
 		{model: "gpt-5.6-sol", want: "true"},
 	}
 	for _, tc := range cases {

@@ -14,6 +14,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/zhizhishu/moxia/internal/modelcatalog"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
@@ -353,17 +354,6 @@ func isOpenAIOfficialChatBase(baseUrl string) bool {
 	return strings.Contains(strings.ToLower(baseUrl), "api.openai.com")
 }
 
-// applyThirdPartyChatParamCompat makes a chat/completions request safe for a
-// third-party OpenAI-compatible upstream. A Responses-shaped client (e.g.
-// Cursor) carries OpenAI-only params (prompt_cache_key / prompt_cache_retention
-// / safety_identifier / store) and sometimes a malformed tool_choice; every
-// third-party upstream we forward to over chat/completions (DeepSeek, GLM, Qwen,
-// MiniMax, Kimi, Grok, ...) 400s on them ("Unsupported parameter(s): ..." or
-// "did not match any variant of untagged enum ChatCompletionToolChoiceOption").
-// We strip the residue params for every non-official chat upstream (OpenAI's own
-// models are served over the Responses endpoint, not this path) and always
-// normalise a malformed tool_choice. Keyed on the upstream, not a per-model
-// allowlist, so a newly-added provider is covered automatically.
 var deepseekRSeriesRegex = regexp.MustCompile(`(?i)deepseek-r\d+`)
 
 func isDeepSeekReasonerModel(model string) bool {
@@ -386,6 +376,8 @@ func isDeepSeekReasonerModel(model string) bool {
 		(strings.Contains(lower, "deepseek-v4") && strings.Contains(lower, "thinking"))
 }
 
+// Keep participant names on the wire: a non-official host alone is not a capability signal.
+// A debug-only preflight helps diagnose a 422; it never changes the request or retries it.
 func applyThirdPartyChatParamCompat(request *model.InternalLLMRequest, baseUrl string) {
 	if request == nil {
 		return
@@ -405,18 +397,7 @@ func applyThirdPartyChatParamCompat(request *model.InternalLLMRequest, baseUrl s
 	// service_tier is OpenAI Responses residue; vercel AI Gateway / z.ai chat 400
 	// on unknown top-level fields (live log id 1787047851119 carried service_tier).
 	request.ServiceTier = nil
-	// 思考强度：按上游模型族分别投影，而不是一刀切清空。
-	//
-	// 这里原先是 `request.ReasoningEffort = ""` 一行到底，理由是"严格第三方
-	// 上游（DeepSeek serde）遇到不认识的参数会 400"。防 400 是真的，但代价
-	// 是所有国产模型**永远收不到强度**——DeepSeek / Qwen / Kimi / MiniMax /
-	// 百川 / 混元 / 阶跃全走这条 chat 路径，客户端要 max，上游看到的是一个
-	// 没有任何强度语义的裸请求。而且 ReasoningBudget / AdaptiveThinking 都是
-	// json:"-"，序列化时根本不出去，连兜底通道都没有。
-	//
-	// 正确做法是参考项目的共识（new-api / CLIProxyAPI 都是这个路数）：
-	// 已知厂商走显式转换；已知厂商但模型不支持就静默剥离；完全未知的不猜。
-	// 落到这里就是按模型族分三档，见 applyReasoningProjection。
+	// Project effort for known providers without guessing for unknown ones.
 	applyReasoningProjection(request)
 
 	// Reasoning models (o1, o3, o4, gpt-5, deepseek-reasoner/r1) reject sampling parameters.
@@ -431,6 +412,21 @@ func applyThirdPartyChatParamCompat(request *model.InternalLLMRequest, baseUrl s
 	if len(request.Messages) > 1 {
 		request.Messages = mergeConsecutiveSameRoleChatMessages(request.Messages)
 	}
+	if log.GetLevel() == "debug" && hasNamedChatParticipant(request.Messages) {
+		log.Debugf("Chat preflight: participant messages[].name is present. If this upstream returns 422 for that field, check its participant-name support; tool/function names and call IDs are separate.")
+	}
+}
+
+func hasNamedChatParticipant(messages []model.Message) bool {
+	for i := range messages {
+		switch messages[i].Role {
+		case "system", "developer", "user", "assistant":
+			if messages[i].Name != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func mergeConsecutiveSameRoleChatMessages(messages []model.Message) []model.Message {

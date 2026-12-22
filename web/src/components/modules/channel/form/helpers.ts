@@ -48,18 +48,6 @@ export function isDedicatedAuditChannel(type: ChannelType) {
     return isSystemOneChannel(type) || isOpenAIDecisionsChannel(type) || isOpenAIModerationChannel(type);
 }
 /**
- * 自动同步模型列表一直关着的渠道：自定义(6) 和三类专用审计渠道(7/8/9)。
- *
- * 自动同步是后台定期拉模型列表，而这些类型都没有「稳定的 model 列表地址」这层语义：
- * SystemOne 只对 /v1/systemone 负责，Decisions/Moderation 只对 /v1/decisions、/v1/moderations
- * 负责（都不是 OpenAI 的聊天 /v1/models），自定义渠道的地址是用户自己写的一条完整请求网址。
- * 所以自动同步是有意不做的，不是漏了。
- */
-export function modelListSyncDisabled(type: ChannelType) {
-    return isCustomOpenAIChat(type) || isDedicatedAuditChannel(type);
-}
-
-/**
  * 手动刷新**没有任何类型需要禁用**（含 SystemOne / type 7）：手动刷新是管理员的一次
  * 显式动作，后端只用它拉「候选模型」——候选不是网关授权，也不代表这些模型在代理路径
  * 上能用；上游没有 models 接口时照样可以手填模型名。

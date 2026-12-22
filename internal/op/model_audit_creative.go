@@ -327,10 +327,10 @@ func ModelAuditCreativeClearUnpinned(ctx context.Context) (int64, error) {
 // ModelAuditCreativePurge 自动清理：7 天前、没收藏、已经出完的图。
 func ModelAuditCreativePurge(ctx context.Context, now time.Time) (int64, error) {
 	cutoff := now.Add(-creativeRetention)
-	res := db.GetDB().WithContext(ctx).
-		Where("pinned = ? AND COALESCE(finished_at, created_at) < ? AND status IN ?", false, cutoff, creativeTerminalStates).
-		Delete(&model.ModelAuditCreative{})
-	return res.RowsAffected, res.Error
+	return maintenancePurgeBatch(ctx, 200, func(tx *gorm.DB) *gorm.DB {
+		return tx.Model(&model.ModelAuditCreative{}).
+			Where("pinned = ? AND COALESCE(finished_at, created_at) < ? AND status IN ?", false, cutoff, creativeTerminalStates)
+	}, func(q *gorm.DB) *gorm.DB { return q.Delete(&model.ModelAuditCreative{}) })
 }
 
 // creativePNGHeader 是 PNG 文件头：上传的字节必须以它开头（前端 canvas toBlob

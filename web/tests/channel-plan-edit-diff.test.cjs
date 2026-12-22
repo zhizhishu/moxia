@@ -142,7 +142,6 @@ function channelFixture(extra = {}) {
         probe_max_failures: 0,
         probe_model: '',
         proxy: false,
-        auto_sync: false,
         custom_header: [],
         cloak: { mode: 'auto', profile_id: 0, shape: '' },
         channel_proxy: '',

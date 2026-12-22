@@ -81,14 +81,16 @@ func TestEnsureCodexReasoningContextNilRequestIsNoop(t *testing.T) {
 // not be forced either — a headless constraint has no justification and may itself be
 // rejected by the upstream.
 func TestEnsureCodexReasoningContextSkipsLiteDeniedModels(t *testing.T) {
-	req := &transformerModel.InternalLLMRequest{
-		Model: "gpt-5.5",
-	}
+	for _, modelName := range []string{"gpt-5.5", "gpt-5-mini", "gpt-5-mini-2025-08-07"} {
+		req := &transformerModel.InternalLLMRequest{
+			Model: modelName,
+		}
 
-	ensureCodexReasoningContext(req)
+		ensureCodexReasoningContext(req)
 
-	if req.ReasoningContext != "" {
-		t.Fatalf("expected no forced reasoning.context for a Lite-denied model, got %q", req.ReasoningContext)
+		if req.ReasoningContext != "" {
+			t.Fatalf("expected no forced reasoning.context for Lite-denied model %q, got %q", modelName, req.ReasoningContext)
+		}
 	}
 }
 

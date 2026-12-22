@@ -159,7 +159,7 @@ const payloads = load('src/components/modules/channel/createPayload.ts', {
     './channel-plan-utils': planUtils,
 });
 const FROZEN_KEYS = [
-    'anthropic_context_1m', 'auto_sync', 'base_urls', 'channel_proxy', 'cloak', 'custom_header',
+    'anthropic_context_1m', 'base_urls', 'channel_proxy', 'cloak', 'custom_header',
     'custom_model', 'disable_circuit_breaker', 'discovered_models', 'enabled', 'key_select_strategy',
     'keys', 'match_regex', 'max_concurrent', 'model', 'model_mapping', 'name', 'openai_chat_path',
     'openai_embeddings_path', 'openai_images_path', 'openai_models_path', 'param_override', 'priority',

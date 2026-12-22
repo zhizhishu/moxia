@@ -22,7 +22,6 @@ export const SettingKey = {
     ModelInfoUpdateInterval: 'model_info_update_interval',
     PriceAutoSyncEnabled: 'price_auto_sync_enabled',
     PriceSyncHoldBigChange: 'price_sync_hold_big_change',
-    SyncLLMInterval: 'sync_llm_interval',
     RelayLogKeepEnabled: 'relay_log_keep_enabled',
     RelayLogKeepPeriod: 'relay_log_keep_period',
     StatsKeepPeriod: 'stats_keep_period',
@@ -402,7 +401,7 @@ export function useImportDB() {
 // 导入影响的数据族（与 src/api/endpoints 下的实际查询键逐字对齐；
 // 带参数后缀的键用前缀 invalidation 覆盖，例如 channels/circuits/:id、apikeys/usage/:id/:range）：
 // settings/list、models/{list,channel,last-update-time,price-sync-status}、
-// access-plans/list、channels/{list,circuits,probes,rpm,probe-stats,last-sync-time}、
+// access-plans/list、channels/{list,circuits,probes,rpm,probe-stats}、
 // users/{list,access,telemetry,usage}、user-limits/*（导入可能新增用户 ID）、
 // guestkeys/*（访客 Key 就是 api_keys 行）、apikeys/{list,usage,models}、apikey/{stats,dashboard/stats}。
 const DB_IMPORT_INVALIDATE_KEYS: readonly (readonly string[])[] = [
@@ -418,7 +417,6 @@ const DB_IMPORT_INVALIDATE_KEYS: readonly (readonly string[])[] = [
     ['channels', 'probes'],
     ['channels', 'rpm'],
     ['channels', 'probe-stats'],
-    ['channels', 'last-sync-time'],
     ['users', 'list'],
     ['users', 'access'],
     ['users', 'telemetry'],

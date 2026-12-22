@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"gorm.io/gorm"
 )
 
 // ChannelKeyUpdate 仅更新 ChannelKey 的内存缓存（不落库），并标记为需要在 SaveCache 时写入数据库。
@@ -71,9 +73,11 @@ func ChannelKeyHardDisable(key model.ChannelKey, reason string, at int64) error 
 	if reason == "" {
 		reason = "strong auth error (key/account disabled upstream)"
 	}
+	stale := false
 	updated, _ := channelKeyCache.Update(key.ID, func(current model.ChannelKey, exists bool) (model.ChannelKey, bool) {
-		if !exists {
-			current = key
+		if !exists || current.ChannelID != key.ChannelID || current.ChannelKey != key.ChannelKey {
+			stale = true
+			return current, exists
 		}
 		current.Enabled = false
 		current.StatusCode = 401
@@ -85,11 +89,23 @@ func ChannelKeyHardDisable(key model.ChannelKey, reason string, at int64) error 
 		current.LastAuthErrorAt = at
 		return current, true
 	})
+	if stale {
+		return nil
+	}
 	if err := channelCacheSetKey(key.ChannelID, updated); err != nil {
 		return err
 	}
 	markChannelKeyDirty(key.ID)
-	return nil
+	// Persist only this explicit disable, never an enabled bit copied from a
+	// periodic snapshot. An in-flight response for a rotated key is not evidence
+	// against its replacement, and a deleted key must not be recreated.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return db.WriteExec(ctx, func(conn *gorm.DB) error {
+		return conn.Model(&model.ChannelKey{}).
+			Where("id = ? AND channel_id = ? AND channel_key = ? AND enabled = ?", key.ID, key.ChannelID, key.ChannelKey, true).
+			UpdateColumn("enabled", false).Error
+	})
 }
 
 func channelKeyCacheSet(key model.ChannelKey) error {
@@ -147,14 +163,23 @@ func ChannelKeySaveDB(ctx context.Context) error {
 		return nil
 	}
 
-	dbConn := db.GetDB().WithContext(ctx)
-	for _, id := range keyIDs {
-		k, ok := channelKeyCache.Get(id)
-		if !ok {
-			continue
-		}
-		if err := dbConn.Save(&k).Error; err != nil {
-			remarkChannelKeysDirty(keyIDs)
+	// Snapshot the current runtime state inside the writer, never insert a missing row.
+	// Admin-owned fields (credentials, remarks, enabled) are deliberately omitted.
+	for i, id := range keyIDs {
+		err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+			k, ok := channelKeyCache.Get(id)
+			if !ok {
+				return nil
+			}
+			return tx.Model(&model.ChannelKey{}).Where("id = ? AND channel_id = ? AND channel_key = ?", id, k.ChannelID, k.ChannelKey).
+				UpdateColumns(map[string]any{
+					"status_code": k.StatusCode, "last_use_time_stamp": k.LastUseTimeStamp,
+					"total_cost": k.TotalCost, "disabled_reason": k.DisabledReason,
+					"disabled_at": k.DisabledAt, "last_auth_error_at": k.LastAuthErrorAt,
+				}).Error
+		})
+		if err != nil {
+			remarkChannelKeysDirty(keyIDs[i:])
 			return err
 		}
 	}

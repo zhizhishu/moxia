@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Plus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { isCustomOpenAIChat, isOpenAIDecisionsChannel, isOpenAIModerationChannel, isSystemOneChannel, modelListSyncDisabled, normalizeBaseUrlForChannelType } from './helpers';
+import { isCustomOpenAIChat, isOpenAIDecisionsChannel, isOpenAIModerationChannel, isSystemOneChannel, normalizeBaseUrlForChannelType } from './helpers';
 import type { FormContext, ChannelFormProps } from './types';
 
 export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }: FormContext, testing: boolean) {
@@ -36,7 +36,6 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
                         if (type === formData.type) return;
                         onFormDataChange({
                             ...formData, type, selected_models: [], model: '', custom_model: '',
-                            auto_sync: modelListSyncDisabled(type) ? false : formData.auto_sync,
                         });
                     }}
                 >
@@ -136,40 +135,15 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
             </div>
         </>
     );
-    const syncLocked = modelListSyncDisabled(formData.type);
     const enabledRow = (
-        <div className="grid grid-cols-1 gap-x-6 gap-y-4 rounded-2xl bg-surface-region p-4 sm:grid-cols-2" data-slot="region">
-            <div className="flex min-w-0 items-start gap-3">
-                <Switch
-                    id={`${idPrefix}-enabled`}
-                    checked={formData.enabled}
-                    onCheckedChange={(checked) => onFormDataChange({ ...formData, enabled: checked })}
-                    aria-label={t('enabled')}
-                />
-                <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1 text-sm font-medium text-card-foreground">
-                        <label htmlFor={`${idPrefix}-enabled`}>{t('enabled')}</label>
-                    </div>
-                </div>
-            </div>
-            <div className="flex min-w-0 items-start gap-3">
-                <Switch
-                    id={`${idPrefix}-auto-sync`}
-                    checked={syncLocked ? false : formData.auto_sync}
-                    disabled={syncLocked}
-                    onCheckedChange={(checked) => onFormDataChange({ ...formData, auto_sync: checked })}
-                    aria-label={t('autoSync')}
-                />
-                <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1 text-sm font-medium text-card-foreground">
-                        <label htmlFor={`${idPrefix}-auto-sync`}>{t('autoSync')}</label>
-                        {syncLocked && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">{t('autoSyncManualOnlyBadge')}</span>}
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                        {syncLocked ? t('autoSyncDisabledHint') : t('autoSyncHint')}
-                    </p>
-                </div>
-            </div>
+        <div className="flex min-w-0 items-center gap-3 rounded-2xl bg-surface-region p-4" data-slot="region">
+            <Switch
+                id={`${idPrefix}-enabled`}
+                checked={formData.enabled}
+                onCheckedChange={(checked) => onFormDataChange({ ...formData, enabled: checked })}
+                aria-label={t('enabled')}
+            />
+            <label htmlFor={`${idPrefix}-enabled`} className="text-sm font-medium text-card-foreground">{t('enabled')}</label>
         </div>
     );
     return { nameField, typeField, keyStrategyField, baseUrlsBlock, enabledRow };
