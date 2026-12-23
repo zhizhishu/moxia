@@ -12,26 +12,29 @@ import (
 	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
-// 档内（显式持有档）自动救援的节奏。
+// 档内（显式持有档）自动救援的成员选择。
 //
 // 显式持有档是硬边界：档外一个候选都不许进（见 shouldReturnToOriginalGroup），所以
-// 「救援下一轮打谁」只能由**档内成员自己的可用时刻**决定，不能按固定轮次无脑重发。
-// 旧行为是每 1 秒重选一次档、再打同一批刚失败的成员：一次档内失败被拖成 250s+ 的
-// 连发，既是无退避紧循环，也是把同一批渠道按秒炮击。这里的规则只有三条：
+// 「救援下一轮打谁」只能由**档内成员自己的可用时刻**决定。旧行为是每 1 秒重选一次档、
+// 再打同一批刚失败的成员：一次档内失败被拖成 250s+ 的连发，既是无退避紧循环，也是把
+// 同一批渠道按秒炮击。这里的成员规则只有三条：
 //
 //  1. 档内还有没试过、现在就能发的成员 → 立刻换它（档内健康成员接管，没有延迟）；
-//  2. 成员正在冷却（熔断/半开、上游 Retry-After 落地的软冷却、Key 的状态冷却窗口）
-//     → 睡到**最早**那个恢复时刻再试；Retry-After 上限照旧 1 小时（retryafter.MaxWait）；
-//  3. 成员全都试过、也没有任何一个是「等一会儿就能好」的 → 没有可等可试的对象，
-//     按真实上游失败收尾（这就是「不许每秒重打同一批成员」，也不占用救援窗口空转）。
+//  2. 成员全部试过、也没有任何一个在冷却 → 允许在下一轮复用同一批成员（单成员档也要
+//     能反复重试同一个目标）；**等多久不归这里管**，由 rescue_scheduler.go 的名义退避
+//     （500ms 起、8s 封顶、有界抖动）决定——这正是「不许每秒重打同一批」的落点；
+//  3. 成员正在冷却（熔断/半开、上游 Retry-After 落地的软冷却、Key 的状态冷却窗口）
+//     → 报出**最早**那个恢复时刻，由调度器与本轮退避取 max；实际能睡到什么时候仍由
+//     既有的救援窗口死线收口。
 //
-// 救援四条与 300 秒窗口本身一个字都不改：睡多久只决定**两次尝试之间的间隔**，能睡到
-// 什么时候由既有的救援窗口死线（armRescueDeadline / interventionCtx）收口。
+// 救援窗口与停手条件本身一个字都不改（见 rescue_scheduler.go）。
 type planRescuePacing struct {
-	// wait 是下一轮之前要睡的时间；0 表示现在就能发。
+	// wait 是档内最早恢复等待；0 表示没有成员在冷却（或现在就能换人）。
 	wait time.Duration
-	// retry 为假表示档内没有可等可试的成员，自动救援到此为止。
+	// retry 为假表示档内没有任何可派发的成员，自动救援到此为止。
 	retry bool
+	// immediate 为真表示档内还有没试过、此刻就能发的成员：调度器不得再叠本地退避。
+	immediate bool
 }
 
 // planRescueNext 计算显式持有档下一轮自动救援该怎么走。
@@ -45,30 +48,37 @@ func planRescueNext(ctx context.Context, group dbmodel.Group, endpoint string, i
 	tried := attemptedChannelIDs(attempts)
 	// earliest 是本档所有「在冷却」的成员里最早的恢复时刻；0 = 没有成员在冷却。
 	var earliest time.Duration
+	routable := false
 	for _, item := range group.Items {
 		channel, err := op.ChannelGet(item.ChannelID, ctx)
 		if err != nil || channel == nil || !channel.Enabled {
 			// 停用/取不到的成员既不能试也不能等。
 			continue
 		}
+		routable = true
 		wait := planMemberRecoveryWait(channel, item, endpoint, internalRequest)
 		if wait <= 0 {
 			if _, seen := tried[item.ChannelID]; !seen {
 				// 档内还有一条没试过、现在就能发的成员：立刻换过去。
-				return planRescuePacing{retry: true}
+				return planRescuePacing{retry: true, immediate: true}
 			}
 			// 渠道试过但管理员在窗口内换了 Key（禁用失败的、启用新的）：这条渠道对
 			// 本请求而言还有从没派发过的可用 Key，重打它不是炮击同一批——这正是
 			// 救援四条里「换 Key 再试」的档内形态，立刻再试。
 			if planMemberHasUntriedKey(channel, item.ChannelID, attempts) {
-				return planRescuePacing{retry: true}
+				return planRescuePacing{retry: true, immediate: true}
 			}
-			// 试过、也不在冷却、又没有新 Key：重打它就是每秒炮击同一批，不算救援。
+			// 试过、也不在冷却、又没有新 Key：复用同一批成员可以，但必须等调度器的
+			// 名义退避，绝不在这里直接放行。
 			continue
 		}
 		if earliest == 0 || wait < earliest {
 			earliest = wait
 		}
+	}
+	if !routable {
+		// 档内一条能派的成员都没有（全停用/取不到）：没有可重放的目标，停手。
+		return planRescuePacing{}
 	}
 	if earliest > 0 {
 		if earliest > retryafter.MaxWait {
@@ -77,7 +87,8 @@ func planRescueNext(ctx context.Context, group dbmodel.Group, endpoint string, i
 		}
 		return planRescuePacing{wait: earliest, retry: true}
 	}
-	return planRescuePacing{}
+	// 成员全部试过且都不在冷却：允许复用，等多久交给调度器的退避。
+	return planRescuePacing{retry: true}
 }
 
 // planMemberRecoveryWait 返回这个成员「下一次真的能发出去」还要等多久；0 表示现在就能发。
@@ -88,9 +99,11 @@ func planMemberRecoveryWait(channel *dbmodel.Channel, item dbmodel.GroupItem, en
 	if channel == nil {
 		return planRescueIdleWait()
 	}
-	if channel.DisableCircuitBreaker {
-		// 无熔断渠道失败时压根不记 circuit/runtime 健康状态（见 relay.go 的
-		// recordChannelHealth 口径），它永远「现在就能发」。
+	if channel.ResolveCircuitMode() == dbmodel.CircuitModeDirect {
+		// 直连档失败时压根不记 circuit/runtime 健康状态（见 relay.go 的
+		// recordChannelHealth 口径），它永远「现在就能发」。gentle 也带着旧的
+		// DisableCircuitBreaker=true，但它不是直连：按旧布尔判会把 gentle 的休息/
+		// 软冷却整段跳过，所以一律认 ResolveCircuitMode() 的真实档位。
 		return 0
 	}
 	keys := channel.GetAllEnabledChannelKeys()

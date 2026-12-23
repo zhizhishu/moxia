@@ -126,6 +126,7 @@ export function renderUserSections(context: SystemContext) {
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
+                            <SelectItem value="unified">{t('upstreamError.unified')}</SelectItem>
                             <SelectItem value="redacted_upstream">{t('upstreamError.redacted')}</SelectItem>
                             <SelectItem value="custom_message">{t('upstreamError.custom')}</SelectItem>
                             <SelectItem value="moxia_standard">{t('upstreamError.standard')}</SelectItem>

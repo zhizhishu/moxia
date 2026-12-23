@@ -656,6 +656,7 @@
       "bodyMode": "錯誤正文模式",
       "publicCode": "公開錯誤碼",
       "publicCodePlaceholder": "給使用者看的錯誤碼，例如 service_busy",
+      "unified": "統一報錯（503 服務不可用）",
       "redacted": "脫敏上游錯誤",
       "custom": "自訂提示",
       "standard": "Moxia 標準提示",
@@ -962,6 +963,10 @@
       "noBreaker": {
         "label": "自動救援時間（秒）",
         "hint": "最長 300 秒。填 0 關閉所有渠道的自動救援。"
+      },
+      "liveRetention": {
+        "label": "即時頁已結束請求保留（秒）",
+        "hint": "只影響管理台「即時」頁：剛結束的請求顯示多久，取值 30–60 秒（預設 45）。不改歷史日誌保留天數。"
       },
       "reclaim": {
         "label": "自動回收磁碟空間",
@@ -1300,7 +1305,26 @@
       "collapse": "收起即時請求",
       "expand": "展開即時請求",
       "collapsedRescue": "救援 {count}",
-      "collapsedRetrying": "重試中 {count}"
+      "collapsedRetrying": "重試中 {count}",
+      "finishedTitle": "剛結束",
+      "finishedCount": "{count} 筆已結束",
+      "outputTokens": "輸出 {tokens} tokens",
+      "outputTokensEstimated": "輸出 ≈{tokens} tokens（估算）",
+      "outputTokensUnknown": "輸出 token 未知",
+      "outputTokensLabel": "輸出 token",
+      "firstOutput": "首字 {ms}ms",
+      "firstOutputPending": "等待首字",
+      "firstOutputNotDelivered": "未交付輸出",
+      "firstOutputUnrecorded": "未採集到首字",
+      "firstOutputLabel": "首字",
+      "round": "第 {count} 輪",
+      "roundLabel": "輪次",
+      "rescueRounds": "救援 {count} 輪",
+      "statusSuccess": "成功",
+      "statusFailed": "失敗",
+      "statusBlocked": "已攔截",
+      "statusCanceled": "已取消",
+      "statusUnknown": "已結束"
     },
     "autoRefresh": {
       "label": "自動重新整理",

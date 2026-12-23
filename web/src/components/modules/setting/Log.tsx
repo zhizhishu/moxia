@@ -27,10 +27,11 @@ export function SettingLog({ section }: { section?: SettingLogSection } = {}) {
         t, storageQuery, storage, queueQuery, queueHealth, limitGB, limitKnown, cleanupNow,
         enabled, keepPeriod, setKeepPeriod, maxStorageGB, setMaxStorageGB,
         interventionEnabled, noBreakerRetryBudget, setNoBreakerRetryBudget,
+        liveRetention, setLiveRetention,
         isClearing, clearOpen, setClearOpen, reclaimEnabled, upstreamBodyLog,
         handleEnabledChange, handleReclaimEnabledChange, handleUpstreamBodyLogChange,
         handleKeepPeriodSave, handleMaxStorageSave, handleInterventionEnabledChange,
-        handleNoBreakerRetryBudgetSave, handleClearLogs,
+        handleNoBreakerRetryBudgetSave, handleLiveRetentionSave, handleClearLogs,
     } = useLogSettings();
     const storageValid = !storageQuery.isError && !!storage && Number.isFinite(storage.stored_bytes) && storage.stored_bytes >= 0;
 
@@ -105,6 +106,27 @@ export function SettingLog({ section }: { section?: SettingLogSection } = {}) {
                     placeholder={t('log.keepPeriod.placeholder')}
                     className="w-48 rounded-xl"
                     disabled={!enabled}
+                />
+            </div>
+
+            {/* 实时页「刚结束」保留：只影响管理台实时视图，不改历史日志保留天数 */}
+            <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                    <ScrollText className="h-5 w-5 shrink-0 text-muted-foreground" />
+                    <div className="flex flex-col">
+                        <span className="text-sm font-medium">{t('log.liveRetention.label')}</span>
+                        <span className="text-xs text-muted-foreground">{t('log.liveRetention.hint')}</span>
+                    </div>
+                </div>
+                <Input
+                    type="number"
+                    min="30"
+                    max="60"
+                    value={liveRetention}
+                    onChange={(e) => setLiveRetention(e.target.value)}
+                    onBlur={handleLiveRetentionSave}
+                    aria-label={t('log.liveRetention.label')}
+                    className="w-28 shrink-0 rounded-xl sm:w-32"
                 />
             </div>
 

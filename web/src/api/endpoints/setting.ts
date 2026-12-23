@@ -51,6 +51,9 @@ export const SettingKey = {
     RelayInterventionEnabled: 'relay_intervention_enabled',
     RelayInterventionTimeoutSeconds: 'relay_intervention_timeout_seconds',
     RelayNoBreakerRetryBudgetSeconds: 'relay_no_breaker_retry_budget_seconds',
+    // 管理台「实时」页保留「刚结束」请求的秒数：后端默认 45、合法 30–60（只影响实时视图，
+    // 不改历史日志保留天数；零 DB 迁移，老库由设置默认值补齐）。
+    RelayLiveFinishedRetentionSeconds: 'relay_live_finished_retention_seconds',
     ResponsesSessionTTLSeconds: 'responses_session_ttl_seconds',
     SessionKeepTimeDefault: 'session_keep_time_default',
     FirstTokenTimeOutDefault: 'first_token_time_out_default',

@@ -62,8 +62,8 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
 - [key](web/src/components/modules/key/index.tsx) (24 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
 - [live-routing](web/src/components/modules/live-routing/index.tsx) (13 files): `routing/index`, `routing/types`, `user`
-- [log](web/src/components/modules/log/index.tsx) (46 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
-  `setting`, `user`
+- [log](web/src/components/modules/log/index.tsx) (47 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`,
+  `log/hooks/request-state-feed`, `media-task`, `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports
 - [mcp](web/src/components/modules/mcp/index.tsx) (7 files): `apikey`, `log`, `log-severity`, `mcp`, `model`, `setting`, `user`
@@ -108,7 +108,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 - [intervention](web/src/api/endpoints/intervention.ts): 1 files, 5 URL patterns; `/api/v1/intervention/list`,
   `/api/v1/intervention/{expr}/abort`
   Static path matches: intervention
-- [log](web/src/api/endpoints/log.ts): 11 files, 12 URL patterns; `/api/v1/log/cleanup`, `/api/v1/log/clear`
+- [log](web/src/api/endpoints/log.ts): 12 files, 12 URL patterns; `/api/v1/log/cleanup`, `/api/v1/log/clear`
   Static path matches: log
 - [log-severity](web/src/api/endpoints/log-severity.ts): 1 files, 0 URL patterns; no URL literals found
 - [mcp](web/src/api/endpoints/mcp.ts): 1 files, 1 URL patterns; `/api/v1/mcp/stats`
@@ -357,11 +357,11 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
-- [internal/model](internal/model) (100 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (305 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/model](internal/model) (104 Go files, including tests): persisted/domain structures and contracts.
+- [internal/op](internal/op) (306 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (537 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (547 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (9 Go files, including tests): shared cache snapshots and narrow runtime ports.

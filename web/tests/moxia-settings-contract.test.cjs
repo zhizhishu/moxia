@@ -1,7 +1,7 @@
 // Run from web/: node --test tests/moxia-settings-contract.test.cjs
 // 设置面（设置页 + API 契约）的 Moxia 迁移：
 //   - 哨兵值 __MOXIA_SECRET_KEPT__ 新、__OCTOPUS_SECRET_KEPT__ 旧，两边都认；真实 Key 原样
-//   - upstream_error_body_mode 只认现行三种取值，空串 / 未知值落到默认档
+//   - upstream_error_body_mode 支持 unified 及三个旧档，空串 / 未知值回到 unified
 //   - 三种语言都有 upstream error 文案
 /* eslint-disable @typescript-eslint/no-require-imports -- CommonJS test harness, same as the other tests/*.test.cjs */
 const assert = require('node:assert/strict');
@@ -30,17 +30,18 @@ test('secret sentinel: new value is authoritative, the old one is still recognis
     }
 });
 
-test('upstream error body mode: the three current values round-trip, anything else falls back', () => {
+test('upstream error body mode: unified and all three legacy values round-trip, anything else falls back to unified', () => {
     const mode = load('src/lib/upstream-error-mode.ts');
-    assert.deepEqual([...mode.UPSTREAM_ERROR_BODY_MODES], ['redacted_upstream', 'custom_message', 'moxia_standard']);
-    assert.equal(mode.DEFAULT_UPSTREAM_ERROR_BODY_MODE, 'redacted_upstream');
+    const modes = ['unified', 'redacted_upstream', 'custom_message', 'moxia_standard'];
+    assert.deepEqual([...mode.UPSTREAM_ERROR_BODY_MODES], modes);
+    assert.equal(mode.DEFAULT_UPSTREAM_ERROR_BODY_MODE, 'unified');
     // 读侧：白名单内原样（两侧空白忽略），白名单外落到默认档。
-    assert.equal(mode.normalizeUpstreamErrorBodyMode('moxia_standard'), 'moxia_standard');
-    assert.equal(mode.normalizeUpstreamErrorBodyMode(' moxia_standard '), 'moxia_standard');
-    assert.equal(mode.normalizeUpstreamErrorBodyMode('custom_message'), 'custom_message');
-    assert.equal(mode.normalizeUpstreamErrorBodyMode('redacted_upstream'), 'redacted_upstream');
+    for (const value of modes) {
+        assert.equal(mode.normalizeUpstreamErrorBodyMode(value), value);
+        assert.equal(mode.normalizeUpstreamErrorBodyMode(` ${value} `), value);
+    }
     for (const junk of ['', null, undefined, 'standard', 'MOXIA_STANDARD']) {
-        assert.equal(mode.normalizeUpstreamErrorBodyMode(junk), 'redacted_upstream', String(junk));
+        assert.equal(mode.normalizeUpstreamErrorBodyMode(junk), 'unified', String(junk));
     }
 });
 
@@ -54,10 +55,15 @@ function loadSystemSettings() {
     });
 }
 
+const { useSystemState } = load('src/components/modules/setting/system/useSystemState.ts', {
+    react: { useRef: value => ({ current: value }), useState: value => [value, () => {}] },
+    './useNetworkSettings': { useNetworkSettings: () => ({}) },
+});
+
 function makeState() {
     const calls = { upstreamMode: [], smtpFromName: [] };
     const base = {
-        initialUpstreamErrorBodyMode: { current: 'redacted_upstream' },
+        ...useSystemState(),
         setUpstreamErrorBodyMode: (value) => calls.upstreamMode.push(value),
         initialEmailSMTPFromName: { current: 'Moxia' },
         setEmailSMTPFromName: (value) => calls.smtpFromName.push(value),
@@ -75,19 +81,34 @@ function makeState() {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-test('upstream error mode row: current values reach the select, unknown rows stay on the default', async () => {
+test('upstream error mode row: starts unified, retains explicit modes, and normalizes unknown rows to unified', async () => {
     const { useSystemSettingsSync } = loadSystemSettings();
     // text() 只在「归一后的值和当前显示值不同」时才写回，所以默认档本身不会再触发一次 set。
-    for (const [stored, expected] of [
-        ['moxia_standard', ['moxia_standard']],
-        ['custom_message', ['custom_message']],
-        ['', []],
+    for (const [stored, expectedMode, writes] of [
+        [undefined, 'unified', []],
+        ['unified', 'unified', []],
+        ['redacted_upstream', 'redacted_upstream', ['redacted_upstream']],
+        ['custom_message', 'custom_message', ['custom_message']],
+        ['moxia_standard', 'moxia_standard', ['moxia_standard']],
+        ['', 'unified', []],
+        ['unknown', 'unified', []],
     ]) {
         const { state, calls } = makeState();
-        useSystemSettingsSync([{ key: 'upstream_error_body_mode', value: stored }], state);
+        assert.equal(state.upstreamErrorBodyMode, 'unified');
+        assert.equal(state.initialUpstreamErrorBodyMode.current, 'unified');
+        useSystemSettingsSync(stored === undefined ? [] : [{ key: 'upstream_error_body_mode', value: stored }], state);
         await flush();
-        assert.deepEqual(calls.upstreamMode, expected, JSON.stringify(stored));
+        assert.deepEqual(calls.upstreamMode, writes, JSON.stringify(stored));
+        assert.equal(state.initialUpstreamErrorBodyMode.current, expectedMode);
     }
+    // 旧档已载入后再收到未知值，必须真正更新选择器，不是忽略该行。
+    const { state, calls } = makeState();
+    for (const value of ['redacted_upstream', 'unknown']) {
+        useSystemSettingsSync([{ key: 'upstream_error_body_mode', value }], state);
+        await flush();
+    }
+    assert.deepEqual(calls.upstreamMode, ['redacted_upstream', 'unified']);
+    assert.equal(state.initialUpstreamErrorBodyMode.current, 'unified');
 });
 
 test('SMTP sender name default is Moxia, not the old brand', async () => {

@@ -55,12 +55,14 @@ func planRescueAttempts(channels ...dbmodel.Channel) []dbmodel.ChannelAttempt {
 	return attempts
 }
 
-// An explicitly held plan has no candidates outside itself, so the only thing an automatic
-// rescue round may do is wait for a member to come back. The wait must be the EARLIEST
-// member recovery the plan already recorded (upstream Retry-After / transient soft
-// cooldown), never the old fixed one-second round.
-func TestPlanRescuePacingWaitsForEarliestPlanMemberRecovery(t *testing.T) {
+// An explicitly held plan has no candidates outside itself, so an automatic rescue round can
+// only wait for a member to come back. The plan reports the EARLIEST recorded member recovery
+// (upstream Retry-After / transient soft cooldown); the unified scheduler then takes the max
+// of that local recovery and its own nominal backoff, so a 150ms recovery never shortens the
+// first round below 500ms and a cooldown longer than the backoff is still honoured.
+func TestPlanRescuePacingReportsEarliestMemberRecovery(t *testing.T) {
 	setupRescueDeadlineDB(t)
+	withZeroRescueJitter(t)
 	ctx := context.Background()
 	const requestModel, upstreamModel = "plan-pace-request", "plan-pace-upstream"
 	slow := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:1", "plan-pace-slow", requestModel, upstreamModel)
@@ -68,23 +70,35 @@ func TestPlanRescuePacingWaitsForEarliestPlanMemberRecovery(t *testing.T) {
 	group := planRescueGroup(requestModel, upstreamModel, slow, fast)
 	attempts := planRescueAttempts(slow, fast)
 
-	// slow: 900ms of upstream-requested cooldown; fast: 150ms. The round must take the
-	// earliest one, otherwise it would hit the still-cooling member for nothing.
-	balancer.RecordRuntimeFailure(slow.ID, slow.Keys[0].ID, upstreamModel, http.StatusInternalServerError, 0, 900*time.Millisecond)
-	balancer.RecordRuntimeFailure(fast.ID, fast.Keys[0].ID, upstreamModel, http.StatusInternalServerError, 0, 150*time.Millisecond)
+	// slow: 1500ms of upstream-requested cooldown; fast: 400ms. The plan must report the
+	// earliest one, otherwise the round would hit the still-cooling member for nothing.
+	balancer.RecordRuntimeFailure(slow.ID, slow.Keys[0].ID, upstreamModel, http.StatusInternalServerError, 0, 1500*time.Millisecond)
+	balancer.RecordRuntimeFailure(fast.ID, fast.Keys[0].ID, upstreamModel, http.StatusInternalServerError, 0, 400*time.Millisecond)
 
 	pacing := planRescueNext(ctx, group, "chat", nil, attempts)
 	if !pacing.retry {
 		t.Fatal("a plan whose members are only cooling down must still be retried once they recover")
 	}
+	if pacing.immediate {
+		t.Fatal("a cooling member must not be handed over immediately")
+	}
 	if pacing.wait <= 0 {
-		t.Fatalf("rescue round must wait for the earliest member recovery, got %v", pacing.wait)
+		t.Fatalf("the plan must report the earliest member recovery, got %v", pacing.wait)
 	}
-	if pacing.wait > 150*time.Millisecond {
-		t.Fatalf("rescue round must wait only for the EARLIEST member recovery (~150ms), got %v", pacing.wait)
+	if pacing.wait > 400*time.Millisecond {
+		t.Fatalf("the plan must report only the EARLIEST member recovery (~400ms), got %v", pacing.wait)
 	}
-	if pacing.wait < 50*time.Millisecond {
-		t.Fatalf("rescue round fired well before the recovery time (~150ms), got %v", pacing.wait)
+	if pacing.wait < 100*time.Millisecond {
+		t.Fatalf("the plan reported a recovery well before the recorded cooldown (~400ms), got %v", pacing.wait)
+	}
+
+	// 合并后的真实等待由调度器算：本轮名义下限 500ms > 400ms 恢复，所以只能等 500ms。
+	now := time.Now()
+	scheduler := newRescueScheduler(time.Time{})
+	scheduler.begin(now)
+	decision := scheduler.next(rescueScheduleInput{Now: now, LocalRecovery: pacing.wait})
+	if !decision.Dispatch || decision.Wait != rescueBaseWait {
+		t.Fatalf("scheduler decision = %+v, want dispatch after the nominal %v", decision, rescueBaseWait)
 	}
 }
 
@@ -109,21 +123,42 @@ func TestPlanRescuePacingCapsRecoveryHintAtOneHour(t *testing.T) {
 	}
 }
 
-// Once every member of the plan has been tried and none of them is cooling, there is
-// nothing left to try and nothing left to wait for: retrying the same batch on a fixed
-// round is exactly the tight loop that dragged one in-plan failure out past 250s. The
-// rescue must end (with the real upstream failure) instead.
-func TestPlanRescuePacingStopsWhenNothingIsLeftToWaitFor(t *testing.T) {
+// Once every member of the plan has been tried and none of them is cooling, the same members
+// may be retried (a single-member plan must keep retrying its one target) — but only through
+// the scheduler's nominal backoff. The tight loop 9fe8799a fixed was "re-select and fire every
+// second without waiting"; the wait itself is now owned by the scheduler, so this function
+// must report "retryable, no local wait, not immediate".
+func TestPlanRescuePacingReusesTriedMembersOnTheSchedulerBackoff(t *testing.T) {
 	setupRescueDeadlineDB(t)
+	withZeroRescueJitter(t)
 	ctx := context.Background()
-	const requestModel, upstreamModel = "plan-stop-request", "plan-stop-upstream"
-	first := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:4", "plan-stop-first", requestModel, upstreamModel)
-	second := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:5", "plan-stop-second", requestModel, upstreamModel)
+	const requestModel, upstreamModel = "plan-reuse-request", "plan-reuse-upstream"
+	first := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:4", "plan-reuse-first", requestModel, upstreamModel)
+	second := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:5", "plan-reuse-second", requestModel, upstreamModel)
 	group := planRescueGroup(requestModel, upstreamModel, first, second)
 
 	pacing := planRescueNext(ctx, group, "chat", nil, planRescueAttempts(first, second))
-	if pacing.retry {
-		t.Fatalf("no untried, cooling-free member is left; the round must not re-dispatch the same batch (wait %v)", pacing.wait)
+	if !pacing.retry {
+		t.Fatal("a tried, cooling-free plan must stay retryable (a single-member plan has to retry its one target)")
+	}
+	if pacing.immediate {
+		t.Fatal("reusing an already-tried member must not bypass the scheduler backoff")
+	}
+	if pacing.wait != 0 {
+		t.Fatalf("the plan itself must not invent a wait for cooling-free members, got %v", pacing.wait)
+	}
+
+	now := time.Now()
+	scheduler := newRescueScheduler(time.Time{})
+	scheduler.begin(now)
+	decision := scheduler.next(rescueScheduleInput{Now: now, LocalRecovery: pacing.wait})
+	if !decision.Dispatch || decision.Wait != rescueBaseWait {
+		t.Fatalf("scheduler decision = %+v, want dispatch after the nominal %v", decision, rescueBaseWait)
+	}
+	// 第二轮翻倍：同一批成员绝不会按秒重打。（退避挡位跟决策序号，不跟真实派发轮——
+	// 后者只在真的发出上游请求时才 +1，见 A13/C13。）
+	if got := scheduler.nominalWait(scheduler.decisionSeq + 1); got != 2*rescueBaseWait {
+		t.Fatalf("round %d nominal wait = %v, want %v", scheduler.decisionSeq+1, got, 2*rescueBaseWait)
 	}
 }
 
@@ -138,8 +173,8 @@ func TestPlanRescuePacingDispatchesUntriedRoutableMemberImmediately(t *testing.T
 	group := planRescueGroup(requestModel, upstreamModel, tried, fresh)
 
 	pacing := planRescueNext(ctx, group, "chat", nil, planRescueAttempts(tried))
-	if !pacing.retry || pacing.wait != 0 {
-		t.Fatalf("an untried, routable plan member must be dispatched immediately, got (wait=%v, retry=%v)", pacing.wait, pacing.retry)
+	if !pacing.retry || !pacing.immediate || pacing.wait != 0 {
+		t.Fatalf("an untried, routable plan member must be dispatched immediately, got (wait=%v, retry=%v, immediate=%v)", pacing.wait, pacing.retry, pacing.immediate)
 	}
 }
 

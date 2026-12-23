@@ -51,6 +51,12 @@ func TestHandlerDisableCircuitBreakerBypassesShortCircuit(t *testing.T) {
 		if err := op.SettingSetString(dbmodel.SettingKeyRelayNoBreakerRetryBudgetSec, "0"); err != nil {
 			t.Fatalf("disable rescue budget: %v", err)
 		}
+		// 本用例锁的是「熔断短路」这条本地判定在 wire 上的可辨识性（moxia_channel_circuit_open），
+		// 所以显式选旧错误体档位；统一档位（默认）下它会被投影成 503 / service_unavailable，
+		// 由 TestUnifiedUpstreamFailuresProjectTo503 覆盖。
+		if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "redacted_upstream"); err != nil {
+			t.Fatalf("pin legacy body mode: %v", err)
+		}
 
 		var mu sync.Mutex
 		hits := 0

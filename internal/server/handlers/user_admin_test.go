@@ -32,7 +32,7 @@ func setupUserAdminEnv(t *testing.T) userAdminEnv {
 	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "user_admin_test.db"), false); err != nil {
 		t.Fatalf("init db: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(closeChannelTestDB)
 	if err := op.InitCache(); err != nil {
 		t.Fatalf("init cache: %v", err)
 	}

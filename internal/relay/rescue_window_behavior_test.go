@@ -94,8 +94,11 @@ func TestAutoRescueCapAppliesToPlainChannel(t *testing.T) {
 		if res.code == http.StatusOK {
 			t.Fatalf("the caller got HTTP 200 for a request that never got content: body %q", res.body)
 		}
-		if !strings.Contains(res.body, "service_busy") && !strings.Contains(res.body, "moxia_rescue_timeout") {
-			t.Fatalf("expected the upstream's own error (or a rescue-timeout terminal) to reach the caller, got status %d body %q", res.code, res.body)
+		// 统一对外报错（默认档）：上游类失败 → 503 + service_unavailable。本 fixture 关掉了
+		// 下游心跳（setupRescueDeadlineDB 把 interval 设 0），所以救援不会预提交 200，
+		// 调用方拿到的仍是真实 HTTP 状态。
+		if res.code != http.StatusServiceUnavailable || !strings.Contains(res.body, "service_unavailable") {
+			t.Fatalf("expected the unified 503 public failure, got status %d body %q", res.code, res.body)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatalf("plain-channel rescue did not stop at the automatic-recovery cap")

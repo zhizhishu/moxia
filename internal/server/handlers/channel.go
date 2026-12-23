@@ -203,12 +203,24 @@ func importChannelCSV(c *gin.Context) {
 	resp.Success(c, result)
 }
 
+// Register each job before launching it: once the handlers have returned, a
+// fixture can wait for every DB user before closing its package-level pool.
+var channelBackgroundJobs sync.WaitGroup
+
+func startChannelJob(name string, work func()) {
+	channelBackgroundJobs.Add(1)
+	safe.SafeGo(name, func() {
+		defer channelBackgroundJobs.Done()
+		work()
+	})
+}
+
 func scheduleChannelPostProcess(channels []model.Channel) {
 	if len(channels) == 0 {
 		return
 	}
 	copied := append([]model.Channel(nil), channels...)
-	safe.SafeGo("channel-post-process", func() {
+	startChannelJob("channel-post-process", func() {
 		channels := copied
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
@@ -239,7 +251,7 @@ func runAccessPlanChannelSync(ctx context.Context) {
 // scheduleAccessPlanChannelSync runs the incremental access-plan channel sync in the
 // background so channel enable/disable/delete returns immediately.
 func scheduleAccessPlanChannelSync() {
-	safe.SafeGo("access-plan-sync", func() {
+	startChannelJob("access-plan-sync", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		runAccessPlanChannelSync(ctx)

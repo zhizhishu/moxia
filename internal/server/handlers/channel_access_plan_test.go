@@ -23,11 +23,8 @@ import (
 //   - 成功响应里的 access_plan_ids 是 JSON 数组：有绑定是升序 ID 数组，没有绑定是 []（不是 null）。
 //
 // 夹具口径与 channel_conflict_test.go / channel_queue_test.go 一致：只把真 handler 挂在干净的
-// gin 引擎上，鉴权/中间件不参与。但这里**只跑失败路径**：createChannel(handlers/channel.go:115)
-// 与 updateChannel(:134) 成功后会 scheduleChannelPostProcess 起一个用包级 db 的异步 goroutine，
-// 它会活过本用例的 db.Close()，既不确定，也可能写进下一个用例的库。所以合法数据一律用
-// op.ChannelCreate 播种；成功响应的 JSON 形状直接对「handler 会交给 resp.Success 的那个
-// model.Channel」序列化断言（同一个 tag、同一个读路径），不触发后台后处理。
+// gin 引擎上，鉴权/中间件不参与。非法绑定走真实 handler；合法数据用 op.ChannelCreate
+// 播种，JSON 形状另行检查。若回归让非法请求误入成功路径，夹具也会等后处理完成再关库。
 
 type channelPlanHandlerEnv struct {
 	ctx     context.Context
@@ -43,7 +40,7 @@ func setupChannelAccessPlanHandlerEnv(t *testing.T) channelPlanHandlerEnv {
 		t.Fatalf("init db: %v", err)
 	}
 	// sqlite 文件在包级连接池里，TempDir 清理前先关掉（Windows 删不掉会报错）。
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(closeChannelTestDB)
 	if err := op.InitCache(); err != nil {
 		t.Fatalf("init cache: %v", err)
 	}
@@ -236,11 +233,8 @@ func TestChannelHandlersMapInvalidAccessPlansToBadRequest(t *testing.T) {
 
 // 响应里的 access_plan_ids 必须是 JSON 数组：有绑定是升序 ID 数组，没有绑定是 []，绝不是 null。
 //
-// 这里断的是 **handler 交给 resp.Success 的那个 model.Channel**（createChannel:116 /
-// updateChannel:141）的序列化形状，取值走 op.ChannelGet（ChannelUpdate 的 nil 分支就是用它回填）；
-// 它**不是**执行成功的 handler 路径：createChannel / updateChannel 成功后都会
-// scheduleChannelPostProcess 起异步 goroutine（:115 / :134），会活过本用例的 db.Close()，
-// 所以 HTTP 成功响应本身故意不在包内跑（只跑 400 路径，见上一个用例）。
+// 检查的是 handler 交给 resp.Success 的 model.Channel 的 JSON 形状，取值走 op.ChannelGet；
+// 此处不执行成功的 HTTP 请求。
 func TestChannelAccessPlanResponseModelIsJSONArray(t *testing.T) {
 	env := setupChannelAccessPlanHandlerEnv(t)
 	want := []int{env.vip.ID, env.svip.ID}

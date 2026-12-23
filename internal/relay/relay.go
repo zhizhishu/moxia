@@ -52,11 +52,9 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		return fmt.Errorf("failed to unwrap upstream response encoding: %w", err)
 	}
 
-	// 设置 SSE 响应头
-	ra.c.Header("Content-Type", "text/event-stream")
-	ra.c.Header("Cache-Control", "no-cache")
-	ra.c.Header("Connection", "keep-alive")
-	ra.c.Header("X-Accel-Buffering", "no")
+	// 设置 SSE 响应头：必须走共享出口，第一次写（含心跳注释）之前就把 request-id 两个头
+	// 都钉上——头一提交就再也写不进去了，客户端只能从错误文案里找回同一个 ID（B06）。
+	setDownstreamSSEHeadersCtx(ra.c)
 
 	firstToken := true
 

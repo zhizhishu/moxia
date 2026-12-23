@@ -788,9 +788,13 @@ func TestVideosHandlerKeyFailoverOnlyOn429(t *testing.T) {
 						http.StatusTooManyRequests: "be retried on the next key",
 					}[tc.status])
 			}
-			// 上游的错误不许被吞成成功：客户端要看到上游真实的拒绝。
-			if rec.Code != tc.status {
-				t.Fatalf("client status = %d (%s), want %d passed through", rec.Code, rec.Body.String(), tc.status)
+			if tc.status == http.StatusTooManyRequests {
+				if gotAuths[0] == gotAuths[1] {
+					t.Fatalf("429 must rotate to a distinct second key, got %v", gotAuths)
+				}
+				requireUnifiedOpenAIWire(t, rec.Code, rec.Header(), rec.Body.Bytes())
+			} else if rec.Code != tc.status {
+				t.Fatalf("a bad video request must retain HTTP %d, got %d (%s)", tc.status, rec.Code, rec.Body.String())
 			}
 		})
 	}

@@ -48,7 +48,7 @@ func TestDuplicateChannelNameIsAConflictNotAServerError(t *testing.T) {
 	// The sqlite file stays open through the package-level pool; release it before TempDir
 	// cleanup or Windows refuses to unlink the file and marks the test failed for the wrong
 	// reason.
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(closeChannelTestDB)
 	body := map[string]any{
 		"name":      "duplicate-name-channel",
 		"type":      0,

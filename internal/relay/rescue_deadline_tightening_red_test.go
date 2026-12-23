@@ -95,8 +95,10 @@ func TestRescueDeadlineTightensOnHoldReentry(t *testing.T) {
 		if out.code == http.StatusOK {
 			t.Fatalf("the caller got HTTP 200 for a request that never got content: body %q", out.body)
 		}
-		if !strings.Contains(out.body, "service_busy") && !strings.Contains(out.body, "moxia_rescue_timeout") {
-			t.Fatalf("expected the upstream's own error (or a rescue-timeout terminal) to reach the caller, got status %d body %q", out.code, out.body)
+		// 统一对外报错（默认档）：收尾是 503 + service_unavailable；真实上游状态（500/502…）
+		// 与管理端标签留在日志里，不再原样透给调用方。
+		if out.code != http.StatusServiceUnavailable || !strings.Contains(out.body, "service_unavailable") {
+			t.Fatalf("expected the unified 503 public failure, got status %d body %q", out.code, out.body)
 		}
 		if elapsed > 5*time.Second {
 			t.Fatalf("hold re-entry did not tighten the deadline: relay ran %v (want ~1-2s after the tightened 1s budget; the stale 10s timer kept it alive), body %q", elapsed, out.body)

@@ -257,6 +257,11 @@ readLoop:
 			// then returns a partial-write error would otherwise leave the
 			// all-channels-failed path splicing an SSE error into this JSON stream.
 			ra.wroteNonStreamJSONKeepalive = true
+			// 同一事实也钉在响应上：竞速的 racer 各持一份 relayRequest 副本，收尾路径只
+			// 能通过 gin 上下文知道「body 已经是 JSON」（B04）。
+			ra.c.Set(nonStreamJSONKeepaliveContextKey, true)
+			// 头提交前写上 request id：非流式客户端最终拿到 JSON 错误体时也能凭它查日志。
+			writePublicRequestIDHeader(ra.c, relayRequestIDString(ra.c))
 			if _, werr := ra.c.Writer.Write([]byte("\n")); werr != nil {
 				_ = response.Body.Close()
 				return fmt.Errorf("client disconnected during forced responses stream keepalive: %w", werr)

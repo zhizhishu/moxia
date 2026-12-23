@@ -43,7 +43,6 @@ type relayHandlerPhases struct {
 	policyReplay        *policyReplayPlan
 	promptRules         []dbmodel.PromptRule
 	lastErr             error
-	retryAfterFloor     time.Duration // 距上次「已按上游 Retry-After 等待」以来见到的最大 Retry-After（0 = 上游没给）
 	allAttempts         []dbmodel.ChannelAttempt
 	attemptTerms        []string
 	attemptSecrets      []string // 本轮实际用过渠道的 key/base URL 原文，供回下游报错精确打码
@@ -90,7 +89,16 @@ type relayHandlerPhases struct {
 	rescueExpired          bool
 	beginControlledAttempt func() func()
 	paceRetryWait          func(context.Context) bool
-	startRecovery          func(time.Time, error) time.Time
+	startRecovery          func(time.Time, error, time.Time) time.Time
+	// 三档统一的救援调度器（见 rescue_scheduler.go）。它是本请求救援节奏的唯一决策点：
+	// 绝对截止 D=min(S+窗口, 请求总截止)、名义退避（500ms→8s）、上游 Retry-After 取 max。
+	rescueScheduler *rescueScheduler
+	// rescueDispatchPending 标记「本轮迭代是救援循环领进来的」：只有真的发出上游请求
+	// （非闸门 skip）才计一轮救援，等待/建迭代器不算（A13/C13）。
+	rescueDispatchPending bool
+	// adminCanceled 由实时页/内部的控制面取消置真：这种取消时客户端仍在线，必须走统一
+	// 失败终态，不能当客户端断开只给心跳后 EOF（B07）。
+	adminCanceled *atomic.Bool
 }
 
 func newHandlerRelayPhases(
@@ -178,6 +186,7 @@ func newHandlerRelayPhases(
 		policyReplay:        policyReplay,
 		promptRules:         promptRules,
 		rescueFired:         &atomic.Bool{},
+		rescueScheduler:     newRescueScheduler(req.totalDeadline),
 	}
 	return h
 }

@@ -271,8 +271,10 @@ func TestRelayLogListScopesAndRedactsUserLogs(t *testing.T) {
 	}
 	// The channel identity must NOT survive into a user-facing summary (a user must
 	// not learn which upstream channel served them); the field is removed entirely.
-	if summary.ErrorCode != "service_busy" || summary.ErrorStatus != 503 {
-		t.Fatalf("expected user summary to preserve safe error status/code: %#v", summary)
+	// 权限分层日志：历史/无标记的行保守投影成统一公开值（503 / service_unavailable）；
+	// 真实 error_status/error_code 仍留在管理员可见的 RelayLog 行里。
+	if summary.ErrorCode != "service_unavailable" || summary.ErrorStatus != 503 {
+		t.Fatalf("expected the unified public error status/code: %#v", summary)
 	}
 	if result[0].RouteProfileName != "private-route" || len(result[0].PromptOverrideSources) != 1 || result[0].BaseInputPrice != 1 {
 		t.Fatalf("admin/internal fields should remain in redacted relay log for admin pipeline compatibility")

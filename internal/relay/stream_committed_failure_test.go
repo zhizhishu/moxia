@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"github.com/gin-gonic/gin"
 )
 
 // The caller must never be left staring at a stream that has already been committed
@@ -151,11 +151,20 @@ func TestChatHeartbeatCommittedFailureEndsStreamCleanly(t *testing.T) {
 	if !strings.HasPrefix(body, ":\n\n") {
 		t.Fatalf("expected the pre-content comment heartbeat to be the first bytes, got %q", body)
 	}
-	if !strings.Contains(body, `"type":"upstream_error"`) {
-		t.Fatalf("a heartbeat-committed failure must still end with an error frame, got %q", body)
+	// All pre-content frames are ignorable comments. Exactly one error data frame
+	// must follow them; [DONE] terminates the transport, not a successful completion.
+	tail := body
+	for strings.HasPrefix(tail, ":\n\n") {
+		tail = strings.TrimPrefix(tail, ":\n\n")
 	}
-	if !strings.Contains(body, "data: [DONE]") {
-		t.Fatalf("the terminal frame must close the stream with [DONE], got %q", body)
+	frame, rest, ok := strings.Cut(tail, "\n\n")
+	if !ok || !strings.HasPrefix(frame, "data: ") || rest != "data: [DONE]\n\n" {
+		t.Fatalf("want only an error frame followed by [DONE] after heartbeats, got %q", tail)
+	}
+	id := assertOpenAIUnavailableForRequest(t, []byte(strings.TrimPrefix(frame, "data: ")), rec.Result().Header)
+	entry, err := op.RelayLogGetByID(ctx, id, nil)
+	if err != nil || entry == nil || entry.Error == "" {
+		t.Fatalf("committed HTTP 200 must still have a failure log for request %d: %v", id, err)
 	}
 	if strings.Contains(body, "Committed-Failure-Upstream") || strings.Contains(body, upstream.URL) {
 		t.Fatalf("channel/routing detail must not reach the caller, got %q", body)

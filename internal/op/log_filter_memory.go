@@ -37,6 +37,12 @@ func relayLogSeverityValue(relayLog model.RelayLog) string {
 	return model.RelayLogSeverityLabel(model.ClassifyRelayLogSeverity(relayLog))
 }
 
+// relayLogPublicSeverityValue 是**普通用户可见**的三档取值：没有 warn。
+// 重试/换渠道在公开视图里就是一次成功，不能靠 “warn” 反推出调度轨迹（B08）。
+func relayLogPublicSeverityValue(relayLog model.RelayLog) string {
+	return model.RelayLogSeverityLabel(model.ClassifyRelayLogPublicSeverity(relayLog))
+}
+
 // RelayLogSeverityValue is the shared success/warn/error bucket used by list,
 // count, cache, and the live SSE tail so a streamed row cannot bypass the
 // filter the page asked for.
@@ -70,10 +76,18 @@ func relayLogMatchScope(relayLog model.RelayLog, scope *model.RelayLogScope) boo
 	if scope.Model != "" && !relayLogModelMatches(matchRow, scope.Model) {
 		return false
 	}
-	if scope.Severity != "" && relayLogSeverityValue(relayLog) != scope.Severity {
-		return false
+	if scope.Severity != "" {
+		value := relayLogSeverityValue(relayLog)
+		if scope.UserProjection {
+			// 用户范围的筛选必须发生在**公开投影语义**上：用真实 attempts 算出来的
+			// warn 桶只有当于“重试过”的探测器，所以直接换成公开口径（无 warn）。
+			value = relayLogPublicSeverityValue(relayLog)
+		}
+		if value != scope.Severity {
+			return false
+		}
 	}
-	if scope.RetriedOnly && relayLog.TotalAttempts <= 1 {
+	if scope.RetriedOnly && !scope.UserProjection && relayLog.TotalAttempts <= 1 {
 		return false
 	}
 	if scope.HideModelTest && strings.HasPrefix(relayLog.RequestEndpoint, "model_test") {

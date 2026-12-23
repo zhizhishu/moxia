@@ -16,6 +16,9 @@ type clientErrorScope struct {
 	RequestModel string
 	Secrets      []string
 	Terms        []string
+	// RequestID 是本请求持久日志行的 ID（字符串）：统一报错时写进响应头与错误文案，
+	// 客户端据此能直接查到同一条日志行。空串 = 调用方拿不到 ID，不附。
+	RequestID string
 }
 
 // Terms without this marker are upstream model aliases. Channel and host labels

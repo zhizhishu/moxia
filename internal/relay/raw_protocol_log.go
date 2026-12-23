@@ -83,6 +83,7 @@ func (m *rawProtocolRelayMetrics) saveLog(ctx context.Context, err error, durati
 	billingSnapshot := m.currentBillingSnapshot(actualModel)
 
 	relayLog := model.RelayLog{
+		ID:                        m.LogID,
 		UpstreamResponseModel:     m.passthroughIdentityEvidence.Model,
 		UpstreamSystemFingerprint: m.passthroughIdentityEvidence.Fingerprint,
 		UserID:                    m.UserID,
@@ -139,6 +140,7 @@ func (m *rawProtocolRelayMetrics) saveLog(ctx context.Context, err error, durati
 			relayLog.ErrorCode = code
 			relayLog.ErrorStrategy = strategy
 		}
+		relayLog.ErrorStrategy = model.RelayLogStrategyWithPublicError(relayLog.ErrorStrategy, m.publicErrorStatus, m.publicErrorCode)
 	}
 
 	if logErr := op.RelayLogAdd(ctx, relayLog); logErr != nil {

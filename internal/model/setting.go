@@ -632,6 +632,8 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyRelayLogReclaimEnabled, Value: "true"},    // 默认开：删日志只标空闲不还文件，一直不回收会让库无限膨胀；用户可随时关
 		{Key: SettingKeyAnthropicAutoCacheControl, Value: "true"}, // 默认开启稳定前缀缓存断点，提升 provider 原生命中率
 		{Key: SettingKeyRelayStreamKeepaliveSec, Value: defaultRelayStreamKeepaliveIntervalSeconds()},
+		// 实时页「刚结束」保留秒数：只影响内存实时视图（默认 45，允许 30–60），老库升级补这一行，零迁移。
+		{Key: SettingKeyRelayLiveFinishedRetentionSec, Value: strconv.Itoa(DefaultRelayLiveFinishedRetentionSeconds)},
 		{Key: SettingKeyOpenAIAutoPromptCacheKey, Value: "true"},
 		{Key: SettingKeyUpstreamUTLSFingerprint, Value: "false"}, // 默认关：改 TLS 指纹影响所有上游，须先过 the relay 复验再开
 		{Key: SettingKeyUpstreamHTTP1HeaderOrder, Value: "true"}, // 默认开：明文 HTTP/1.1 出站按真 CLI 的 21 项头序重写（2026-10-10 抓包已定稿）
@@ -676,7 +678,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyFirstTokenTimeOutDefault, Value: DefaultFirstTokenTimeOutSeconds},               // 非0=启用全局首内容绝对死线(参考实现同值); 分组级 FirstTokenTimeOut 仍优先, 设0可退回旧行为
 		{Key: SettingKeyFirstByteKeepaliveDelaySeconds, Value: defaultFirstByteKeepaliveDelaySeconds()}, // 默认20=开启: 上游首字节>20s才向下游注入SSE心跳(防前置反代/客户端60s空闲掐断); 0=关闭
 		{Key: SettingKeyInterventionKeepaliveDelaySeconds, Value: "2"},                                  // 默认2=hold期间2秒后即向下游注入SSE心跳: hold轮次寿命受backoff封顶15s约束,20s首字delay在轮内永远死胎; 0=关闭
-		{Key: SettingKeyRelayInterventionEnabled, Value: "true"},                                        // 默认开: 流式请求在普通渠道/回退用尽后自动救援; 关=普通渠道立刻回错(无熔断渠道仍可按预算自救)
+		{Key: SettingKeyRelayInterventionEnabled, Value: "true"},                                        // 默认开: 三档(direct/gentle/standard)统一救援总闸; 关=整个自动救援停(含档内重试), 人工「救援」动作不受影响
 		{Key: SettingKeyRelayClaudeCLIShapeKeys, Value: "true"},                                         // 默认开: 非 CLI 调用方经 Anthropic 渠道出站补齐真 CLI 必发的 thinking/context_management/output_config(值取 22/22 黄金样本); 关=完全按调用方原样发
 		{Key: SettingKeyRelayCodexTextVerbosity, Value: "true"},                                         // 默认开: 走 Codex /v1/responses 形状且调用方没发顶层 text 时, 补黄金样本的 {"verbosity":"low"}; 关=不补
 		{Key: SettingKeyRelayInterventionTimeoutSec, Value: "1800"},                                     // 人工接管等待上限(秒); 自动救援总计已封顶300s, 此值仅可再收紧(<300), 超时后原错误照常返回客户端
@@ -697,7 +699,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyPromptAudience, Value: string(PromptAudienceAll)}, // 默认全用户；管理员专用须显式配置
 		{Key: SettingKeyRedTeamLabConfig, Value: `{"enabled":false,"cases":[]}`},
 		{Key: SettingKeyUpstreamErrorStatusPass, Value: "false"},
-		{Key: SettingKeyUpstreamErrorBodyMode, Value: "redacted_upstream"},
+		{Key: SettingKeyUpstreamErrorBodyMode, Value: UpstreamErrorBodyModeUnified},
 		{Key: SettingKeyUpstreamErrorCustom, Value: "Upstream request failed. Please try again later."},
 		{Key: SettingKeyUpstreamErrorPublicCode, Value: "service_busy"},
 		{Key: SettingKeyRedactEnabled, Value: "false"},             // 凭据脱敏总闸: 默认关; 开启后 redact_enabled=true 的渠道才会在出站 body 上做密钥→占位符替换+响应还原(指纹路径零改动)
@@ -910,6 +912,9 @@ func (s *Setting) Validate() error {
 			return fmt.Errorf("%s must be an integer between 0 and %d", s.Key, MaxRelayNoBreakerRetryBudgetSeconds)
 		}
 		return nil
+	case SettingKeyRelayLiveFinishedRetentionSec:
+		// 实时页终态保留秒数：越界/非法整数直接拒绝，运行期由 Normalize 收敛。
+		return ValidateRelayLiveFinishedRetention(s.Value)
 	case SettingKeyUpstreamRequestBodyLog:
 		// 后端用 SettingGetInt 读取（非 0 即开）。只收 "0"/"1"：
 		// 写成 "true" 会被 Atoi 解析失败、静默当成关闭，等于开关失灵。
@@ -1080,8 +1085,7 @@ func (s *Setting) Validate() error {
 	case SettingKeyUpstreamErrorBodyMode:
 		// 在线保存只接受现行档位；旧值归一仅在迁移/导入边界执行。
 		switch {
-		case strings.TrimSpace(s.Value) == "", strings.TrimSpace(s.Value) == "redacted_upstream",
-			strings.TrimSpace(s.Value) == "custom_message", IsMoxiaStandardErrorBodyMode(s.Value):
+		case IsAcceptedUpstreamErrorBodyMode(s.Value):
 			return nil
 		default:
 			return fmt.Errorf("invalid upstream error body mode")
@@ -1249,23 +1253,9 @@ func (s *Setting) Validate() error {
 	return nil
 }
 
-// MaxUpstreamHeaderTimeoutSeconds bounds the configurable per-attempt header wait. It
-// exists so the seconds value can never overflow into a negative time.Duration (which
-// the relay would read as "disabled"); one day is far beyond any healthy slow upstream.
-const MaxUpstreamHeaderTimeoutSeconds = 86400
-
-// MaxRelayRequestTotalTimeoutSeconds bounds relay_request_total_timeout_seconds (24h).
-// Only a guard against overflow-into-negative when a raw DB write bypasses Validate;
-// the shipped default is far below it.
-const MaxRelayRequestTotalTimeoutSeconds = 86400
-
-// MaxRelayNoBreakerRetryBudgetSeconds bounds the automatic rescue window for routes that
-// contain DisableCircuitBreaker channels. It is shared by the API validation here and the
-// relay reader (intervention.NoBreakerRetryBudget) so the two can never drift apart, and
-// it is also the hard ceiling on the unified automatic-recovery window: 300s measured
-// from the first rescuable failure, whatever branch the request takes.
-const MaxRelayNoBreakerRetryBudgetSeconds = 300
-
+// 上界常量（MaxUpstreamHeaderTimeoutSeconds / MaxRelayRequestTotalTimeoutSeconds /
+// MaxRelayNoBreakerRetryBudgetSeconds）已移到 setting_bounds.go：本文件的既有限额不变，
+// 只是不给这里加行。
 func isSafePublicErrorCode(value string) bool {
 	value = strings.TrimSpace(value)
 	if value == "" {

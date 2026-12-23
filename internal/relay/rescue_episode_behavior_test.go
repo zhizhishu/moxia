@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
-	"github.com/gin-gonic/gin"
 )
 
 // resetRescueEpisodes swaps the process-wide episode gate for a fresh store and restores
@@ -285,16 +285,18 @@ func TestEpisodeSingleChannelRescuedPastThreeFailures(t *testing.T) {
 	setupRescueDeadlineDB(t)
 	withAutoRescueCap(t, 12*time.Second)
 
-	// First six dispatches fail; the seventh succeeds — a single channel, no rotation.
-	upstream := newEpisodeUpstream(t, 6, "SEVENTH-TRY")
+	// 前四次派发失败，第五次成功——单渠道、不轮换。次数按统一退避轨迹标定：
+	// 500ms + 1s + 2s + 4s ≈ 7.5s，仍在 12s 窗口内；旧的「前六次失败、第七次成功」
+	// 是按固定 1s 轮次标定的，改成指数退避后 12s 只够五发。
+	upstream := newEpisodeUpstream(t, 4, "FIFTH-TRY")
 	newNoBreakerChannel(t, upstream.url(), "single-channel", 1, true)
 
 	res := runEpisodeRequest(t, "ping", 20*time.Second)
-	if upstream.count() < 7 {
+	if upstream.count() < 5 {
 		t.Fatalf("the same channel must be retried past 3 failures; only %d dispatch happened", upstream.count())
 	}
-	if res.code != http.StatusOK || !strings.Contains(res.body, "SEVENTH-TRY") {
-		t.Fatalf("the seventh dispatch should deliver content, got %d %q", res.code, res.body)
+	if res.code != http.StatusOK || !strings.Contains(res.body, "FIFTH-TRY") {
+		t.Fatalf("the fifth dispatch should deliver content, got %d %q", res.code, res.body)
 	}
 }
 

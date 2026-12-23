@@ -341,3 +341,56 @@ test('live types: RequestState 只多两个名字字段，没有承载原始 Key
     assert.match(types, /api_key_name\?: string;/);
     assert.doesNotMatch(types, /^\s*api_key\??:/m, 'RequestState 里没有原始 Key 字段');
 });
+
+// B08/C03：普通用户的在途行只描述公开状态——不给轮次、不给“第几轮重试”、不给渠道尝试、
+// 不给救援轮数；这些字段服务端根本不发（字段白名单），UI 也随之不渲染。
+test('live row: 普通用户不渲染轮次/重试/救援/尝试等调度格子', () => {
+    const state = runningState({
+        user_id: 7,
+        round: 3,
+        sending: true,
+        target_channel: 'channel-secret',
+        target_model: 'upstream-secret',
+        rescue_rounds: 2,
+        intervention_id: 'iv-secret',
+        rescuable: true,
+        request_id: '1234567890',
+        attempts: [
+            { round: 1, channel_name: 'channel-a', status: 'error', error_msg: 'boom' },
+            { round: 2, channel_name: 'channel-b', status: 'trying' },
+        ],
+    });
+
+    const userText = collectText(renderRow(state, { isAdmin: false })).join('|');
+    for (const forbidden of [
+        'channel-secret', 'upstream-secret', 'iv-secret', 'channel-a', 'channel-b',
+        'boom', 'log.live.round', 'log.live.rescueRounds', 'log.live.retryRound',
+        'log.live.roundLabel',
+    ]) {
+        assert.ok(!userText.includes(forbidden), `普通用户在途行泄漏了调度事实 ${forbidden}：${userText}`);
+    }
+    // 公开状态与公开 request id 仍在。
+    assert.ok(userText.includes('log.live.running'), '普通用户仍看到「运行中」');
+    assert.ok(userText.includes('1234567890'), '公开 request id 对普通用户可见');
+
+    // 管理员照旧看全量调度细节（同一份状态对象）。sending=true 时副标题是目标渠道，
+    // 轮次/救援轮数/尝试链各自有自己的格子。
+    const adminText = collectText(renderRow(state, { isAdmin: true })).join('|');
+    for (const expected of ['channel-secret', 'log.live.round(count=3)', 'log.live.rescueRounds(count=2)', 'channel-a', 'boom']) {
+        assert.ok(adminText.includes(expected), `管理员行缺少 ${expected}：${adminText}`);
+    }
+    // 没在发送时管理员才看到「第 N 轮重试」；普通用户同一份状态仍看不到轮次。
+    const notSending = runningState({ user_id: 7, round: 2, sending: false, target_channel: 'channel-secret' });
+    assert.ok(collectText(renderRow(notSending, { isAdmin: true })).join('|').includes('log.live.retryRound(count=2)'), '管理员看得到第几轮重试');
+    assert.ok(!collectText(renderRow(notSending, { isAdmin: false })).join('|').includes('log.live.retryRound'), '普通用户看不到重试轮次');
+});
+
+// 普通用户的救援中状态不显示琥珀色「自动救援」徽标（那是调度解释，不是公开状态）。
+test('live row: 普通用户不会因为 round>1 被标成「自动救援」', () => {
+    const state = runningState({ user_id: 7, round: 2 });
+    const userBadge = findAll(renderRow(state, { isAdmin: false }), (node) => node.type === 'Badge')[0];
+    assert.equal(collectText(userBadge).join(''), 'log.live.running', '普通用户只看到「运行中」');
+    assert.ok(!classNameOf(userBadge).includes('amber'), '普通用户徽标不用救援色');
+    const adminBadge = findAll(renderRow(state, { isAdmin: true }), (node) => node.type === 'Badge')[0];
+    assert.equal(collectText(adminBadge).join(''), 'log.live.autoRescue', '管理员仍看到「自动救援」');
+});

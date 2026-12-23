@@ -56,7 +56,7 @@ func TestUpstreamErrorBodyModeNormalization(t *testing.T) {
 	if IsMoxiaStandardErrorBodyMode("redacted_upstream") || IsMoxiaStandardErrorBodyMode("") {
 		t.Fatal("IsMoxiaStandardErrorBodyMode must not accept other modes")
 	}
-	for _, value := range []string{"moxia_standard", "", "redacted_upstream", "custom_message"} {
+	for _, value := range []string{"moxia_standard", "", "redacted_upstream", "custom_message", "unified"} {
 		if err := (&Setting{Key: SettingKeyUpstreamErrorBodyMode, Value: value}).Validate(); err != nil {
 			t.Fatalf("Validate(%q) = %v, want nil", value, err)
 		}

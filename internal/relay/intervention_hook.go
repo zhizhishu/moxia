@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -116,6 +117,40 @@ func relayStop(parent, current, rescueCtx context.Context, rescueFired *atomic.B
 		return false, rescueStopError(rescueCtx, parent, rescueFired)
 	}
 	return false, nil
+}
+
+// errAdminCanceled 是「管理员/内部在实时页取消了一个客户端仍在线的请求」的终态。它既不是
+// 客户端的错也不是上游失败，但在线调用方必须收到一个统一失败终态（流内错误或 503），
+// 而不是心跳之后直接 EOF（B07）。
+var errAdminCanceled = &localRelayError{
+	status:   http.StatusServiceUnavailable,
+	code:     "moxia_request_canceled",
+	strategy: "admin_canceled;upstream_forwarded=true;breaker_counted=false",
+	message:  "request canceled by the operator while the client was still connected",
+}
+
+// errRescueClientGone 是「救援首拍写失败」的结论：客户端已断开，救援必须立刻停手。
+// 包装 context.Canceled 让既有判定把它归到客户端断开（不对死连接补写终帧）。
+var errRescueClientGone = fmt.Errorf("client disconnected during rescue: %w", context.Canceled)
+
+// adminCanceledRequest 报告本请求的控制面取消是否已经发生（relayStop 在那里只会看到
+// 「上下文已取消」，分不出客户端断开还是管理员取消）。
+func (h *relayHandlerPhases) adminCanceledRequest() bool {
+	return h != nil && h.adminCanceled != nil && h.adminCanceled.Load()
+}
+
+// clientGoneTerminal 是候选入口拿到「上下文已取消」后的唯一分叉点：
+//   - 真的客户端断开：返回 true，调用方直接退出 handler（不再写任何字节）；
+//   - 管理员/控制面取消（客户端仍在线）：记下统一失败终态并返回 false，让收尾路径
+//     把流内错误/503 真的写出去（B07）。
+func (h *relayHandlerPhases) clientGoneTerminal() (exitHandler bool) {
+	if !h.adminCanceledRequest() {
+		return true
+	}
+	h.lastErr = errAdminCanceled
+	// 已经被人为停手：不再跑原分组回退/闸门排队，也不再开新一轮救援。
+	h.rescueExpired = true
+	return false
 }
 
 // rescueStopError distinguishes the automatic-recovery deadline from every other cancel

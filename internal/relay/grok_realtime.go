@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -163,6 +162,7 @@ func GrokRealtimeHandler(c *gin.Context) {
 		lastErr          error
 		allAttempts      []model.ChannelAttempt
 		attemptSecrets   []string
+		attemptTerms     []string
 		triedReturnGroup bool
 		// 渠道级硬限流闸门（见 balancer/channel_gate.go）整轮排队状态：gateSkippedCount/
 		// gateSkipReason 汇总被拒事实，gateSkippedChannels 收集被拒渠道（含上限配置）供
@@ -195,6 +195,7 @@ runIterator:
 			continue
 		}
 		item.ModelName = wireModelForItem(channel, item)
+		attemptTerms = appendAttemptTerms(attemptTerms, channel, requestModel, item.ModelName)
 		iter.RemapCurrentModel(item.ModelName)
 		availableKeys := channel.GetAvailableChannelKeys()
 		if len(availableKeys) == 0 {
@@ -363,11 +364,9 @@ runIterator:
 			finalErr = routeSelectionErrorFromAttempts(allAttempts)
 		}
 	}
+	publicStatus, publicCode := writeRawOpenAIHTTPError(c, finalErr, clientErrorScope{
+		RequestModel: requestModel, Secrets: attemptSecrets, Terms: attemptTerms, RequestID: formatRelayRequestID(metrics.LogID),
+	}, gateExhausted)
+	metrics.setPublicError(publicStatus, publicCode)
 	metrics.Save(ctx, false, finalErr, allAttempts)
-	errStatus, errCode, errMessage := relayErrorResponse(finalErr, attemptSecrets...)
-	if gateExhausted {
-		c.Header("Retry-After", strconv.Itoa(channelRateLimitedRetryAfterSeconds))
-		errStatus, errCode, errMessage = http.StatusTooManyRequests, channelRateLimitedCode, channelRateLimitedMessage
-	}
-	resp.ErrorWithCode(c, errStatus, errCode, errMessage)
 }

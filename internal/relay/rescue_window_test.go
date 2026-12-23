@@ -7,39 +7,60 @@ import (
 )
 
 // TestRescueWindowDeadlineCapsAtAutoRescueCap proves the ONE automatic-recovery window is
-// always capped at autoRescueCap and that the no-breaker budget may only tighten it —
-// never extend it. The legacy 1800s operator hold is IGNORED entirely (it neither
-// extends nor shortens the shared window).
+// always capped at autoRescueCap and that the rescue budget may only tighten it — never
+// extend it. The second bound is the request's ABSOLUTE total deadline (the third clock):
+// D = min(start+budget, requestDeadline). The legacy 1800s operator hold timeout is not an
+// input at all any more (it may neither extend nor shorten the shared window).
 func TestRescueWindowDeadlineCapsAtAutoRescueCap(t *testing.T) {
 	base := time.Unix(1_700_000_000, 0)
 	cases := []struct {
 		name            string
-		noBreakerBudget time.Duration
-		noBreakerActive bool
-		operatorHold    time.Duration
-		// The whole-request ceiling (third clock) is the outermost bound: a hold may
-		// not outlive it.
-		requestCeilingActive    bool
-		requestCeilingRemaining time.Duration
-		want                    time.Duration
+		rescueBudget    time.Duration
+		rescueBudgetOn  bool
+		requestDeadline time.Time
+		want            time.Duration
 	}{
-		{name: "plain channel ignores the 1800s operator hold", noBreakerActive: false, operatorHold: 1800 * time.Second, want: autoRescueCap},
-		{name: "operator hold is ignored even when small", noBreakerActive: false, operatorHold: 120 * time.Second, want: autoRescueCap},
-		{name: "no-breaker budget above the cap is ignored", noBreakerActive: true, noBreakerBudget: 600 * time.Second, operatorHold: 1800 * time.Second, want: autoRescueCap},
-		{name: "no-breaker budget tightens", noBreakerActive: true, noBreakerBudget: 30 * time.Second, operatorHold: 1800 * time.Second, want: 30 * time.Second},
-		{name: "zero no-breaker budget does not tighten", noBreakerActive: true, noBreakerBudget: 0, operatorHold: 1800 * time.Second, want: autoRescueCap},
-		{name: "no caps present still bounded", noBreakerActive: false, want: autoRescueCap},
-		{name: "request ceiling tightens the hold", requestCeilingActive: true, requestCeilingRemaining: 45 * time.Second, operatorHold: 1800 * time.Second, want: 45 * time.Second},
-		{name: "expired request ceiling collapses the hold", requestCeilingActive: true, requestCeilingRemaining: 0, want: 0},
-		{name: "inactive request ceiling changes nothing", requestCeilingActive: false, requestCeilingRemaining: 0, want: autoRescueCap},
+		{name: "plain channel: only the cap applies", want: autoRescueCap},
+		{name: "budget above the cap is ignored", rescueBudgetOn: true, rescueBudget: 600 * time.Second, want: autoRescueCap},
+		{name: "budget tightens", rescueBudgetOn: true, rescueBudget: 30 * time.Second, want: 30 * time.Second},
+		{name: "zero budget does not tighten", rescueBudgetOn: true, rescueBudget: 0, want: autoRescueCap},
+		{name: "inactive budget does not tighten", rescueBudgetOn: false, rescueBudget: 30 * time.Second, want: autoRescueCap},
+		// The whole-request ceiling is the outermost bound: a hold may not outlive it.
+		{name: "request deadline tightens the hold", requestDeadline: base.Add(45 * time.Second), want: 45 * time.Second},
+		{name: "request deadline later than the window changes nothing", requestDeadline: base.Add(10 * time.Minute), want: autoRescueCap},
+		{name: "expired request deadline collapses the hold", requestDeadline: base, want: 0},
+		{name: "request deadline wins over a tighter budget", rescueBudgetOn: true, rescueBudget: 30 * time.Second, requestDeadline: base.Add(5 * time.Second), want: 5 * time.Second},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := rescueWindowDeadline(base, tc.noBreakerBudget, tc.noBreakerActive, tc.operatorHold, tc.requestCeilingActive, tc.requestCeilingRemaining)
+			got := rescueWindowDeadline(base, tc.rescueBudget, tc.rescueBudgetOn, tc.requestDeadline)
 			if want := base.Add(tc.want); !got.Equal(want) {
 				t.Fatalf("deadline = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// TestRescueWindowDeadlineIsAbsoluteNotRemaining: the deadline must be the same absolute
+// instant no matter how much of the request ceiling is already gone. The old shape added
+// "how much is left right now" to the first-failure instant (S+min(cap, D-N)), which
+// subtracted the elapsed time twice and closed the window early on a hold re-entry.
+func TestRescueWindowDeadlineIsAbsoluteNotRemaining(t *testing.T) {
+	base := time.Unix(1_700_000_000, 0)
+	requestDeadline := base.Add(200 * time.Second)
+	want := base.Add(200 * time.Second)
+	for _, elapsed := range []time.Duration{0, 30 * time.Second, 120 * time.Second, 199 * time.Second} {
+		// 重入发生在 base+elapsed；旧算法会用 requestDeadline-now 当窗口余量。
+		got := rescueWindowDeadline(base, 0, false, requestDeadline)
+		if !got.Equal(want) {
+			t.Fatalf("re-entry at +%s: deadline = %v (base+%v), want the absolute %v", elapsed, got, got.Sub(base), want)
+		}
+	}
+	// 反向对照：把「现在还剩多少」当成相对窗口喂进去，就得到旧的提前收窗值。
+	now := base.Add(120 * time.Second)
+	remaining := requestDeadline.Sub(now)
+	if mixed := rescueWindowDeadline(base, remaining, true, time.Time{}); !mixed.Equal(base.Add(80 * time.Second)) {
+		t.Fatalf("the mixed-clock shape is expected to close early (base+80s), got base+%v", mixed.Sub(base))
 	}
 }
 

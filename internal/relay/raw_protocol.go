@@ -150,6 +150,7 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 	}
 
 	metrics := newRawProtocolRelayMetrics(apiKeyID, userID, c.GetString("request_ip"), requestModel, options.Name, c.Request.URL.Path)
+	c.Set(requestLogIDContextKey, metrics.LogID)
 	metrics.quota, err = admitRelayUserQuota(c, requestModel)
 	if err != nil {
 		resp.Error(c, relayUserQuotaErrorStatus(err), err.Error())
@@ -376,12 +377,8 @@ runIterator:
 			// on retrying through its bad windows. The exhausted-all-channels path below
 			// handles the "committed only comments, then every channel failed" case.
 			if isPassthroughIdentityError(fwdErr) {
+				writeRawIdentityFailure(c, metrics)
 				metrics.Save(ctx, false, fwdErr, append(allAttempts, iter.Attempts()...))
-				if !c.Writer.Written() {
-					resp.Error(c, http.StatusBadGateway, "invalid upstream response")
-				} else if isResponsesInboundPath(c.Request.URL.Path) {
-					writeResponsesFailedSSE(c, requestModel, "upstream_error", "invalid upstream response")
-				}
 				return
 			}
 			if written {

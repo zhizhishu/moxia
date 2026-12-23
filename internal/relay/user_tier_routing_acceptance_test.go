@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/model"
@@ -109,12 +110,17 @@ func TestTierInitialRouteUsesPlanMembers(t *testing.T) {
 
 func TestTierFallbackNeverLeavesPlan(t *testing.T) {
 	ctx, _, key, _, _ := tierRelayFixture(t)
+	// 三档统一救援后，档内成员在可恢复失败上会被反复重试（单成员档也不例外）；本用例要守的
+	// 是「档外一个都不许进」，所以把救援窗口缩到足够发生一次档内重试，避免空跑 300s。
+	enableAutomaticRescue(t)
+	withZeroRescueJitter(t)
+	withAutoRescueCap(t, 900*time.Millisecond)
 	member, memberCalls := tierFakeChatChannel(t, ctx, "tier-configured-failing-channel", http.StatusInternalServerError)
 	_, foreignCalls := tierFakeChatChannel(t, ctx, "tier-foreign-fallback-channel", http.StatusOK)
 	withAccessRouteTo(t, ctx, tierRequestModel, member.ID, tierRequestModel)
 	rec := postRequestLimitGate(t, tierChatRouter(), tierChatPath, key.APIKey, tierChatBody)
-	if memberCalls.Load() != 1 {
-		t.Fatalf("fixture should exercise a live in-plan failure, got %d member calls (HTTP %d)", memberCalls.Load(), rec.Code)
+	if memberCalls.Load() < 2 {
+		t.Fatalf("fixture should exercise an in-plan retry (first attempt + one rescue round), got %d member calls (HTTP %d)", memberCalls.Load(), rec.Code)
 	}
 	if rec.Code < 400 || foreignCalls.Load() != 0 {
 		t.Errorf("after member failure: HTTP %d, foreign upstream calls=%d, want failure and zero foreign calls", rec.Code, foreignCalls.Load())

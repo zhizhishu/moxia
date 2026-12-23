@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -44,27 +43,14 @@ func promptSepPost(t *testing.T, r *gin.Engine, path string, body any) map[strin
 	return out
 }
 
-// waitAccessPlanSync waits for the background channel sync that /update schedules, so it
-// can't hold the sqlite write lock while the next request writes.
-func waitAccessPlanSync() {
-	time.Sleep(150 * time.Millisecond)
-	accessPlanSyncMu.Lock()
-	accessPlanSyncMu.Unlock()
-}
-
 func TestPlanPageAndPromptPageSaveSeparately(t *testing.T) {
-	waitAccessPlanSync() // a sync left over from an earlier test in this package
 	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "octopus.db"), false); err != nil {
 		t.Fatalf("init db: %v", err)
 	}
+	t.Cleanup(closeChannelTestDB)
 	if err := op.InitCache(); err != nil {
 		t.Fatalf("init cache: %v", err)
 	}
-	t.Cleanup(func() {
-		// /update 会在后台跑一次方案渠道同步；等它跑完再关库。
-		waitAccessPlanSync()
-		_ = db.Close()
-	})
 	ctx := context.Background()
 	ch := model.Channel{Name: "sep-ch", Enabled: true, Model: "gpt-x"}
 	if err := op.ChannelCreate(&ch, ctx); err != nil {
@@ -91,7 +77,7 @@ func TestPlanPageAndPromptPageSaveSeparately(t *testing.T) {
 
 	// 方案页：方案设置保存（和 PlanBasicsEditor 发的完全一样，不带提示词字段）+ 路由整表保存
 	promptSepPost(t, r, "/update", map[string]any{"id": vip.ID, "display_name": "VIP2", "slug": "vip", "enabled": true, "is_default": vip.IsDefault})
-	waitAccessPlanSync()
+	channelBackgroundJobs.Wait()
 	routeTable["targets"].([]map[string]any)[0]["fallback_mode"] = "none"
 	promptSepPost(t, r, "/route-target/update", routeTable)
 

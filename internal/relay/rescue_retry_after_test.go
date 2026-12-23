@@ -17,6 +17,48 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
+// The local fifth-round backoff is 8s, longer than the 4s left when deciding.
+// A 5s Retry-After was received earlier: its absolute floor is not a fresh 5s wait.
+func TestRescueFinalAttemptHonorsRecordedRetryAfter(t *testing.T) {
+	withZeroRescueJitter(t)
+	start := time.Unix(1_700_000_000, 0)
+	deadline := start.Add(10 * time.Second)
+	now := deadline.Add(-4 * time.Second)
+	for _, tc := range []struct {
+		name        string
+		floorOffset time.Duration
+		wantOffset  time.Duration
+		stop        bool
+	}{
+		{name: "earlier floor keeps final lead", floorOffset: -300 * time.Millisecond, wantOffset: -200 * time.Millisecond},
+		{name: "later floor wins inside window", floorOffset: -100 * time.Millisecond, wantOffset: -100 * time.Millisecond},
+		{name: "floor exactly at deadline stops", stop: true},
+		{name: "floor past deadline stops", floorOffset: time.Millisecond, stop: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheduler := newRescueScheduler(deadline)
+			scheduler.begin(start)
+			scheduler.setWindow(30*time.Second, true)
+			scheduler.decisionSeq = 4
+			const hint = 5 * time.Second
+			notBefore := deadline.Add(tc.floorOffset)
+			scheduler.noteUpstreamRetryAfter(hint, notBefore.Add(-hint))
+
+			decision := scheduler.next(rescueScheduleInput{Now: now})
+			if tc.stop {
+				if decision.Dispatch || decision.Wait != 0 || decision.StopReason != rescueStopRetryAfterLate {
+					t.Fatalf("not-before %v: got %+v, want an immediate stop at or beyond deadline %v", notBefore, decision, deadline)
+				}
+				return
+			}
+			want := deadline.Add(tc.wantOffset)
+			if !decision.Dispatch || !now.Add(decision.Wait).Equal(want) {
+				t.Fatalf("not-before %v: got %+v at %v, want dispatch at %v", notBefore, decision, now, want)
+			}
+		})
+	}
+}
+
 func TestRescueExhaustionRetryAfter(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
@@ -26,13 +68,18 @@ func TestRescueExhaustionRetryAfter(t *testing.T) {
 		seedKeyCooldown bool
 		wantStatus      int
 		wantHint        string
+		// wantMinHits 是本轮契约下至少真实发出的上游请求数：上游给的 Retry-After 落在
+		// 救援窗口之外时（hint 90s / 窗口 2.2s）一律只发一次——重打只会再吃一次拒绝。
+		wantMinHits int
 	}{
-		{name: "503 passthrough", upstreamStatus: 503, passthrough: true, wantStatus: 503, wantHint: "1"},
-		{name: "503 mapped to 502", upstreamStatus: 503, wantStatus: 502, wantHint: "1"},
-		{name: "key cooldown capped", upstreamStatus: 503, passthrough: true, seedKeyCooldown: true, wantStatus: 503, wantHint: "60"},
-		{name: "provider hint wins unclamped", upstreamStatus: 503, upstreamHint: "90", passthrough: true, wantStatus: 503, wantHint: "90"},
-		{name: "429 remains visible", upstreamStatus: 429, wantStatus: 429, wantHint: "1"},
-		{name: "unrelated 5xx unchanged", upstreamStatus: 500, wantStatus: 502},
+		// 统一对外报错（默认档）：上游 429/5xx 全部投影成 503；Retry-After 提示照旧只在
+		// 429/503 终态补，所以 passthrough 开/关都不再改变对调用方的状态码。
+		{name: "503 stays 503", upstreamStatus: 503, passthrough: true, wantStatus: 503, wantHint: "1", wantMinHits: 2},
+		{name: "503 unified", upstreamStatus: 503, wantStatus: 503, wantHint: "1", wantMinHits: 2},
+		{name: "key cooldown capped", upstreamStatus: 503, passthrough: true, seedKeyCooldown: true, wantStatus: 503, wantHint: "60", wantMinHits: 2},
+		{name: "provider hint wins unclamped", upstreamStatus: 503, upstreamHint: "90", passthrough: true, wantStatus: 503, wantHint: "90", wantMinHits: 1},
+		{name: "429 projected to 503", upstreamStatus: 429, wantStatus: 503, wantHint: "1", wantMinHits: 2},
+		{name: "unrelated 5xx projected to 503", upstreamStatus: 500, wantStatus: 503, wantHint: "1", wantMinHits: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setupRescueDeadlineDB(t)
@@ -62,8 +109,11 @@ func TestRescueExhaustionRetryAfter(t *testing.T) {
 			rec, c := newChatGin()
 			Handler(inbound.InboundTypeOpenAIChat, c)
 
-			if got := hits.Load(); got < 2 {
-				t.Errorf("got %d upstream attempts; expected automatic rescue to retry the single key", got)
+			if got := hits.Load(); got < int32(tc.wantMinHits) {
+				t.Errorf("got %d upstream attempts, want at least %d: the automatic rescue must retry the single key unless the upstream floor lands past the window", got, tc.wantMinHits)
+			}
+			if tc.wantMinHits == 1 && hits.Load() != 1 {
+				t.Errorf("a Retry-After past the rescue window must not be re-dispatched, got %d attempts", hits.Load())
 			}
 			if got := rec.Result().Header.Get("Retry-After"); rec.Code != tc.wantStatus || got != tc.wantHint {
 				t.Errorf("status=%d Retry-After=%q body=%s; want status=%d Retry-After=%q",

@@ -126,6 +126,18 @@ type RelayMetrics struct {
 	// 见 MarkUsageDelivered 与 Save 里的计费闸门。
 	usageDelivered bool
 
+	// heartbeatInbandError 标记本次终态是「救援心跳已提交 200，随后只能写流内错误帧」。
+	// 只影响管理员日志里的 error_strategy 标记，不改状态码、错误内容、用量或计费。
+	heartbeatInbandError bool
+	// heartbeatInbandWriteFailed 标记「已保活，但终帧没写出去」（连接已断/写错误）：
+	// 与「已发流内错误」必须分开，日志不能说客户端收到了它没收到的终帧（B10）。
+	heartbeatInbandWriteFailed bool
+	// publicErrorStatus/publicErrorCode 是**下发给客户端的那一份**错误投影（普通用户可见）。
+	// 由收尾路径在写日志前钉住，保证日志里的 public_* 标记与 wire 上的状态/码永远一致
+	// （例如渠道限流闸门的 429 不该在用户日志里变成 503）。0 = 还没投影。
+	publicErrorStatus int
+	publicErrorCode   string
+
 	// ChannelKeyRemark 记录最终(成功/已提交)尝试所用渠道 Key 的备注, 仅供日志展示。
 	// 重试会切换 Key, 因此由 relay 在成功/已写出下游的那一刻回填最终 Key 的备注。
 	ChannelKeyRemark string
@@ -157,6 +169,22 @@ func NewRelayMetrics(apiKeyID int, userID int, requestIP string, requestModel st
 
 func (m *RelayMetrics) SetFirstTokenTime(t time.Time) {
 	m.FirstTokenTime = t
+}
+
+// setPublicError 记下本次请求对客户端可见的 (status, code)，供日志标记使用。
+func (m *RelayMetrics) setPublicError(status int, code string) {
+	if m == nil || status <= 0 {
+		return
+	}
+	m.publicErrorStatus, m.publicErrorCode = status, code
+}
+
+// markHeartbeatInbandError 记下「已保活后流内报错」的终态（见 buildRelayLog 的日志标记）。
+func (m *RelayMetrics) markHeartbeatInbandError() {
+	if m == nil {
+		return
+	}
+	m.heartbeatInbandError = true
 }
 
 // markUpstreamEnd 记下这次尝试「上游交互结束」的时刻：既作为本次 attempt.Duration 的

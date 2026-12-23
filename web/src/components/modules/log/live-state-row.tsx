@@ -8,6 +8,7 @@ import { useTranslations } from 'next-intl';
 import type { SyntheticEvent } from 'react';
 import { ClientBadge } from '../../../lib/client-icons';
 import { humanizeClient } from './humanize';
+import { liveOutputView } from '../../../api/endpoints/log/hooks/request-state-feed';
 
 export function renderLiveStateRow(state: RequestState, { abortingIDs, rescuingIDs, isAdmin, t, tLog, onToggle, abortRunning, rescueRunning }: {
     abortingIDs: Set<number>; rescuingIDs: Set<number>; isAdmin: boolean;
@@ -22,8 +23,11 @@ const stopping = abortingIDs.has(state.id);
                     const elapsedSeconds = Number.isFinite(startedTimestamp)
                         ? Math.max(0, Math.round(((state.finished_at ? new Date(state.finished_at).getTime() : Date.now()) - startedTimestamp) / 1000))
                         : null;
-                    const isRescue = Boolean(state.intervention_id) || state.round > 1;
-                    const totalAttempts = Math.max(state.round, state.attempts?.length ?? 1);
+                    // round/sending/渠道都是调度事实：普通用户拿到的 DTO 里根本没有这些键（字段白名单），
+                    // 所以徽标/副标题/详情格子也一律只看公开状态，否则不仅会露出“第几轮”，还会把
+                    // “多次尝试”当自动救援去解释。
+                    const isRescue = isAdmin && (Boolean(state.intervention_id) || (state.round ?? 0) > 1);
+                    const totalAttempts = Math.max(state.round ?? 0, state.attempts?.length ?? 1);
                     const retries = Math.max(0, totalAttempts - 1);
                     // 身份：summary 优先裸可读名，没名字才走已有翻译回退「用户 #N」/「Key #N」；
                     // 详情格子用不带前缀的完整值（格子标题已经说明是谁）。两样都没有就整段不渲染。
@@ -34,7 +38,18 @@ const stopping = abortingIDs.has(state.id);
                     const userText = userName || (state.user_id ? tLog('list.chips.user', { name: `#${state.user_id}` }) : '');
                     const keyText = apiKeyName || (state.api_key_id ? tLog('list.chips.key', { name: `#${state.api_key_id}` }) : '');
                     const clientLabel = humanizeClient(state.request_user_agent);
-
+                    // 实时进度三态：未知（等待首字）/ 估算 / 上游流内自报累计。
+                    // 心跳与开场帧既不算首字也不算 token（后端只数真实业务输出）。
+                    const output = liveOutputView(state);
+                    const outputLabel = output.tokens === null
+                        ? t('outputTokensUnknown')
+                        : output.source === 'estimated'
+                            ? t('outputTokensEstimated', { tokens: output.tokens })
+                            : t('outputTokens', { tokens: output.tokens });
+                    const firstOutputLabel = output.firstOutputMs === null
+                        ? t('firstOutputPending')
+                        : t('firstOutput', { ms: output.firstOutputMs });
+                    const rescueRounds = state.rescue_rounds ?? 0;
                     return (
                         // 每条在途请求是一张米纸卡：亮色 bg-background / 暗色 bg-muted，左侧 3px 状态线
                         // （普通鼠尾草 / 救援琥珀）；details 与中止按钮共享同一圈边界与底色。
@@ -71,8 +86,8 @@ const stopping = abortingIDs.has(state.id);
                                     <span className={cn('col-span-2 row-start-2 min-w-0 truncate text-xs sm:col-span-1 sm:col-start-2 sm:row-start-1', isRescue ? 'text-amber-600 dark:text-amber-300' : 'text-sky-600 dark:text-sky-300')}>
                                         {isAdmin && state.sending && state.target_channel
                                             ? state.target_channel
-                                            : state.round > 1
-                                                ? t('retryRound', { count: state.round })
+                                            : isAdmin && (state.round ?? 0) > 1
+                                                ? t('retryRound', { count: state.round ?? 0 })
                                                 : t('requesting')}
                                     </span>
                                     <time dateTime={state.started_at} className="col-start-2 row-start-1 flex h-11 shrink-0 items-center justify-end whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:col-start-3 sm:h-8">
@@ -135,6 +150,34 @@ const stopping = abortingIDs.has(state.id);
                                             <span className="text-[10px] text-muted-foreground">开始时间</span>
                                             <p className="truncate tabular-nums text-foreground">{new Date(state.started_at).toLocaleTimeString()}</p>
                                         </div>
+                                        {/* 实时进度：只有真正到达下游的业务输出才算（心跳不算首字、不算 token）。 */}
+                                        <div className="min-w-0">
+                                            <span className="text-[10px] text-muted-foreground">{t('outputTokensLabel')}</span>
+                                            <p className="truncate tabular-nums text-foreground" title={outputLabel}>{outputLabel}</p>
+                                        </div>
+                                        <div className="min-w-0">
+                                            <span className="text-[10px] text-muted-foreground">{t('firstOutputLabel')}</span>
+                                            <p className="truncate tabular-nums text-foreground">{firstOutputLabel}</p>
+                                        </div>
+                                        {isAdmin && (
+                                            <div className="min-w-0">
+                                                <span className="text-[10px] text-muted-foreground">{t('roundLabel')}</span>
+                                                <p className="truncate tabular-nums text-foreground">
+                                                    {t('round', { count: state.round ?? 0 })}
+                                                    {rescueRounds > 0 && (
+                                                        <span className="text-amber-600 dark:text-amber-400">
+                                                            {' · '}{t('rescueRounds', { count: rescueRounds })}
+                                                        </span>
+                                                    )}
+                                                </p>
+                                            </div>
+                                        )}
+                                        {state.request_id ? (
+                                            <div className="min-w-0">
+                                                <span className="text-[10px] text-muted-foreground">请求 ID</span>
+                                                <p className="truncate font-mono text-foreground" data-live-request-id title={state.request_id}>{state.request_id}</p>
+                                            </div>
+                                        ) : null}
                                         <div className="min-w-0">
                                             <span className="text-[10px] text-muted-foreground">状态 / 耗时</span>
                                             <p className="truncate tabular-nums text-foreground">
@@ -157,7 +200,7 @@ const stopping = abortingIDs.has(state.id);
                                             </div>
                                         )}
                                     </div>
-                                    {state.error && <p className="break-words text-destructive">{state.error}</p>}
+                                    {isAdmin && state.error && <p className="break-words text-destructive">{state.error}</p>}
 
                                     {isAdmin && (
                                         <div className="divide-y divide-border rounded border border-border bg-secondary dark:bg-background px-2 py-1">

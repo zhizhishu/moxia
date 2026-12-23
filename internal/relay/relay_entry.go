@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -38,6 +39,9 @@ func HandlerForChannelTest(inboundType inbound.InboundType, c *gin.Context, test
 }
 
 func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *dbmodel.Channel) {
+	// 本请求持久日志 ID 在入口预分配一次：预选路失败日志、metrics 落库、对外错误的
+	// request-id 头/文案三处共用同一个值（见 public_failure.go）。
+	requestLogID := ensureRelayRequestLogID(c)
 	// 解析请求。解析失败的审计在 parseRequest 内部的两个静默点补（读体失败/入站转换
 	// 失败）；Validate/空请求那类错误 parseRequest 自己已落行，这里不再补，避免双写。
 	internalRequest, inAdapter, err := parseRequest(inboundType, c)
@@ -113,6 +117,11 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 				message = err.Error()
 			}
 			saveRouteSelectionFailureRelayLog(c.Request.Context(), c, inboundType, internalRequest, routeSelectionUnconfigured, status, message)
+			if status >= http.StatusInternalServerError {
+				// 选路侧的 5xx（无可用渠道/全部故障）同属上游类失败：统一 503 + request id。
+				writeRelayUnavailablePreStream(c, inboundType, message)
+				return
+			}
 			writeRelayErrorPreStream(c, inboundType, status, "api_error", "", message)
 			return
 		}
@@ -136,12 +145,13 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	prioritizeResponsesSessionOwner(c.Request.Context(), iter, internalRequest, apiKeyID, userID)
 	if iter.Len() == 0 {
 		saveRouteSelectionFailureRelayLog(c.Request.Context(), c, inboundType, internalRequest, routeSelectionNoCandidates, http.StatusServiceUnavailable, "no available channel")
-		writeRelayErrorPreStream(c, inboundType, http.StatusServiceUnavailable, "api_error", "no_available_channel", "no available channel")
+		writeRelayUnavailablePreStream(c, inboundType, "no available channel")
 		return
 	}
 
 	// 初始化 Metrics
 	metrics := NewRelayMetrics(apiKeyID, userID, c.GetString("request_ip"), requestModel, internalRequest)
+	metrics.LogID = requestLogID
 	if internalTestChannel == nil {
 		metrics.quota, err = admitRelayUserQuota(c, requestModel)
 		if err != nil {
@@ -190,13 +200,21 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	// 派生可被管理员或内部终止的请求上下文
 	clientRequest := c.Request
 	relayCtx, relayCancel := context.WithCancel(clientRequest.Context())
+	// 客户端断开与控制面（实时页/内部）取消都只表现为 relayCtx 结束；把「控制面取消」单独
+	// 记成事实，救援链才能区分「客户端真走了」与「管理员取消但客户端还在」——后者必须给
+	// 在线调用方一个统一失败终态，不能只给心跳后 EOF（B07）。
+	adminCanceled := &atomic.Bool{}
+	controlCancel := func() {
+		adminCanceled.Store(true)
+		relayCancel()
+	}
 	originalRequest := clientRequest.WithContext(relayCtx)
 	c.Request = originalRequest
 
 	// 创建实时请求状态，立即推送 "running" 给 SSE 订阅者。用户/Key 的名字从鉴权中间件放好的
 	// 上下文里取（只有名字、没有原始 Key）：和 ID 在同一把锁内一次写入，首次广播就带名字。
 	requestState := newRequestStateWithNames(requestModel, requestEndpoint, userID, apiKeyID,
-		requestOwnerNames{User: c.GetString("user_name"), APIKey: c.GetString("api_key_name"), UserAgent: c.Request.UserAgent()}, relayCancel)
+		requestOwnerNames{User: c.GetString("user_name"), APIKey: c.GetString("api_key_name"), UserAgent: c.Request.UserAgent()}, controlCancel)
 
 	base := captureAttemptBase(internalRequest)
 
@@ -218,6 +236,7 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 		internalTestChannel, anthropicAliases, preferStreamRouting, routeResult, originalRequest,
 		base, rescueLease, requestEndpoint, requestAudit, promptRules,
 	)
+	h.adminCanceled = adminCanceled
 	h.initRoutingTrace()
 	defer h.finishRoutingTraceOnExit()
 	// The attempt context is disposable; the client/rescue deadline remains its parent.
@@ -238,8 +257,10 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 		if !h.recoveryStartedAt.IsZero() && h.interventionCtx == nil {
 			// 停机前的候选(started before the intervention hold exists)同样受「这一次救援窗口」约束:
 			// 配置预算裁剪 min(配置预算, autoRescueCap)，且此处无 operator(停机之前压根没有 operator)。
-			// 否则配置了短预算的请求会先白等满 300s 才进 hold。
-			preholdDeadline := rescueWindowDeadline(h.recoveryStartedAt, intervention.NoBreakerRetryBudget(), true, 0, false, 0)
+			// 否则配置了短预算的请求会先白等满 300s 才进 hold。死线是绝对时刻
+			// min(S+预算, 请求总截止)，不拿「现在还剩多少」再折算一遍。
+			h.rescueScheduler.begin(h.recoveryStartedAt)
+			preholdDeadline := h.rescueScheduler.deadlineWithWindow(intervention.NoBreakerRetryBudget(), true)
 			stopAttemptDeadline = h.req.armAttemptDeadlineCancel(preholdDeadline, cancel)
 		}
 		h.c.Request = parent.WithContext(attemptCtx)
@@ -254,19 +275,20 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 		}
 	}
 	// paceRetryWait honours the upstream's Retry-After before another round of attempts
-	// starts. retryAfterFloor is the largest Retry-After seen since the last paced wait: a
-	// sweep may mix targets, and a 429 that asked for 2s must not be re-hit just because the
-	// attempt after it (a 500 that asked for nothing) overwrote the record. Cross-channel
-	// failover WITHIN one sweep is deliberately NOT paced — a different channel is not the
-	// throttled one, and switching instantly is the whole point of having a pool. Returns
-	// false when the wait was cut short by a cancel (client gone / rescue deadline), leaving
-	// the caller's liveness checks to terminate cleanly.
+	// starts. retryAfterNotBefore is the ABSOLUTE not-before instant derived from the Retry-After
+	// seen since the last paced wait (a sweep may mix targets, and a 429 that asked for 2s must
+	// not be re-hit just because the attempt after it — a 500 that asked for nothing — overwrote
+	// the record). Waiting only the remaining part is what keeps「扫描候选/重选组花掉的时间」
+	// from being paid twice (A06). Cross-channel failover WITHIN one sweep is deliberately NOT
+	// paced — a different channel is not the throttled one, and switching instantly is the whole
+	// point of having a pool. Returns false when the wait was cut short by a cancel (client gone /
+	// rescue deadline), leaving the caller's liveness checks to terminate cleanly.
 	h.paceRetryWait = func(ctx context.Context) bool {
-		if h.retryAfterFloor <= 0 {
+		wait := h.rescueScheduler.upstreamRemaining(time.Now())
+		h.rescueScheduler.clearUpstreamFloor()
+		if wait <= 0 {
 			return true
 		}
-		wait := h.retryAfterFloor
-		h.retryAfterFloor = 0
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		select {
@@ -290,8 +312,10 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 			h.requestState.markSuccess()
 		} else if relayCtx.Err() != nil {
 			h.requestState.markCanceled()
-		} else if h.lastErr != nil {
-			h.requestState.markFailed(h.lastErr.Error())
+		} else if h.lastErr != nil || h.metrics.publicErrorStatus > 0 {
+			// 收尾路径已经把 wire 上真正下发的公开投影钉住了（例如整轮被渠道闸门拒 = 429、
+			// 管理员取消 = 503）：即使 h.lastErr 为空，实时终态也只能读这份同一投影（B10）。
+			h.requestState.markFailedProjectedAs(h.lastErr, h.metrics.publicErrorStatus, h.metrics.publicErrorCode)
 		} else {
 			h.requestState.markFailed("request ended without a successful upstream response")
 		}
@@ -305,27 +329,26 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 
 	// startRecovery pins the ONE automatic-recovery window at the first rescuable failure,
 	// but ONLY when a machine rescue is actually available for this turn: the episode lease
-	// must allow it, the rescue budget must be on, and either the ordinary switch is on or a
-	// no-breaker channel was already seen. A bypassed / suppressed turn therefore never starts
-	// the clock, so its normal candidates are not bounded by the 300s window. The first
+	// must allow it and the unified rescue gate must be open (relay_intervention_enabled=true
+	// AND relay_no_breaker_retry_budget_seconds > 0 — the same gate for all three breaker
+	// tiers). A bypassed / suppressed / admin-disabled turn therefore never starts the
+	// clock, so its normal candidates are not bounded by the 300s window. The first
 	// successful pin also marks that a machine rescue ran — so a pre-hold budget expiry (no
 	// hold ever entered) still suppresses the episode.
-	h.startRecovery = func(current time.Time, err error) time.Time {
+	h.startRecovery = func(current time.Time, err error, at time.Time) time.Time {
 		if !current.IsZero() {
 			return current
 		}
 		if h.rescueLease == nil || !h.rescueLease.Allowed {
 			return current
 		}
-		if intervention.NoBreakerRetryBudget() <= 0 {
+		if !rescueAdminAllowed(intervention.NoBreakerRetryBudget()) {
 			return current
 		}
-		if !intervention.Enabled() && !h.sawNoBreakerChannel {
-			return current
-		}
-		pinned := markRecoveryStart(current, err)
+		pinned := markRecoveryStartAt(current, err, at)
 		if !pinned.IsZero() {
 			h.machineRescueRan = true
+			h.rescueScheduler.begin(pinned)
 		}
 		return pinned
 	}
@@ -359,25 +382,17 @@ runIterator:
 	}
 	// 自动救援是所有「可恢复失败」的默认行为（硬规定：429/5xx/超时/半截流 全部要救，守
 	// Retry-After、退避重试、换渠道，直到成功或预算用完）：只要还没向客户端提交任何业务内容，
-	// 就一直重打。默认配置下它就是开着的（relay_intervention_enabled 默认 true），管理员仍
-	// 可用该开关让普通渠道快速失败——这正是该设置原本的语义，不另造第二个开关；无熔断渠道
-	// 例外，它们按预算自救（relay_no_breaker_retry_budget_seconds 就是这笔预算，
-	// rescueWindowDeadline 仍把它钳在 autoRescueCap 以内）。它也刻意不挂调用端是否要流式——
-	// 非流式调用端一样享受救援，只是不发 SSE 心跳（心跳会把 JSON 响应体弄脏）；这正是矩阵里
-	// 6×429 被秒回 502 的根因：非流式请求根本进不了救援循环。
+	// 就一直重打。三档（direct/gentle/standard）统一：总闸是 relay_intervention_enabled
+	// 与预算 relay_no_breaker_retry_budget_seconds，两者任一关闭就不再自动重发（无熔断渠道
+	// 不再有「开关关了仍自救」的特权）。它也刻意不挂调用端是否要流式——非流式调用端一样
+	// 享受救援，只是不发 SSE 心跳（心跳会把 JSON 响应体弄脏）。
 	rescueBudget := intervention.NoBreakerRetryBudget()
 	rescuable := isRescueableHeldRequest(h.req, h.fatalClientErr, finalErr)
-	// 假成功防线: 只要这次失败还救得回来, 就别再发"预内容心跳"。心跳会把响应提交成 HTTP 200,
-	// 提交之后再怎么救, 收尾只能写带内错误帧 —— 调用方看到的就是 "200 + 空内容", 比报错更糟。
-	// 不提交, 耗尽时才能如实回上游的真实状态码 (429/5xx 透传)。
-	if rescuable && !h.req.wroteBusinessData {
-		h.req.suppressPreContentKeepalive.Store(true)
-	}
 	// episode lease 门控所有「隐式」救援分支: 被压制(同名消息已耗尽未恢复)或并发同轮的请求
 	// 不得自动重试/自动停机; budget=0 则整个机器救援关闭。显式 operator 动作
 	// (operatorRescueRequested)仍然保留。无论是否救援，请求仍会转发每一个正常候选。
 	rescueAllowed := h.rescueLease != nil && h.rescueLease.Allowed
-	autoRescue := rescuable && rescueAllowed && (intervention.Enabled() || h.sawNoBreakerChannel) && rescueBudget > 0
+	autoRescue := rescuable && rescueAllowed && rescueAdminAllowed(rescueBudget)
 	manualIntervention := (shouldHoldForOperator(h.req, h.fatalClientErr, finalErr) && rescueAllowed && rescueBudget > 0) ||
 		(h.operatorRescueRequested && isRescueableHeldRequest(h.req, h.fatalClientErr, finalErr))
 	// Re-entry previously continued rescue blindly even when the latest attempt produced a
@@ -389,21 +404,9 @@ runIterator:
 	clientAlive := h.originalRequest.Context().Err() == nil
 	if clientAlive && rescueBudgetAlive && (autoRescue || manualIntervention) {
 		h.machineRescueRan = true
-		// Heartbeats keep a STREAM client's connection "working" while the rescue retries;
-		// a non-stream client's body must stay pure JSON, so it gets none (it simply waits,
-		// bounded by its own client timeout and by the rescue window).
-		if h.stopInterventionKeepalive == nil && internalRequestPrefersStream(h.req.internalRequest) {
-			// 无熔断救援固定 1s 轮次，且心跳协程在每轮尝试开始前就被停掉（防并发写
-			// gin.Writer）：2s 默认延迟在轮内永远死胎，救援期间客户端全程静默——正是
-			// 该心跳特性要防的事。钳到半轮，保证每轮退避期间必发一拍。
-			holdDelay := currentInterventionKeepaliveDelay()
-			if h.sawNoBreakerChannel {
-				if halfRound := time.Second / 2; holdDelay > halfRound {
-					holdDelay = halfRound
-				}
-			}
-			h.stopInterventionKeepalive = startDownstreamKeepaliveWithDelayUnless(h.c.Request.Context(), h.c, holdDelay, func() bool { return h.req.suppressPreContentKeepalive.Load() && !h.req.wroteBusinessData })
-		}
+		// 救援心跳不再在这里常驻启动：它只在「真的要等」的那一刻由 runRescueRetry
+		// 立即提交（决策为 Dispatch 之前不发），并且每轮尝试前停掉、等完一轮再重新拍一拍，
+		// 保证同一时刻只有一条写 gin.Writer 的路径。
 		if h.interventionCtx == nil {
 			// ONE automatic-recovery window, measured from the first rescuable failure and
 			// capped at autoRescueCap. The legacy operator hold timeout is IGNORED here — it can
@@ -430,16 +433,17 @@ runIterator:
 		// R12: the window is re-derived on EVERY hold entry, not only when the rescue
 		// context is first created — a machine rescue retry or an operator channel switch
 		// re-enters this block with interventionCtx already set, and a clamp that tightened
-		// in the meantime (no-breaker budget / operator hold, both live-read) must apply.
+		// in the meantime (budget / request ceiling, both live-read) must apply.
 		// armRescueDeadline is tighten-only: a recomputed deadline that is equal or later
 		// never extends the current timer, and the R18 release-vs-fire mutex holds for
-		// both the first arm and the re-arm.
+		// both the first arm and the re-arm. The deadline itself is an ABSOLUTE instant
+		// min(S+window, request total deadline); re-entry must never re-derive it from
+		// 「how much is left now」+ S, which subtracts the elapsed time twice (R13).
 		rescueBudget = intervention.NoBreakerRetryBudget()
-		// 整次请求的绝对时长上限也参与收紧救援等待窗口: 救援环节不能比总钟活得更久, 否则
-		// "到点收尾"会被 300s 的等待窗口拖过头(第三道钟见 request_total_timeout.go)。
-		rescueRemaining, rescueCeilingActive := h.req.totalBudgetRemainingClamped()
+		h.rescueScheduler.begin(h.recoveryStartedAt)
+		h.rescueScheduler.setWindow(rescueBudget, autoRescue)
 		h.req.armRescueDeadline(
-			rescueWindowDeadline(h.recoveryStartedAt, rescueBudget, autoRescue, intervention.Timeout(), rescueCeilingActive, rescueRemaining),
+			h.rescueScheduler.deadline(),
 			h.rescueFired,
 			h.interventionCancel,
 		)

@@ -311,16 +311,14 @@ type relayRequest struct {
 	// Content-Type: application/json stream.
 	wroteNonStreamJSONKeepalive bool
 
-	// suppressPreContentKeepalive stops the PRE-CONTENT heartbeats (the hold keepalive and the
-	// first-byte keepalive) once the relay knows this request is failing over. Those heartbeats
-	// write ":" comments before any content, which commits HTTP 200 on the downstream connection;
-	// after that no later attempt can return a real status code, so an exhausted rescue could only
-	// deliver a 200 carrying an in-band error frame — a fake success the caller reads as "the model
-	// answered nothing". Staying uncommitted until either real content or a terminal decision is
-	// what lets the exhaustion path hand back the upstream's own 429/5xx.
-	// It is only ever set while nothing meaningful has been delivered, and content delivery
-	// (wroteMeaningfulDownstream) makes it irrelevant: the 200 is committed by real content then.
-	suppressPreContentKeepalive atomic.Bool
+	// precontentHeartbeatCommitted 由救援期心跳协程置位：救援确认开始、即将进入等待时，
+	// 网关已向下游提交响应头并写出至少一个 SSE 注释心跳。
+	//
+	// 为什么保留这个事实：头一旦提交，最终失败就只能走「流内错误事件」——管理员日志
+	// 需要能一眼区分「真实 HTTP 错误」与「已保活后流内报错」（error_status 仍是最后一次
+	// 上游真实状态，例如 429）。它只影响日志标记与收尾分支选择，不改计费/用量。
+	// 心跳不是业务内容：wroteBusinessData / wroteMeaningfulDownstream 不被它置位。
+	precontentHeartbeatCommitted atomic.Bool
 
 	// redactRequired pins that this request has been redacted on at least one attempt
 	// (protection sticky). Once true, every later attempt — even on a channel that did
@@ -508,13 +506,15 @@ type attemptResult struct {
 
 	// Skipped 表示这次「尝试」根本没发出去：渠道级硬限流闸门（见
 	// balancer.AdmitChannelGate）没占到「渠道并发位 + 渠道 RPM 名额」。
-	//
 	// 它刻意不是一种失败：没有字节能到达上游，所以不计入 attempt 错误统计、不碰
 	// 熔断器、不扣渠道健康分、也不 pin 救援窗口。主循环看到它只记一条 skipped
 	// 审计（AttemptSkipped，带 SkipReason）然后换下一个候选；整轮候选全被拒时，
 	// 终态是 429 channel_rate_limited（渠道此刻满），不是 5xx（上游坏）。
 	Skipped    bool
 	SkipReason string // 被拒的维度：channel_concurrency_limit / channel_rpm_limit
+
+	// FirstFailureAt：竞速交回的「首个可救失败时刻」事实，只有唯一 owner 用它钉 S（A12）。
+	FirstFailureAt time.Time
 
 	// GateSkippedChannels 是这一波（单次尝试或一段竞速 wave）被闸门拒掉的渠道快照
 	// （ChannelID + 该渠道的上限配置），只在 Skipped=true 时有值。主循环把它并进

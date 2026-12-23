@@ -11,6 +11,8 @@
 // 嵌入形态（!fullPage）保留原契约：可折叠、max-h 高限、无内容整块返回 null；视觉上与新暖石托盘共用一份。
 
 import { renderLiveStateRow } from './live-state-row';
+import { renderLiveFinishedRow } from './live-finished-row';
+import { partitionLiveStates, isFinishedState } from '../../../api/endpoints/log/hooks/request-state-feed';
 import { renderLiveInterventionRow, type InterventionChannel, type InterventionDraft } from './live-intervention-row';
 import { LIVE_VIRTUAL_THRESHOLD, LiveVirtualRows } from './live-virtual-rows';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
@@ -161,14 +163,18 @@ export function LiveActivityPanel({
     const activeInterventionIDs = useMemo(() => {
         return new Set(activeInterventions.map((item) => item.id));
     }, [activeInterventions]);
+    // 进行中 / 刚结束分区：服务端按 finished_at + 保留期(30–60s) 保留终态，前端只读不再自己猜 TTL。
+    // 终态区用分区后的 finished（按完成时间倒序，「最新结束的排最前」是那一段的展示口径）。
+    const groupedStates = useMemo(() => partitionLiveStates(enabled ? requestStates : []), [enabled, requestStates]);
+    // 在途行的顺序归数据层（LiveTab 默认按已耗时/started_at 排序后传进来）：面板不得重排。
+    // 重排会换掉行的渲染次序，而虚拟列表的 key 是「该行自己的 id」（Track 18 契约）——
+    // 同一行在增删/重排后必须继续用同一个 key，展开中的 details 不能被结构变化顶回去。
     const runningStates = useMemo(() => {
-        if (!enabled) return [];
-        return requestStates.filter(
-            (state) =>
-                state.status === 'running' &&
-                (!state.intervention_id || !activeInterventionIDs.has(state.intervention_id))
-        );
+        const visible = enabled ? requestStates : [];
+        return visible.filter((state) => !isFinishedState(state)
+            && (!state.intervention_id || !activeInterventionIDs.has(state.intervention_id)));
     }, [activeInterventionIDs, enabled, requestStates]);
+    const finishedStates = groupedStates.finished;
 
     const updateDraft = (id: string, patch: Partial<InterventionDraft>) => {
         setDrafts((previousDrafts) => {
@@ -256,13 +262,24 @@ export function LiveActivityPanel({
 
     const totalCount = runningStates.length + activeInterventions.length;
     const rescueCount = activeInterventions.length;
-    const retryingCount = runningStates.filter((state) => Boolean(state.intervention_id) || state.round > 1).length;
-    const empty = runningStates.length === 0 && activeInterventions.length === 0;
+    // round/intervention 只对管理员下发；普通用户这里恒为 0（服务端字段白名单已擦除）。
+    const retryingCount = runningStates.filter((state) => Boolean(state.intervention_id) || (state.round ?? 0) > 1).length;
+    const empty = runningStates.length === 0 && activeInterventions.length === 0 && finishedStates.length === 0;
     if (!enabled) return null;
     // 嵌入形态维持原契约：没有在途也没有救援时整块不渲染（!fullPage 返回 null）。
     if (empty && !fullPage) return null;
     // 整页形态：小样本与首帧（视口 ref 未就绪）走自然流，超过阈值才挂虚拟列表。
     const virtualRows = fullPage && runningStates.length > LIVE_VIRTUAL_THRESHOLD && Boolean(scrollElement);
+    // 「刚结束」分区：两种形态共用一份（只在有终态时出现），终态行不带取消/转救援按钮。
+    const finishedSection = finishedStates.length > 0 ? (
+        <div data-live-finished-section className="min-w-0 max-w-full space-y-2">
+            <div className="flex min-w-0 items-center gap-2 text-[11px] font-medium text-muted-foreground">
+                <span className="shrink-0">{t('finishedTitle')}</span>
+                <span className="shrink-0 tabular-nums">{t('finishedCount', { count: finishedStates.length })}</span>
+            </div>
+            {finishedStates.map((state) => renderLiveFinishedRow(state, { isAdmin, t }))}
+        </div>
+    ) : null;
 
     return (
         <section
@@ -325,6 +342,7 @@ export function LiveActivityPanel({
                             />
                         ) : runningStates.map((state) => renderStateRow(state))}
                     </div>
+                    {finishedSection}
                 </div>
             ))}
             {/* 嵌入形态：收起时不渲染列表（只留表头那行计数）——这里必须带上 !collapsed 门控。 */}
@@ -333,6 +351,7 @@ export function LiveActivityPanel({
                 <div ref={scrollParentRef} className="max-h-60 space-y-2 overflow-y-auto overscroll-contain sm:max-h-48">
                     {activeInterventions.map((intervention) => renderInterventionRow(intervention))}
                     {runningStates.map((state) => renderStateRow(state))}
+                    {finishedSection}
                 </div>
             )}
         </section>

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 	"gorm.io/gorm"
 )
 
@@ -228,7 +230,18 @@ func TestPassthroughIdentitySSEMultilineTerminal(t *testing.T) {
 }
 
 func TestPassthroughIdentityInvalidResponseDoesNotReroute(t *testing.T) {
+	t.Run("unified default", func(t *testing.T) { checkInvalidIdentityResponse(t, false) })
+	t.Run("explicit legacy mode", func(t *testing.T) { checkInvalidIdentityResponse(t, true) })
+}
+
+func checkInvalidIdentityResponse(t *testing.T, legacy bool) {
+	t.Helper()
 	ctx := setupRelayErrorDB(t)
+	if legacy {
+		if err := op.SettingSetString(model.SettingKeyUpstreamErrorBodyMode, "redacted_upstream"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var calls atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -243,9 +256,54 @@ func TestPassthroughIdentityInvalidResponseDoesNotReroute(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/rerank", strings.NewReader(`{"model":"public-A","query":"keep","documents":["same"]}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 	RawProtocolHandler(RawProtocolOptions{Endpoint: "/rerank", Name: "rerank"}, c)
-	if calls.Load() != 1 || w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "private-C") {
+	if calls.Load() != 1 || strings.Contains(w.Body.String(), "private-C") {
 		t.Fatalf("reroute/leak: calls=%d status=%d body=%s", calls.Load(), w.Code, w.Body.String())
 	}
+	if legacy {
+		if w.Code != http.StatusBadGateway || w.Body.String() != `{"code":502,"message":"invalid upstream response"}` {
+			t.Fatalf("legacy failure changed: status=%d body=%s", w.Code, w.Body.String())
+		}
+		return
+	}
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("invalid upstream JSON must be a public 503, got %d body=%s", w.Code, w.Body.String())
+	}
+	id := assertOpenAIUnavailableForRequest(t, w.Body.Bytes(), w.Result().Header)
+	entry, err := op.RelayLogGetByID(ctx, id, nil)
+	if err != nil || entry == nil {
+		t.Fatalf("no admin log for the returned request id %d: %v", id, err)
+	}
+	if entry.Error == "" || entry.TotalAttempts != 1 || entry.UpstreamResponseModel != "private-C" {
+		t.Fatalf("admin log did not retain the failed upstream attempt: %+v", entry)
+	}
+	if !strings.Contains(entry.ErrorStrategy, "public_status=503") || !strings.Contains(entry.ErrorStrategy, "public_code=service_unavailable") {
+		t.Fatalf("public log projection not bound to wire result: %q", entry.ErrorStrategy)
+	}
+	public := op.RelayLogUserSummary(*entry)
+	if public.ErrorStatus != w.Code || public.ErrorCode != "service_unavailable" || public.ActualModelName != "public-A" {
+		t.Fatalf("user log disagrees with the caller-visible error: %+v", public)
+	}
+}
+
+// Check the entire envelope, so mixed-in successful choices, routing diagnostics
+// and other unexpected fields cannot pass alongside an otherwise valid error.
+func assertOpenAIUnavailableForRequest(t *testing.T, payload []byte, header http.Header) int64 {
+	t.Helper()
+	id := header.Get("x-request-id")
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n <= 0 || header.Get("request-id") != id {
+		t.Fatalf("missing or inconsistent request id headers: %v", header)
+	}
+	want := map[string]map[string]string{"error": {
+		"type":    "server_error",
+		"code":    "service_unavailable",
+		"message": "Service temporarily unavailable, please retry later. (request id: " + id + ")",
+	}}
+	var got map[string]map[string]string
+	if err := json.Unmarshal(payload, &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("wrong public error for request %s: %s (%v)", id, payload, err)
+	}
+	return n
 }
 
 func TestPassthroughIdentityBodyLimit(t *testing.T) {

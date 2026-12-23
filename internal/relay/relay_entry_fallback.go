@@ -37,9 +37,9 @@ func (h *relayHandlerPhases) runFallbackRequeue() bool {
 					// Spilling to the model pool re-attempts targets that have just failed, so
 					// an upstream Retry-After applies here exactly as it does inside the rescue
 					// loop: never re-hit a throttled upstream before it said to come back.
-					// 无熔断渠道不被上游 Retry-After 下限拖慢(像直连 CLI 一样保持急切重试)；
-					// 普通路由仍尊重下限，避免在上游明确说"等会儿再来"时反复去撞。
-					if h.sawNoBreakerChannel || h.paceRetryWait(h.c.Request.Context()) {
+					// 不分渠道熔断档位：Retry-After 是三档共同的下限（旧行为对无熔断渠道
+					// 跳过这个等待，等于让 direct 在限流面上比上游要求的更急）。
+					if h.paceRetryWait(h.c.Request.Context()) {
 						h.group = fallbackGroup
 						h.iter = fallbackIter
 						h.req.stickyEnabled = fallbackSticky

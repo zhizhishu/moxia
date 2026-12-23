@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { DEFAULT_UPSTREAM_ERROR_BODY_MODE } from '../../../../lib/upstream-error-mode';
 import { useNetworkSettings } from './useNetworkSettings';
 
 export type HeaderProfile = 'claude' | 'codex';
@@ -56,7 +57,7 @@ export function useSystemState() {
     });
     const [userRegistrationEnabled, setUserRegistrationEnabled] = useState(false);
     const [upstreamErrorStatusPassthrough, setUpstreamErrorStatusPassthrough] = useState(true);
-    const [upstreamErrorBodyMode, setUpstreamErrorBodyMode] = useState('redacted_upstream');
+    const [upstreamErrorBodyMode, setUpstreamErrorBodyMode] = useState<string>(DEFAULT_UPSTREAM_ERROR_BODY_MODE);
     const [upstreamErrorCustomMessage, setUpstreamErrorCustomMessage] = useState('');
     const [upstreamErrorPublicCode, setUpstreamErrorPublicCode] = useState('service_busy');
     const [checkInEnabled, setCheckInEnabled] = useState(false);
@@ -103,7 +104,7 @@ export function useSystemState() {
     const initialCodexDefaultReasoningEffort = useRef('none');
     const initialUserRegistrationEnabled = useRef(false);
     const initialUpstreamErrorStatusPassthrough = useRef(true);
-    const initialUpstreamErrorBodyMode = useRef('redacted_upstream');
+    const initialUpstreamErrorBodyMode = useRef<string>(DEFAULT_UPSTREAM_ERROR_BODY_MODE);
     const initialUpstreamErrorCustomMessage = useRef('');
     const initialUpstreamErrorPublicCode = useRef('service_busy');
     const initialCheckInEnabled = useRef(false);

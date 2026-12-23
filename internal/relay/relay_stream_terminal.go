@@ -203,6 +203,9 @@ func (ra *relayAttempt) transformStreamChunk(ctx context.Context, data string, o
 	if len(inStream) > 0 && ra.relayRequest != nil && ra.requestState != nil {
 		ReportRoutingStreamProgress(ra.requestState.ID, int64(len(inStream)), 0)
 	}
+	// 实时进度（管理台「实时」页）：只数真实业务文本，按每请求 1s 窗口合并发布，
+	// 全程原子加、不拿全局锁；不改任何计费/落库口径（见 request_live_progress.go）。
+	ra.requestState.observeDeliveredStreamChunk(internalStream)
 
 	return inStream, internalStream, nil
 }

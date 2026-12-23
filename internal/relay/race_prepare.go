@@ -97,10 +97,10 @@ func raceContentBudget(firstTokenTimeout int) time.Duration {
 
 // copyRelayRequestForRacer builds an isolated racer-local relayRequest: every scalar and
 // pointer field is copied explicitly (NEVER `*req`, because relayRequest embeds
-// suppressPreContentKeepalive atomic.Bool — a struct copy trips `go vet` copylocks). The
-// atomic value is copied with Load/Store so a racer keeps the parent's pre-content
-// keepalive decision. The racer also gets its OWN RelayMetrics copy (the struct has no
-// lock, so a plain value copy is safe) so concurrent prepare never mutates shared metrics.
+// precontentHeartbeatCommitted atomic.Bool — a struct copy trips `go vet` copylocks). The
+// atomic value is copied with Load/Store so a racer sees the same heartbeat-commit fact.
+// The racer also gets its OWN RelayMetrics copy (the struct has no lock, so a plain value
+// copy is safe) so concurrent prepare never mutates shared metrics.
 func copyRelayRequestForRacer(parent *relayRequest, racerInternalRequest *model.InternalLLMRequest) *relayRequest {
 	if parent == nil {
 		return &relayRequest{internalRequest: racerInternalRequest}
@@ -130,7 +130,7 @@ func copyRelayRequestForRacer(parent *relayRequest, racerInternalRequest *model.
 		rescueClock:                 parent.rescueClock,
 	}
 	// Atomic field: explicit value copy, never a struct assignment.
-	racer.suppressPreContentKeepalive.Store(parent.suppressPreContentKeepalive.Load())
+	racer.precontentHeartbeatCommitted.Store(parent.precontentHeartbeatCommitted.Load())
 	if parent.metrics != nil {
 		metricsCopy := *parent.metrics
 		racer.metrics = &metricsCopy

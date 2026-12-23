@@ -116,19 +116,6 @@ func (r *relayRequest) totalBudgetRemaining() (time.Duration, bool) {
 	return time.Until(r.totalDeadline), true
 }
 
-// totalBudgetRemainingClamped is the ceiling's contribution to the automatic-recovery
-// hold: the hold may never outlive the ceiling, so it is tightened to what is left.
-func (r *relayRequest) totalBudgetRemainingClamped() (time.Duration, bool) {
-	remaining, active := r.totalBudgetRemaining()
-	if !active {
-		return 0, false
-	}
-	if remaining < 0 {
-		remaining = 0
-	}
-	return remaining, true
-}
-
 // noteTotalBudgetCut records a fire and returns how many times the ceiling has now cut
 // this request. The ordinal is what keeps a request that is already out of budget from
 // being retried into a storm: the first cut may still be handed to the rescue chain, any

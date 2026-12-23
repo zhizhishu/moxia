@@ -90,6 +90,11 @@ func applyWaveDelays(wave []raceContender) {
 // runGroupRace runs waves of contenders in sequence, aggregating failures, until success,
 // a committed (Written) response, a fatal client rejection, or exhaustion. On total
 // failure it returns the real last error with the maximum observed Retry-After.
+//
+// It also hands back WHEN the first rescuable failure happened (FirstFailureAt): the
+// racers only report that fact, and the unique owner (the handler goroutine) pins the ONE
+// rescue window at it — otherwise the budget origin would sit at the end of the whole race
+// and every concurrent wait would silently extend the window (A12).
 func runGroupRace(
 	parentReq *relayRequest,
 	contenders []raceContender,
@@ -99,6 +104,7 @@ func runGroupRace(
 	queue := contenders
 	var last attemptResult
 	var maxRetryAfter time.Duration
+	var firstFailureAt time.Time
 	ranAny := false
 
 	for len(queue) > 0 {
@@ -119,6 +125,10 @@ func runGroupRace(
 
 		result, winner := runRaceContenders(parentReq, wave, endpoint, firstTokenTimeout)
 		ranAny = true
+		if firstFailureAt.IsZero() && !result.Success && !result.Written && !result.Skipped {
+			// 这一波全部返回的时刻就是最早能知道的失败时刻；只记事实，不钉钟。
+			firstFailureAt = time.Now()
+		}
 		if result.RetryAfter > maxRetryAfter {
 			maxRetryAfter = result.RetryAfter
 		}
@@ -133,6 +143,7 @@ func runGroupRace(
 		return attemptResult{Success: false, Err: fmt.Errorf("no race contenders"), StatusCode: http.StatusBadGateway}, nil
 	}
 	last.RetryAfter = maxRetryAfter
+	last.FirstFailureAt = firstFailureAt
 	return last, nil
 }
 

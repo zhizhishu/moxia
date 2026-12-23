@@ -21,6 +21,7 @@ import (
 // payload: the sweep must rotate candidates (not fatal), must not wait in the rescue
 // loop, and must attribute health to the key+model that refused.
 func TestCredentialAndModelRefusalsRotateCandidates(t *testing.T) {
+	setupRelayErrorDB(t)
 	cases := []struct {
 		name string
 		err  *upstreamError
@@ -67,9 +68,12 @@ func TestCredentialAndModelRefusalsRotateCandidates(t *testing.T) {
 			if !shouldRecordBreakerFailure(tc.err.StatusCode(), tc.err) {
 				t.Fatal("candidate rotation must be eligible for key/model scoped health")
 			}
-			// The client still sees the upstream's own status/code.
-			if status, code, _ := relayErrorResponse(tc.err); status != tc.err.StatusCode() || strings.TrimSpace(code) == "" {
-				t.Fatalf("client response = %d/%q, want original status %d with a code", status, code, tc.err.StatusCode())
+			// Each refusal belongs to the supplier's key/model, even if its status is 400.
+			const requestID = "123456789"
+			status, typ, code, msg := relayErrorResponseFor(tc.err, clientErrorScope{RequestID: requestID})
+			if status != http.StatusServiceUnavailable || typ != "server_error" || code != "service_unavailable" ||
+				!strings.Contains(msg, "(request id: "+requestID+")") {
+				t.Fatalf("public projection = %d/%q/%q/%q, want unified supplier failure with request id", status, typ, code, msg)
 			}
 		})
 	}

@@ -34,9 +34,12 @@ func (h *relayHandlerPhases) runCandidateSweep() bool {
 attemptChannels:
 	for h.iter.Next() {
 		if clientGone, stopErr := relayStop(h.originalRequest.Context(), h.c.Request.Context(), h.interventionCtx, h.rescueFired); clientGone {
-			log.Infof("client request context canceled, stopping retry")
-			h.metrics.Save(h.originalRequest.Context(), false, h.originalRequest.Context().Err(), append(h.allAttempts, h.iter.Attempts()...))
-			return true
+			if h.clientGoneTerminal() {
+				log.Infof("client request context canceled, stopping retry")
+				h.metrics.Save(h.originalRequest.Context(), false, h.originalRequest.Context().Err(), append(h.allAttempts, h.iter.Attempts()...))
+				return true
+			}
+			break attemptChannels
 		} else if stopErr != nil {
 			h.lastErr = stopErr
 			break attemptChannels
@@ -226,6 +229,10 @@ attemptChannels:
 			endAttempt := h.beginControlledAttempt()
 			result, _ := runGroupRace(h.req, contenders, h.requestEndpoint, h.group.FirstTokenTimeOut)
 			endAttempt()
+			// 真正发出过上游请求才计一轮救援（竞速被闸门全拒 = 零发送）。
+			if !result.Skipped {
+				h.noteRescueDispatch()
+			}
 			h.iter.ConsumeTierItems(peers)
 			// The winner may have replaced the parent's request for response conversion.
 			// A pre-content failure must restore the original local pointer before retry.
@@ -256,7 +263,9 @@ attemptChannels:
 			}
 			terminal := terminalCandidateResult(result)
 			if !terminal {
-				h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err)
+				// 首个可救失败由唯一 owner 钉住救援起点 S：竞速只交回「最早一次失败发生在何时」
+				// 这个事实，不让各个 racer 自己钉钟（A12）。
+				h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err, result.FirstFailureAt)
 			}
 			if result.Err == nil {
 				h.req.releaseRescueDeadline()
@@ -285,7 +294,7 @@ attemptChannels:
 				return true
 			}
 			h.lastErr = result.Err
-			h.retryAfterFloor = max(h.retryAfterFloor, result.RetryAfter)
+			h.noteUpstreamRetryAfter(result.RetryAfter)
 			if terminal {
 				h.fatalClientErr = result.Err
 				break attemptChannels
@@ -297,9 +306,12 @@ attemptChannels:
 	serialChannel:
 		for keyIndex, usedKey := range availableKeys {
 			if clientGone, stopErr := relayStop(h.originalRequest.Context(), h.c.Request.Context(), h.interventionCtx, h.rescueFired); clientGone {
-				log.Infof("client request context canceled, stopping retry")
-				h.metrics.Save(h.originalRequest.Context(), false, h.originalRequest.Context().Err(), append(h.allAttempts, h.iter.Attempts()...))
-				return true
+				if h.clientGoneTerminal() {
+					log.Infof("client request context canceled, stopping retry")
+					h.metrics.Save(h.originalRequest.Context(), false, h.originalRequest.Context().Err(), append(h.allAttempts, h.iter.Attempts()...))
+					return true
+				}
+				break attemptChannels
 			} else if stopErr != nil {
 				h.lastErr = stopErr
 				break attemptChannels
@@ -368,6 +380,10 @@ attemptChannels:
 			endAttempt := h.beginControlledAttempt()
 			result := ra.attempt()
 			endAttempt()
+			// 真正发出过上游请求才计一轮救援（被闸门拒/本地准入拦下 = 零发送）。
+			if !result.Skipped {
+				h.noteRescueDispatch()
+			}
 			// 渠道级硬限流闸门拒绝：不是失败，是「此刻发不出去」。
 			// 不进入任何失败分支：不 pin 救援窗口、不释放救援死线、不计 lastErr、
 			// 不碰熔断器/健康分/渠道失败统计（attempt() 里什么都没记）。这里只补一条
@@ -393,7 +409,7 @@ attemptChannels:
 			}
 			terminal := terminalCandidateResult(result)
 			if !terminal {
-				h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err)
+				h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err, time.Time{})
 			}
 			if result.Err == nil {
 				h.req.releaseRescueDeadline()
@@ -434,7 +450,7 @@ attemptChannels:
 				return true
 			}
 			h.lastErr = result.Err
-			h.retryAfterFloor = max(h.retryAfterFloor, result.RetryAfter)
+			h.noteUpstreamRetryAfter(result.RetryAfter)
 			if terminal {
 				// The fallback and automatic/manual rescue gates consume this same latch.
 				h.fatalClientErr = result.Err

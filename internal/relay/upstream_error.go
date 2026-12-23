@@ -342,16 +342,10 @@ func upstreamErrorStatusPassthrough() bool {
 	return enabled
 }
 
-// upstreamErrorBodyMode 收敛上游错误体档位：只认现行 custom_message / moxia_standard，其余取值（含旧品牌写法）一律 redacted_upstream。
+// upstreamErrorBodyMode 只负责读设置；档位判定在 resolveUpstreamErrorBodyMode（可表驱动验收）。
 func upstreamErrorBodyMode() string {
 	value, err := op.SettingGetString(dbmodel.SettingKeyUpstreamErrorBodyMode)
-	if err != nil {
-		return "redacted_upstream"
-	}
-	if value = strings.TrimSpace(value); value == "custom_message" || dbmodel.IsMoxiaStandardErrorBodyMode(value) {
-		return value
-	}
-	return "redacted_upstream"
+	return resolveUpstreamErrorBodyMode(value, err)
 }
 
 func upstreamErrorCustomMessage() string {

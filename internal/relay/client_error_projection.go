@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
 )
 
@@ -27,6 +28,12 @@ func classifyClientError(err error, s clientErrorScope) (int, string, string, st
 				"request body exceeds the redaction scan limit (%d bytes); shorten the request — nothing was forwarded upstream",
 				redactMaxScanBytes)
 		}
+		// 统一档位：本地 5xx（无可用渠道 / 救援窗口耗尽 / 熔断全开）也是上游类失败，
+		// 与上游自己的 5xx 同一投影；本地 4xx（闸门限流、请求过大、客户端取消）是
+		// 我们自己的限额/客户端问题，照实返回。
+		if unifiedPublicErrors() && localStatus >= 500 {
+			return publicFailureProjection(s.RequestID)
+		}
 		return localStatus, "", localCode, localErrorPublicMessage(unavailable)
 	}
 	if status, code, _, ok := clientAbortErrorDetails(err); ok {
@@ -41,6 +48,32 @@ func classifyClientError(err error, s clientErrorScope) (int, string, string, st
 	if status, code, _, ok := upstreamErrorDetails(err); ok && status >= 400 && status < 600 {
 		if isContextWindowError(err) {
 			return contextWindowProjection(ev, s)
+		}
+		if unifiedPublicErrors() {
+			if status == http.StatusRequestEntityTooLarge && (strings.EqualFold(ev.Code, "context_length_exceeded") || strings.EqualFold(ev.Type, "context_length_exceeded")) {
+				// A parsed context overflow belongs to the caller. An opaque
+				// upstream payload/transport limit, even with similar prose, does not.
+				_, typ, code, msg := contextWindowProjection(ev, s)
+				return status, typ, code, msg
+			}
+			// A non-policy 403/404 is a supplier failure even if its prose or
+			// generic error type looks like a bad request.
+			if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
+				return publicFailureProjection(s.RequestID)
+			}
+			up := upstreamErrorOf(err)
+			message := extractUpstreamErrorMessage([]byte(up.Body()))
+			if isModelNotFoundUpstreamError(up) || publicHTTPCapacityFailure(ev, message) {
+				return publicFailureProjection(s.RequestID)
+			}
+			// An ordinary 400/422 need not repeat its status in a code or
+			// message. Don't expose the raw diagnostic used by the referee
+			// when no public message field could be parsed.
+			ev.Message = message
+			if clientCredential.MatchString(ev.Message) || (s.RequestModel == "" && clientVendor.MatchString(ev.Message)) {
+				ev.Message = ""
+			}
+			return requestFaultProjection(ev, s)
 		}
 		if isRequestInvalidUpstreamError(err) || isClientRequestFault(ev) {
 			return requestFaultProjection(ev, s)
@@ -61,13 +94,71 @@ func classifyClientError(err error, s clientErrorScope) (int, string, string, st
 		return requestFaultProjection(ev, s)
 	}
 	if isLocal && localStatus >= 400 && localStatus < 600 {
+		if unifiedPublicErrors() && localStatus >= 500 {
+			return publicFailureProjection(s.RequestID)
+		}
 		return localStatus, "", localCode, localErrorPublicMessage(unavailable)
+	}
+	if unifiedPublicErrors() {
+		// 上游 0 状态（断连/首字超时/零内容 EOF）与「全部候选失败」「救援窗口耗尽」：
+		// 同样是上游类失败，统一 503。
+		return publicFailureProjection(s.RequestID)
 	}
 	if isRetryableUpstreamStreamError(err) {
 		return http.StatusBadGateway, "", "moxia_upstream_empty_response", localErrorPublicMessage(
 			"all upstream providers returned an empty response — the request may be too large for this model's providers, or they are overloaded; try a shorter request or a different model")
 	}
 	return http.StatusBadGateway, "", "moxia_all_channels_failed", localErrorPublicMessage(unavailable)
+}
+
+// publicHTTPCapacityFailure classifies only the wire response of a 400/422.
+// A generic invalid_request_error wrapper is neither evidence of a bad
+// parameter nor a reason to discard a specific supplier capacity error.
+func publicHTTPCapacityFailure(ev errorjudge.Evidence, message string) bool {
+	detail := strings.ToLower(strings.Join([]string{ev.Code, ev.Type, message}, " "))
+	detail = strings.ReplaceAll(detail, "invalid_request_error", "")
+	if matchRequestInvalidText(detail) || matchContextWindowText(detail) {
+		return false
+	}
+	for _, marker := range errorjudge.RequestFaultCodes {
+		if marker != "invalid_request_error" && strings.Contains(detail, marker) {
+			return false
+		}
+	}
+	for _, marker := range []string{"invalid_parameter", "invalid parameter", "missing required", "unsupported parameter", "unknown parameter", "unknown field", "invalid value", "must be a positive", "must be an integer"} {
+		if strings.Contains(detail, marker) {
+			return false
+		}
+	}
+	for _, field := range []string{ev.Code, ev.Type} {
+		switch strings.ToLower(strings.TrimSpace(field)) {
+		case "overloaded", "overloaded_error", "server_overloaded", "rate_limit_error", "rate_limit_exceeded", "resource_exhausted", "insufficient_capacity":
+			return true
+		}
+	}
+	// The routing-only TransientCapacity flag scans the whole body for bare
+	// "capacity", but a generic error type can also suppress it. Neither
+	// should affect the public response. Classify specific evidence instead.
+	if message == "" {
+		// An unstructured body can supply an exact load signal; don't search
+		// private diagnostics or unparsed JSON for an incidental substring.
+		switch strings.ToLower(strings.TrimSpace(ev.Message)) {
+		case "busy", "overloaded", "server is overloaded", "temporarily overloaded", "temporarily unavailable", "too many requests", "rate limit exceeded", "at capacity":
+			return true
+		}
+		return false
+	}
+	lower := strings.ToLower(message)
+	switch strings.TrimSpace(lower) {
+	case "busy", "overloaded":
+		return true
+	}
+	for _, marker := range []string{"server overloaded", "server is overloaded", "server is busy", "temporarily overloaded", "temporarily unavailable", "rate limit exceeded", "too many requests", "at capacity"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func isClientRequestFault(ev errorjudge.Evidence) bool {
@@ -119,7 +210,10 @@ func projectClientErrorMessage(raw, fallback string, s clientErrorScope) string 
 	switch upstreamErrorBodyMode() {
 	case "custom_message":
 		return firstNonEmpty(upstreamErrorCustomMessage(), fallback)
-	case "redacted_upstream":
+	case dbmodel.UpstreamErrorBodyModeUnified, "redacted_upstream":
+		// 统一档位下这里只剩「客户端自己的错误」（上游类失败已在上面被统一投影吃掉），
+		// 所以与 redacted_upstream 同口径：解析得出、可安全遮蔽的原文就照实给，
+		// 让调用方知道到底哪个参数不对——这不是上游身份信息。
 		// An unparsed error envelope may include arbitrary private diagnostics.
 		if raw = strings.TrimSpace(raw); raw != "" && !strings.HasPrefix(raw, "{") && !strings.HasPrefix(raw, "[{") {
 			if msg, ok := sanitizeClientErrorText(raw, s); ok {

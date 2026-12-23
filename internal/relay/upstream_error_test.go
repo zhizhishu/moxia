@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -30,6 +31,11 @@ func TestHandlerPassesThroughUpstreamStatusWithSanitizedError(t *testing.T) {
 	}
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorPublicCode, ""); err != nil {
 		t.Fatalf("clear public code: %v", err)
+	}
+	// 本用例锁的是旧档位下「保留上游状态码 + 脱敏正文」的行为；统一档位（默认）会把上游
+	// 401 投影成 503 / service_unavailable，那部分由 TestUnifiedUpstreamFailuresProjectTo503 覆盖。
+	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "redacted_upstream"); err != nil {
+		t.Fatalf("pin legacy body mode: %v", err)
 	}
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -314,6 +320,7 @@ func TestRelayErrorDetailsClassifiesLocalRouteSelection(t *testing.T) {
 		Msg:         "circuit breaker tripped, remaining cooldown: 30s",
 	}})
 
+	// relayErrorDetails 是管理员/日志口径：真实本地码不变。
 	status, code, strategy, ok := relayErrorDetails(err)
 	if !ok || status != http.StatusServiceUnavailable || code != "moxia_channel_circuit_open" {
 		t.Fatalf("unexpected local route details: ok=%t status=%d code=%q", ok, status, code)
@@ -509,9 +516,10 @@ func TestRelayErrorResponseRedactsLocalRouteDetail(t *testing.T) {
 		message:  "no available channel: tmp-relay-claude-no1m (circuit breaker tripped, remaining cooldown: 30s)",
 	}
 
+	// 统一档位（默认）下，本地 5xx 与上游 5xx 同一个公开投影；真实本地码仍在管理员日志里。
 	status, code, message := relayErrorResponse(leaky)
-	if status != http.StatusServiceUnavailable || code != "moxia_channel_circuit_open" {
-		t.Fatalf("status/code must be preserved: %d %q", status, code)
+	if status != http.StatusServiceUnavailable || code != "service_unavailable" {
+		t.Fatalf("status/code must be the unified public projection: %d %q", status, code)
 	}
 	for _, leak := range []string{"tmp-relay", "circuit", "cooldown", "no available channel"} {
 		if strings.Contains(strings.ToLower(message), strings.ToLower(leak)) {
@@ -789,27 +797,48 @@ func TestHandlerForwardsUpstreamRetryAfterOn429(t *testing.T) {
 
 	Handler(inbound.InboundTypeOpenAIChat, c)
 
-	if rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("expected the upstream 429 to reach the client, got %d body %s", rec.Code, rec.Body.String())
-	}
+	requireUnifiedOpenAIWire(t, rec.Code, rec.Header(), rec.Body.Bytes())
 	if got := rec.Header().Get("Retry-After"); got != "42" {
 		t.Fatalf("expected the upstream Retry-After hint to reach the client, got %q", got)
 	}
 }
 
-// 旧品牌写法不再是「同一档」：库里遗留的 octopus_standard 必须回落 redacted_upstream，
-// 只有现行 moxia_standard / custom_message 才放行。旧值归一只留给迁移 035 与备份导入。
+// A supplier failure on an OpenAI endpoint is an SDK-readable JSON error, not
+// the gateway's flat error_code envelope. Its message carries the header's ID.
+func requireUnifiedOpenAIWire(t *testing.T, status int, header http.Header, body []byte) string {
+	t.Helper()
+	var wire struct {
+		Error struct {
+			Type    string `json:"type"`
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &wire); err != nil {
+		t.Fatalf("invalid OpenAI error JSON: %v (body=%q)", err, body)
+	}
+	if status != http.StatusServiceUnavailable || wire.Error.Type != "server_error" || wire.Error.Code != "service_unavailable" {
+		t.Fatalf("want HTTP 503 with OpenAI server_error/service_unavailable; got %d body=%q", status, body)
+	}
+	id := header.Get("x-request-id")
+	if id == "" || !strings.Contains(wire.Error.Message, "(request id: "+id+")") {
+		t.Fatalf("unified message must carry the x-request-id: id=%q body=%q", id, body)
+	}
+	return id
+}
+
+// 未迁移的旧品牌值按 unified 处理，显式有效档位照旧保留。
 func TestUpstreamErrorBodyModeRejectsLegacyBrandValue(t *testing.T) {
 	setupRelayErrorDB(t)
 
 	// 在线保存路径的 Validate 会拒旧值；直接写缓存模拟未归一的历史行，
 	// 验证运行时回落。
 	snapshot.Settings.Set(dbmodel.SettingKeyUpstreamErrorBodyMode, "octopus_standard")
-	if got := upstreamErrorBodyMode(); got != "redacted_upstream" {
-		t.Fatalf("legacy body mode must fall back to redacted_upstream, got %q", got)
+	if got := upstreamErrorBodyMode(); got != dbmodel.UpstreamErrorBodyModeUnified {
+		t.Fatalf("legacy body mode must fall back to unified, got %q", got)
 	}
 
-	for _, value := range []string{"moxia_standard", "custom_message"} {
+	for _, value := range []string{"unified", "redacted_upstream", "moxia_standard", "custom_message"} {
 		if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, value); err != nil {
 			t.Fatalf("set body mode %q: %v", value, err)
 		}

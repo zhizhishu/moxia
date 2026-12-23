@@ -274,8 +274,13 @@ func TestCeilingSpentBudgetStopsInsteadOfHammering(t *testing.T) {
 	if elapsed > 10*time.Second {
 		t.Fatalf("an exhausted budget must end the request promptly, took %s", elapsed)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "moxia_upstream_total_timeout") {
-		t.Fatalf("the caller must be told the request ceiling was reached, got %q", body)
+	// 统一对外报错（默认档）：整次请求预算到点属于上游类失败，调用方看到 503 + 统一公开码；
+	// 真实原因（moxia_upstream_total_timeout）留在管理员日志的 error_code 里。
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("an exhausted budget must surface as 503, got %d body %q", rec.Code, rec.Body.String())
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "service_unavailable") {
+		t.Fatalf("the caller must get the unified public code, got %q", body)
 	}
 }
 

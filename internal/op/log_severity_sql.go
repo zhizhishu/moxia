@@ -108,12 +108,49 @@ func relayLogSeverityBucketSQL(mode relayLogSeveritySQLMode, bucket string) (str
 	}
 }
 
+// relayLogSeverityPublicBucketSQL 是**普通用户范围**的桶谓词：口径里没有 warn。
+//
+//   - error:   与真实 error 桶完全一致（失败对谁都算失败）；
+//   - success:  success ∪ warn（重试后成功在公开视图里就是一次成功）；
+//   - warn:     不存在（“这条重试过”本身是调度事实，不能当筛选/计数维度）。
+func relayLogSeverityPublicBucketSQL(mode relayLogSeveritySQLMode, bucket string) (string, []any) {
+	switch bucket {
+	case "warn":
+		return "1 = 0", nil
+	case "success":
+		okExpr, okArgs := relayLogSeverityBucketSQL(mode, "success")
+		warnExpr, warnArgs := relayLogSeverityBucketSQL(mode, "warn")
+		args := make([]any, 0, len(okArgs)+len(warnArgs))
+		args = append(args, okArgs...)
+		args = append(args, warnArgs...)
+		return "(" + okExpr + " OR " + warnExpr + ")", args
+	default:
+		return relayLogSeverityBucketSQL(mode, bucket)
+	}
+}
+
 // relayLogSeverityCountSelect is the one-query breakdown. Placeholder order is
 // success, warn, error — the same order the aliases are written.
 func relayLogSeverityCountSelect(mode relayLogSeveritySQLMode) (string, []any) {
 	okExpr, okArgs := relayLogSeverityBucketSQL(mode, "success")
 	warnExpr, warnArgs := relayLogSeverityBucketSQL(mode, "warn")
 	errExpr, errArgs := relayLogSeverityBucketSQL(mode, "error")
+	return relayLogSeverityCountSelectSQL(okExpr, okArgs, warnExpr, warnArgs, errExpr, errArgs)
+}
+
+// relayLogSeverityCountSelectForScope 是计数路径的入口：用户范围改用公开口径
+// （warn 永远为 0，success 吸收 warn），与 WHERE 过滤、内存路径逐条同口径。
+func relayLogSeverityCountSelectForScope(mode relayLogSeveritySQLMode, scope *model.RelayLogScope) (string, []any) {
+	if scope == nil || !scope.UserProjection {
+		return relayLogSeverityCountSelect(mode)
+	}
+	okExpr, okArgs := relayLogSeverityPublicBucketSQL(mode, "success")
+	warnExpr, warnArgs := relayLogSeverityPublicBucketSQL(mode, "warn")
+	errExpr, errArgs := relayLogSeverityPublicBucketSQL(mode, "error")
+	return relayLogSeverityCountSelectSQL(okExpr, okArgs, warnExpr, warnArgs, errExpr, errArgs)
+}
+
+func relayLogSeverityCountSelectSQL(okExpr string, okArgs []any, warnExpr string, warnArgs []any, errExpr string, errArgs []any) (string, []any) {
 	sql := "COUNT(*) AS total, " +
 		"COALESCE(SUM(CASE WHEN " + okExpr + " THEN 1 ELSE 0 END),0) AS success_ok, " +
 		"COALESCE(SUM(CASE WHEN " + warnExpr + " THEN 1 ELSE 0 END),0) AS warn, " +

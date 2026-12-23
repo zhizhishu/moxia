@@ -660,8 +660,10 @@ func TestRescueRoutingSuppressedEpisodeStillRacesAndRecovers(t *testing.T) {
 	if !exhaustBarrier.reached() {
 		t.Fatalf("the exhausting turn must still race its same-tier channels, only %d arrivals", exhaustBarrier.arrivals())
 	}
-	if exhaust.Code == http.StatusOK {
-		t.Fatalf("an always-failing upstream must not end as 200, got %q", exhaust.Body.String())
+	// 流式客户端在救援确认时就拿到 200 + 心跳（头一提交，客户端不会在救援中途超时），所以
+	// 「失败」不能再以状态码判定：必须同时有一条协议正确的流内错误，绝不可是空成功。
+	if exhaust.Code == http.StatusOK && !streamFailureBody(exhaust.Body.String()) {
+		t.Fatalf("an always-failing upstream must not end as an empty success, got %q", exhaust.Body.String())
 	}
 	if exhaustCount.Load() < 3 {
 		t.Fatalf("the exhausting turn must actually rescue (a first sweep plus at least one rescue round), got %d dispatches", exhaustCount.Load())
@@ -711,8 +713,8 @@ func TestRescueRoutingSuppressedEpisodeStillRacesAndRecovers(t *testing.T) {
 	if elapsed > 5*time.Second {
 		t.Fatalf("the restored rescue must stay inside the short 2s cap, took %s", elapsed)
 	}
-	if final.Code == http.StatusOK {
-		t.Fatalf("an always-failing upstream must not end as 200, got %q", final.Body.String())
+	if final.Code == http.StatusOK && !streamFailureBody(final.Body.String()) {
+		t.Fatalf("an always-failing upstream must not end as an empty success, got %q", final.Body.String())
 	}
 }
 

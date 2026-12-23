@@ -16,6 +16,13 @@ import (
 	"github.com/zhizhishu/moxia/internal/op"
 )
 
+// Channel and access-plan write handlers return before their background DB work.
+// Close the shared pool only after all requests in this fixture have returned.
+func closeChannelTestDB() {
+	channelBackgroundJobs.Wait()
+	_ = db.Close()
+}
+
 // 非法的排队配置是调用方的参数错：更新的跨字段校验（QueueSize>0 需要 MaxConcurrent>0）
 // 发生在 op 的合并校验里，handler 必须把它映射成 400，而不是当成服务端故障回 500。
 func TestChannelUpdateInvalidQueueSettingsIsBadRequest(t *testing.T) {
@@ -23,7 +30,7 @@ func TestChannelUpdateInvalidQueueSettingsIsBadRequest(t *testing.T) {
 		t.Fatalf("init db: %v", err)
 	}
 	// sqlite 文件在包级连接池里，TempDir 清理前先关掉，否则 Windows 删不掉会报错。
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(closeChannelTestDB)
 
 	channel := model.Channel{
 		Name:          "queue-400-channel",

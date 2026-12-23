@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
-	"github.com/gin-gonic/gin"
 )
 
 func testRaceContender(channelID, keyID, raceConcurrency int) raceContender {
@@ -126,7 +126,7 @@ func TestRuntimeModelForChannelMapping(t *testing.T) {
 func TestCopyRelayRequestForRacerCopiesSuppressFlagAndMetrics(t *testing.T) {
 	var parent relayRequest
 	parent.apiKeyID = 7
-	parent.suppressPreContentKeepalive.Store(true)
+	parent.precontentHeartbeatCommitted.Store(true)
 	parent.metrics = &RelayMetrics{APIKeyID: 7}
 
 	racer := copyRelayRequestForRacer(&parent, nil)
@@ -136,8 +136,8 @@ func TestCopyRelayRequestForRacerCopiesSuppressFlagAndMetrics(t *testing.T) {
 	if racer.apiKeyID != 7 {
 		t.Fatalf("scalar field not copied: apiKeyID=%d", racer.apiKeyID)
 	}
-	if !racer.suppressPreContentKeepalive.Load() {
-		t.Fatal("atomic suppress flag must be copied by value")
+	if !racer.precontentHeartbeatCommitted.Load() {
+		t.Fatal("atomic heartbeat-commit flag must be copied by value")
 	}
 	if racer.metrics == parent.metrics {
 		t.Fatal("racer must own an independent metrics copy")

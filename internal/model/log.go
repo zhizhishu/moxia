@@ -344,19 +344,24 @@ type RelayLogUserSummary struct {
 	RequestAPIKeyName string `json:"request_api_key_name"`
 	// Channel identity is deliberately omitted from the user-facing summary so a
 	// normal user cannot see which upstream channel served them (only the model).
-	ActualModelName    string  `json:"actual_model_name"`
-	InputTokens        int     `json:"input_tokens"`
-	OutputTokens       int     `json:"output_tokens"`
-	CacheHitTokens     int     `json:"cache_hit_tokens"`
-	CacheWriteTokens   int     `json:"cache_write_tokens"`
-	CacheInputTokens   int     `json:"cache_input_tokens"`
-	CacheHitRate       float64 `json:"cache_hit_rate"`
-	Ftut               int     `json:"ftut"`
-	UseTime            int     `json:"use_time"`
-	Cost               float64 `json:"cost"`
-	ErrorCode          string  `json:"error_code"`
-	ErrorStatus        int     `json:"error_status"`
-	TotalAttempts      int     `json:"total_attempts"`
+	ActualModelName  string  `json:"actual_model_name"`
+	InputTokens      int     `json:"input_tokens"`
+	OutputTokens     int     `json:"output_tokens"`
+	CacheHitTokens   int     `json:"cache_hit_tokens"`
+	CacheWriteTokens int     `json:"cache_write_tokens"`
+	CacheInputTokens int     `json:"cache_input_tokens"`
+	CacheHitRate     float64 `json:"cache_hit_rate"`
+	Ftut             int     `json:"ftut"`
+	UseTime          int     `json:"use_time"`
+	Cost             float64 `json:"cost"`
+	// ErrorCode/ErrorStatus 对普通用户是**统一公开值**（上游类失败 → 503 /
+	// service_unavailable，客户端自身错误照实），真实值只留在管理员可见的 RelayLog。
+	// 换算见 op.RelayLogUserSummary / RelayLogRedact 与 model.RelayLogPublicError。
+	ErrorCode   string `json:"error_code"`
+	ErrorStatus int    `json:"error_status"`
+	// TotalAttempts 对普通用户不下发（omitempty + 置 0）：重试/换家轮次属于调度诊断，
+	// 管理员日志同样保留真实值。
+	TotalAttempts      int     `json:"total_attempts,omitempty"`
 	SessionKey         string  `json:"session_key,omitempty"`
 	SessionSource      string  `json:"session_source,omitempty"`
 	RouteStickyHit     bool    `json:"route_sticky_hit,omitempty"`

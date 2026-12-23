@@ -17,6 +17,11 @@ const (
 const (
 	// UpstreamErrorBodyModeMoxiaStandard 是「上游错误体 = 标准」的现行取值。
 	UpstreamErrorBodyModeMoxiaStandard = "moxia_standard"
+	// UpstreamErrorBodyModeUnified 是统一对外报错档位（2026-12 新默认）：凡上游类失败
+	// （429/5xx、上游鉴权/资源问题、超时、断连、全部候选失败、救援窗口耗尽）一律投影成
+	// 503 + service_unavailable，Anthropic 侧 overloaded_error；只有请求格式/参数、上下文
+	// 超长、内容政策与本网关自己的鉴权/限额/配额拒绝照实返回。旧档位语义一个字都不改。
+	UpstreamErrorBodyModeUnified = "unified"
 	// LegacyUpstreamErrorBodyModeOctopusStandard 仅供迁移与备份导入识别旧值。
 	LegacyUpstreamErrorBodyModeOctopusStandard = "octopus_standard"
 )
@@ -34,6 +39,17 @@ func NormalizeUpstreamErrorBodyMode(value string) string {
 // IsMoxiaStandardErrorBodyMode reports whether value selects the current standard mode.
 func IsMoxiaStandardErrorBodyMode(value string) bool {
 	return strings.TrimSpace(value) == UpstreamErrorBodyModeMoxiaStandard
+}
+
+// IsAcceptedUpstreamErrorBodyMode 是 upstream_error_body_mode 在线保存的唯一白名单：
+// 空串按默认档处理，其余只认现行四个取值。旧值（octopus_standard）仍由迁移/导入归一，
+// 不在写入路径接受——那是 Validate 的职责，这里只回答"能不能存"。
+func IsAcceptedUpstreamErrorBodyMode(value string) bool {
+	switch strings.TrimSpace(value) {
+	case "", "redacted_upstream", "custom_message", UpstreamErrorBodyModeUnified:
+		return true
+	}
+	return IsMoxiaStandardErrorBodyMode(value)
 }
 
 // LegacySettingSecretMaskValue 是改名前的「保持原值」保存哨兵。

@@ -66,6 +66,120 @@ func TestClientErrorProjectionModes(t *testing.T) {
 	}
 }
 
+func TestUnifiedHTTPErrorProjectionBoundaries(t *testing.T) {
+	setupRelayErrorDB(t)
+	setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorBodyMode, dbmodel.UpstreamErrorBodyModeUnified)
+	setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorStatusPass, "false")
+	scope := clientErrorScope{RequestModel: "public", Terms: []string{"hidden-model"}, RequestID: "9001"}
+	const invalid = "invalid_request_error"
+	const invalidMessage = "upstream rejected this request as invalid"
+	for _, tc := range []struct {
+		name, body string
+		http, want int
+		code, msg  string
+	}{
+		{"unmarked bad request", `{"error":{"message":"model not found"}}`, 400, 400, invalid, "model not found"},
+		{"policy in prose only", `{"error":{"message":"mentions cyber_policy"}}`, 400, 400, invalid, "mentions cyber_policy"},
+		{"unmarked validation", `{"error":{"message":"height must be even for hidden-model"}}`, 422, 422, invalid, "height must be even for public"},
+		{"private diagnostic", "internal dump from backend 7", 422, 422, invalid, invalidMessage},
+		{"credential in message", `{"error":{"message":"bad parameter; password=example"}}`, 400, 400, invalid, invalidMessage},
+		{"context", `{"error":{"code":"context_length_exceeded"}}`, 400, 400, "context_length_exceeded", "prompt is too long: the request exceeds this model's context window; reduce the input and retry"},
+		{"structured policy", `{"error":{"code":"content_policy_violation","message":"not allowed"}}`, 403, 403, "content_policy_violation", "not allowed"},
+		{"structured context 413", `{"error":{"code":"context_length_exceeded","message":"private limit"}}`, 413, 413, "context_length_exceeded", "prompt is too long: the request exceeds this model's context window; reduce the input and retry"},
+		{"unstructured 413 mentions context", `{"error":{"message":"context_length_exceeded"}}`, 413, 503, publicFailureCode, publicFailureMessageFor(scope.RequestID)},
+		{"supplier 503 mentions context", `{"error":{"code":"context_length_exceeded","message":"private limit"}}`, 503, 503, publicFailureCode, publicFailureMessageFor(scope.RequestID)},
+		{"unstructured forbidden", `{"error":{"message":"invalid_value; cyber_policy"}}`, 403, 503, publicFailureCode, publicFailureMessageFor(scope.RequestID)},
+		{"credential unavailable", `{"error":{"type":"invalid_request_error"}}`, 402, 503, publicFailureCode, publicFailureMessageFor(scope.RequestID)},
+		{"structured model unavailable", `{"error":{"type":"invalid_request_error","code":"model_not_found"}}`, 400, 503, publicFailureCode, publicFailureMessageFor(scope.RequestID)},
+		{"supplier overloaded", `{"error":{"message":"temporarily overloaded"}}`, 422, 503, publicFailureCode, publicFailureMessageFor(scope.RequestID)},
+		{"supplier not found", `{"error":{"type":"invalid_request_error"}}`, 404, 503, publicFailureCode, publicFailureMessageFor(scope.RequestID)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := newUpstreamError(tc.http, []byte(tc.body))
+			status, typ, code, msg := relayErrorResponseFor(up, scope)
+			wantType := invalid
+			if tc.want == http.StatusServiceUnavailable {
+				wantType = "server_error"
+			}
+			if status != tc.want || typ != wantType || code != tc.code || msg != tc.msg {
+				t.Fatalf("public = (%d, %q, %q, %q), want (%d, %q, %q, %q)", status, typ, code, msg, tc.want, wantType, tc.code, tc.msg)
+			}
+			if up.statusCode != tc.http || up.Body() != tc.body {
+				t.Fatal("public projection modified the administrator's original HTTP evidence")
+			}
+		})
+	}
+}
+
+func TestUnifiedGenericRequestTypeWithCapacityEvidence(t *testing.T) {
+	setupRelayErrorDB(t)
+	setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorBodyMode, dbmodel.UpstreamErrorBodyModeUnified)
+	scope := clientErrorScope{RequestModel: "public", RequestID: "9002"}
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity} {
+		for _, tc := range []struct {
+			name, body string
+			want       int
+			code, msg  string
+		}{
+			{"capacity code", `{"error":{"type":"invalid_request_error","code":"overloaded_error","message":"internal detail"}}`, 503, publicFailureCode, publicFailureMessageFor(scope.RequestID)},
+			{"capacity message", `{"error":{"type":"invalid_request_error","message":"server is overloaded"}}`, 503, publicFailureCode, publicFailureMessageFor(scope.RequestID)},
+			{"specific parameter code", `{"error":{"type":"invalid_request_error","code":"invalid_value","message":"server is overloaded"}}`, status, "invalid_value", "server is overloaded"},
+			{"specific parameter message", `{"error":{"type":"invalid_request_error","message":"invalid parameter: capacity must be an integer"}}`, status, "invalid_request_error", "invalid parameter: capacity must be an integer"},
+			{"incidental capacity field", `{"error":{"type":"invalid_request_error","message":"unknown field: capacity"}}`, status, "invalid_request_error", "unknown field: capacity"},
+		} {
+			t.Run(fmt.Sprintf("%d/%s", status, tc.name), func(t *testing.T) {
+				up := newUpstreamError(status, []byte(tc.body))
+				got, typ, code, msg := relayErrorResponseFor(up, scope)
+				wantType := "invalid_request_error"
+				if tc.want == http.StatusServiceUnavailable {
+					wantType = "server_error"
+				}
+				if got != tc.want || typ != wantType || code != tc.code || msg != tc.msg {
+					t.Fatalf("public = (%d, %q, %q, %q), want (%d, %q, %q, %q)", got, typ, code, msg, tc.want, wantType, tc.code, tc.msg)
+				}
+			})
+		}
+	}
+}
+
+func TestUnifiedCapacityFieldIsNotSupplierOverload(t *testing.T) {
+	setupRelayErrorDB(t)
+	setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorBodyMode, dbmodel.UpstreamErrorBodyModeUnified)
+	scope := clientErrorScope{RequestID: "9003"}
+	for _, original := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity} {
+		for _, withType := range []bool{false, true} {
+			for _, tc := range []struct {
+				message string
+				want    int
+			}{
+				{"unknown field: capacity", original},
+				{"unknown parameter: capacity", original},
+				{"unknown field: capacity; server is overloaded", original},
+				{"upstream is at capacity", http.StatusServiceUnavailable},
+			} {
+				t.Run(fmt.Sprintf("%d/type=%t/%s", original, withType, tc.message), func(t *testing.T) {
+					detail := map[string]string{"message": tc.message}
+					if withType {
+						detail["type"] = "invalid_request_error"
+					}
+					body, err := json.Marshal(gin.H{"error": detail})
+					if err != nil {
+						t.Fatal(err)
+					}
+					status, typ, code, msg := relayErrorResponseFor(newUpstreamError(original, body), scope)
+					wantType, wantCode, wantMsg := "invalid_request_error", "invalid_request_error", tc.message
+					if tc.want == http.StatusServiceUnavailable {
+						wantType, wantCode, wantMsg = "server_error", publicFailureCode, publicFailureMessageFor(scope.RequestID)
+					}
+					if status != tc.want || typ != wantType || code != wantCode || msg != wantMsg {
+						t.Fatalf("public = (%d, %q, %q, %q), want (%d, %q, %q, %q)", status, typ, code, msg, tc.want, wantType, wantCode, wantMsg)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestClientErrorScopePreservesAliasAndTermOrder(t *testing.T) {
 	route := &dbmodel.Channel{
 		Name: "private lane", BaseUrls: []dbmodel.BaseUrl{{URL: "https://pool.example.invalid/v1"}},

@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	openaiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/openai"
 	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
-	"github.com/gin-gonic/gin"
 )
 
 // TestRelayRedactRestoreFailureTailEmitsValidJSONError closes matrix gap D01: the
@@ -128,8 +128,9 @@ func TestRelayRedactRestoreFailureTailEmitsValidJSONError(t *testing.T) {
 	// the terminal error to a public code/message and appends an in-band JSON error body
 	// instead of splicing an SSE frame into the application/json stream. ---
 	_, code, message := relayErrorResponse(attemptErr)
-	if code != "moxia_all_channels_failed" {
-		t.Fatalf("a restore failure must map to the generic all-channels-failed code, got %q", code)
+	// 统一对外报错（默认档）：这条尾巴同样是上游类失败，公开码是 service_unavailable。
+	if code != "service_unavailable" {
+		t.Fatalf("a restore failure must map to the unified public code, got %q", code)
 	}
 	writeNonStreamJSONError(c, code, message)
 

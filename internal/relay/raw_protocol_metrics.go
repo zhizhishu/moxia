@@ -9,11 +9,13 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/snowflake"
 )
 
 type rawProtocolRelayMetrics struct {
 	quota *relayUserQuota
 	passthroughIdentityEvidence
+	LogID            int64
 	APIKeyID         int
 	UserID           int
 	RequestIP        string
@@ -24,6 +26,9 @@ type rawProtocolRelayMetrics struct {
 	ActualModel      string
 	StartTime        time.Time
 	FirstToken       time.Time
+
+	publicErrorStatus int
+	publicErrorCode   string
 
 	Stats model.StatsMetrics
 
@@ -69,6 +74,7 @@ func (m *rawProtocolRelayMetrics) bodyLog() *upstreamBodyLog {
 
 func newRawProtocolRelayMetrics(apiKeyID int, userID int, requestIP string, requestModel string, protocol string, requestPath string) *rawProtocolRelayMetrics {
 	return &rawProtocolRelayMetrics{
+		LogID:        snowflake.GenerateID(),
 		APIKeyID:     apiKeyID,
 		UserID:       userID,
 		RequestIP:    requestIP,
@@ -76,6 +82,13 @@ func newRawProtocolRelayMetrics(apiKeyID int, userID int, requestIP string, requ
 		Protocol:     protocol,
 		RequestPath:  strings.TrimSpace(requestPath),
 		StartTime:    time.Now(),
+	}
+}
+
+// setPublicError records the wire projection without replacing the upstream evidence.
+func (m *rawProtocolRelayMetrics) setPublicError(status int, code string) {
+	if m != nil && status > 0 && code != "" {
+		m.publicErrorStatus, m.publicErrorCode = status, code
 	}
 }
 

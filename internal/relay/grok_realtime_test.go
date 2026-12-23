@@ -3,10 +3,12 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -396,10 +398,19 @@ func TestGrokRealtimeAllUpstreamsRejectReturnsHTTPError(t *testing.T) {
 	if err == nil {
 		t.Fatal("handshake must fail when every upstream rejects")
 	}
-	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("client should get the upstream status as a plain HTTP error before any upgrade, got %v", resp)
+	if resp == nil {
+		t.Fatal("a rejected handshake must return an HTTP response before upgrade")
 	}
+	defer resp.Body.Close()
+	body, readErr := io.ReadAll(resp.Body)
+	if readErr != nil {
+		t.Fatalf("read failed handshake: %v", readErr)
+	}
+	requestID := requireUnifiedOpenAIWire(t, resp.StatusCode, resp.Header, body)
 	entry := rtLogs.next(t)
+	if requestID != strconv.FormatInt(entry.ID, 10) || entry.ErrorStatus != http.StatusUnauthorized {
+		t.Fatalf("request id %q must identify the logged upstream 401: id=%d status=%d", requestID, entry.ID, entry.ErrorStatus)
+	}
 	if entry.Error == "" || entry.Cost != 0 {
 		t.Fatalf("failed handshake must be logged as an error and not billed: err=%q cost=%f", entry.Error, entry.Cost)
 	}

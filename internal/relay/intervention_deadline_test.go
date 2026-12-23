@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/db"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
@@ -17,7 +18,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/relay/intervention"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"github.com/gin-gonic/gin"
 )
 
 // setupRescueDeadlineDB initializes the DB/cache for the Handler rescue tests and
@@ -46,9 +46,9 @@ func setupRescueDeadlineDB(t *testing.T) {
 	resetRescueEpisodes(t)
 }
 
-// newRescueChannel registers a DisableCircuitBreaker channel backed by the given
-// upstream. DisableCircuitBreaker routes the request onto the machine-first automatic
-// rescue path (sawNoBreakerChannel).
+// newRescueChannel registers a direct-tier (DisableCircuitBreaker) channel backed by the
+// given upstream. The automatic-rescue gate is the unified one (switch + budget); the tier
+// only decides which health/cooldown rules apply.
 func newRescueChannel(t *testing.T, upstream string) {
 	t.Helper()
 	channel := dbmodel.Channel{

@@ -15,8 +15,10 @@ const (
 	maxPending = 64
 )
 
-// Enabled reports whether failed requests should be held for operator review instead of
-// returning the upstream error. Defaults to off so existing deployments are unaffected.
+// Enabled reports the unified automatic-rescue switch (relay_intervention_enabled). It also
+// decides whether a failed request is held for operator review. Off means the automatic
+// rescue stops for every breaker tier (direct/gentle/standard); an explicit operator rescue
+// action is unaffected. Defaults to on.
 func Enabled() bool {
 	enabled, err := op.SettingGetBool(dbmodel.SettingKeyRelayInterventionEnabled)
 	if err != nil {
@@ -35,13 +37,14 @@ func Timeout() time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-// NoBreakerRetryBudget is the automatic rescue window for canvas routes that contain
-// at least one DisableCircuitBreaker channel. It is deliberately independent from the
-// manual-intervention switch: these channels explicitly opt out of cooldown/quarantine
-// and are expected to keep retrying like a direct CLI. The configured value is clamped
-// to dbmodel.MaxRelayNoBreakerRetryBudgetSeconds (300s), which is also the hard ceiling
-// on the unified automatic-recovery window — so a stored value above 300 (from an older
-// build) can never pin a relay slot for longer.
+// NoBreakerRetryBudget is the automatic rescue window (relay_no_breaker_retry_budget_seconds,
+// the historical key name is kept for storage compatibility) shared by every breaker tier:
+// the scheduler's absolute deadline is min(first-rescuable-failure + this budget, the
+// request's total deadline). It works together with intervention.Enabled — either one off
+// stops automatic rescue. The configured value is clamped to
+// dbmodel.MaxRelayNoBreakerRetryBudgetSeconds (300s), the hard ceiling on the unified
+// automatic-recovery window — so a stored value above 300 (from an older build) can never
+// pin a relay slot for longer.
 func NoBreakerRetryBudget() time.Duration {
 	seconds, err := op.SettingGetInt(dbmodel.SettingKeyRelayNoBreakerRetryBudgetSec)
 	if err != nil || seconds < 0 {

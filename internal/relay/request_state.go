@@ -17,8 +17,12 @@ var (
 // RequestState 保存单个请求的实时状态，用于 SSE 推送"调用中"日志。
 // 仅在内存维护，不写数据库（终态仍由 op.RelayLogAdd 写 DB 审计日志）。
 type RequestState struct {
-	ID        uint64    `json:"id"`
-	Status    string    `json:"status"` // "running" | "success" | "failed" | "canceled"
+	ID uint64 `json:"id"`
+	// RequestID 是本请求**持久日志 ID** 的字符串形式（公开 request id）。
+	// 与 ID（进程内递增的控制/合并键）刻意分开：用户拿 wire/历史里的 request id
+	// 能对回这条正在跑或刚结束的实时行。没有持久 ID 时 omitempty 不下发。
+	RequestID string    `json:"request_id,omitempty"`
+	Status    string    `json:"status"` // "running" | "success" | "failed" | "blocked" | "canceled"
 	StartedAt time.Time `json:"started_at"`
 	Model     string    `json:"model"`
 	Endpoint  string    `json:"endpoint"`
@@ -46,21 +50,50 @@ type RequestState struct {
 	attemptCancel     context.CancelFunc `json:"-"`
 	rescueRequested   bool               `json:"-"`
 	businessCommitted bool               `json:"-"`
-	Rescuable         bool               `json:"rescuable"`
+	Rescuable         bool               `json:"rescuable,omitempty"`
 
-	// 当前轮次信息
-	Round         int    `json:"round"`
+	// 当前轮次信息。Round/Sending/Rescuable 是**调度事实**：只给管理员。
+	// 普通用户的 DTO 用字段白名单重建（见 publicRequestState），这些字段连键都不出现。
+	Round         int    `json:"round,omitempty"`
 	TargetChannel string `json:"target_channel,omitempty"`
 	TargetModel   string `json:"target_model,omitempty"`
-	Sending       bool   `json:"sending"` // 当前轮次是否正在发送请求
+	Sending       bool   `json:"sending,omitempty"` // 当前轮次是否正在发送请求
 	Error         string `json:"error,omitempty"`
+	// BusinessCommitted 表示真实业务内容已经写到下游（仅管理员视图：它是调度/交付轨迹）。
+	BusinessCommitted bool `json:"business_committed,omitempty"`
+
+	// 终态错误。ErrorStatus/ErrorCode 对**普通用户**是统一公开值（上游类失败 →
+	// 503 / service_unavailable，客户端自身错误照实），真实值只在管理员视图里
+	// （raw* + RedactRequestState）。版本没有原始状态字段，这里新增的不是上游原文，
+	// 只是两类投影值；上游原话仍然只在 Error 串里，且 Error 只给管理员。
+	ErrorStatus    int    `json:"error_status,omitempty"`
+	ErrorCode      string `json:"error_code,omitempty"`
+	rawErrorStatus int    `json:"-"`
+	rawErrorCode   string `json:"-"`
 
 	// 终态信息
 	FinishedAt   *time.Time `json:"finished_at,omitempty"`
 	TotalLatency int64      `json:"total_latency_ms,omitempty"` // 毫秒
+	// ExpiresAt 是终态行在实时视图里的**服务端**过期时刻（finished_at + 保留期）。
+	// 前端只读它，重连/刷新/再次收到同一帧都不续期；历史审计走落库日志，与本字段无关。
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// 实时进度（只在内存，绝不回写计费/日志，见 request_live_progress.go）。
+	// OutputTokens 是**当前轮次**已见输出；语义由 OutputTokenSource 说明（未知/估算/上游累计）。
+	// FirstOutputMs 是「首个真实业务输出」相对开始时刻的毫秒数：心跳与开场帧不算首字。
+	OutputTokens      int64  `json:"output_tokens,omitempty"`
+	OutputTokenSource string `json:"output_token_source,omitempty"`
+	FirstOutputMs     int64  `json:"first_output_ms,omitempty"`
+	RescueRounds      int    `json:"rescue_rounds,omitempty"`
 
 	// 全部尝试记录（供前端详情展开）
 	Attempts []AttemptSnapshot `json:"attempts,omitempty"`
+
+	// progress 是每请求本地计数器（原子量在指针后面：发布快照时不复制锁/原子量）。
+	progress *requestLiveProgress `json:"-"`
+	// outputFrozen 表示输出计数已随终态定格：此后快照只读上面三个定值字段，
+	// 不再去碰本地计数器（终态行不允许被晚到的增量改写）。由 stateMu 保护。
+	outputFrozen bool `json:"-"`
 }
 
 // AttemptSnapshot 单次渠道尝试的快照（轻量级，不含完整 body）
@@ -74,12 +107,11 @@ type AttemptSnapshot struct {
 }
 
 var (
-	stateIDSeq    atomic.Uint64                           // 进程内严格递增的请求状态 ID
-	stateMu       sync.RWMutex                            // 全部共享状态的互斥锁
-	stateRequests = make(map[uint64]*RequestState)        // 按 ID 保存的全部请求状态
-	stateWatchers = make(map[chan *RequestState]struct{}) // 全部 SSE 订阅者（用双向 chan 作 key）
-	maxFinished   = 100                                   // 内存中保留的已完成请求数上限
-	finishedQueue []uint64                                // FIFO 队列，记录已完成请求的 ID
+	stateIDSeq    atomic.Uint64                    // 进程内严格递增的请求状态 ID
+	stateMu       sync.RWMutex                     // 全部共享状态的互斥锁
+	stateRequests = make(map[uint64]*RequestState) // 按 ID 保存的全部请求状态
+	// 订阅者表（stateWatchers）与终态保留环（finishedQueue）分别在 request_live_feed.go /
+	// request_live_store.go：它们要守的规矩不同（可合并的进度 vs 必须补齐的终态）。
 )
 
 // requestOwnerNames 是实时状态里的展示用身份（用户名 / Key 名 / 调用端 UA）。空串 = 没提供（不下发）。
@@ -108,7 +140,7 @@ func newRequestStateWithNames(model, endpoint string, userID, apiKeyID int, name
 	state := &RequestState{
 		ID:         stateIDSeq.Add(1),
 		Status:     "running",
-		StartedAt:  time.Now(),
+		StartedAt:  nowForLiveState(), // 与首字/终态同一只时钟（测试注入假钟时才能对得上）
 		Model:      model,
 		Endpoint:   endpoint,
 		UserID:     userID,
@@ -116,6 +148,7 @@ func newRequestStateWithNames(model, endpoint string, userID, apiKeyID int, name
 		UserName:   names.User,
 		APIKeyName: names.APIKey,
 		cancel:     cancel,
+		progress:   newRequestLiveProgress(),
 		Attempts:   make([]AttemptSnapshot, 0, 4),
 	}
 	// 客户端识别与名字同口径：在首次 running 广播之前就位，订阅者不会先收到一条空值。
@@ -138,6 +171,10 @@ func (s *RequestState) startRound(channelName, upstreamModel string) int {
 	s.TargetModel = upstreamModel
 	s.Sending = true
 	s.Error = ""
+	// 换轮不沿用上一轮输出计数（首字时刻保留：它属于整个请求）。
+	if s.progress != nil {
+		s.progress.resetTokens()
+	}
 
 	// 记录到 attempts
 	s.Attempts = append(s.Attempts, AttemptSnapshot{
@@ -182,6 +219,21 @@ func (s *RequestState) BindCancel(cancel context.CancelFunc) {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	s.cancel = cancel
+}
+
+// BindRequestID 绑定本请求的持久日志 ID（公开 request id）。
+// 只接受非空值：重复绑定不会把已有 ID 改回空。
+func (s *RequestState) BindRequestID(requestID string) {
+	if s == nil || requestID == "" {
+		return
+	}
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	if s.RequestID != "" {
+		return
+	}
+	s.RequestID = requestID
+	publishStateLocked(s)
 }
 
 // BindInterventionID 绑定关联的救援干预ID并广播
@@ -256,6 +308,7 @@ func (s *RequestState) commitBusiness() error {
 	}
 	if !s.businessCommitted {
 		s.businessCommitted = true
+		s.BusinessCommitted = true
 		s.Rescuable = false
 		publishStateLocked(s)
 	}
@@ -299,144 +352,69 @@ func RescueRunningRequest(id uint64, expectedStartedAt time.Time) error {
 	return nil
 }
 
-// markBlocked 只记录审查拦截终态；不计入上游成功或故障。
-func (s *RequestState) markBlocked() {
-	stateMu.Lock()
-	defer stateMu.Unlock()
+// markTerminalLocked 是所有终态的唯一出口：清理控制句柄、定格输出计数、记录完成/过期时刻、发布并登记保留环。
+// 四个终态（blocked/success/failed/canceled）只是状态与错误文本不同，其余口径必须一致——
+// 以前四份复制粘贴，改一处漏三处（过期时刻就是这么漏掉的）。
+func (s *RequestState) markTerminalLocked(status, errText string) {
 	if s.Status != "running" {
 		return
 	}
 	s.cancel = nil
 	s.attemptCancel = nil
 	s.Rescuable = false
-	s.Status = "blocked"
-	s.Error = ""
-	now := time.Now()
-	s.FinishedAt = &now
-	s.TotalLatency = now.Sub(s.StartedAt).Milliseconds()
+	s.Sending = false
+	s.Status = status
+	s.Error = errText
+	// 先定格输出计数再发布：终态帧带的是「这条请求到底交付了多少」的结论，
+	// 之后的迟到增量、重连快照都读同一份定值（C10/C14）。
+	s.freezeOutputLocked()
+	markFinishedLocked(s, nowForLiveState())
 	publishStateLocked(s)
-	enqueueFinishedLocked(s.ID)
+	enqueueFinishedLocked(s)
+}
+
+// freezeOutputLocked 把本轮输出进度定格成定值（调用前必须持有 stateMu）。
+//
+// 首字为 0 且来源为空 = 从未观察到可信输出：终态行据此显示「未交付」，
+// 不再让 UI 显示「等待首字」——请求已经结束，不会再有首字了。
+func (s *RequestState) freezeOutputLocked() {
+	if s.outputFrozen {
+		return
+	}
+	s.outputFrozen = true
+	if s.progress == nil {
+		return
+	}
+	sample := s.progress.freeze(s.StartedAt)
+	s.OutputTokens = sample.Tokens
+	s.OutputTokenSource = sample.Source
+	s.FirstOutputMs = sample.FirstMs
+}
+
+// markBlocked 只记录审查拦截终态；不计入上游成功或故障。
+func (s *RequestState) markBlocked() {
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	s.markTerminalLocked("blocked", "")
 }
 
 // markSuccess 标记请求成功完成。
 func (s *RequestState) markSuccess() {
 	stateMu.Lock()
 	defer stateMu.Unlock()
-
-	if s.Status != "running" {
-		return
-	}
-	s.cancel = nil
-	s.attemptCancel = nil
-	s.Rescuable = false
-	s.Status = "success"
-	s.Error = ""
-	now := time.Now()
-	s.FinishedAt = &now
-	s.TotalLatency = now.Sub(s.StartedAt).Milliseconds()
-
-	publishStateLocked(s)
-	enqueueFinishedLocked(s.ID)
+	s.markTerminalLocked("success", "")
 }
 
-// markFailed 标记请求失败。
+// markFailed 标记请求失败（没有可投影的错误对象时用，例如内部图片链的本地错误）。
 func (s *RequestState) markFailed(err string) {
-	stateMu.Lock()
-	defer stateMu.Unlock()
-
-	if s.Status != "running" {
-		return
-	}
-	s.cancel = nil
-	s.attemptCancel = nil
-	s.Rescuable = false
-	s.Status = "failed"
-	s.Error = err
-	now := time.Now()
-	s.FinishedAt = &now
-	s.TotalLatency = now.Sub(s.StartedAt).Milliseconds()
-
-	publishStateLocked(s)
-	enqueueFinishedLocked(s.ID)
+	s.markFailedWithProjection(err, 0, "", 0, "")
 }
 
 // markCanceled 标记请求被取消。
 func (s *RequestState) markCanceled() {
 	stateMu.Lock()
 	defer stateMu.Unlock()
-
-	if s.Status != "running" {
-		return
-	}
-	s.cancel = nil
-	s.attemptCancel = nil
-	s.Rescuable = false
-	s.Status = "canceled"
-	now := time.Now()
-	s.FinishedAt = &now
-	s.TotalLatency = now.Sub(s.StartedAt).Milliseconds()
-
-	publishStateLocked(s)
-	enqueueFinishedLocked(s.ID)
-}
-
-// publishStateLocked 向所有 SSE 订阅者广播状态更新（调用前必须已持有 stateMu 锁）。
-func publishStateLocked(state *RequestState) {
-	// 复制一份，避免订阅者持有指针后被后续修改
-	snapshot := *state
-	snapshot.Attempts = append([]AttemptSnapshot(nil), state.Attempts...)
-
-	for ch := range stateWatchers {
-		select {
-		case ch <- &snapshot:
-		default:
-			// 订阅者消费慢或断开，丢弃本次推送（不阻塞其他订阅者）
-		}
-	}
-}
-
-// enqueueFinishedLocked 将已完成请求加入 FIFO 队列，超过上限时淘汰最旧的。
-func enqueueFinishedLocked(id uint64) {
-	finishedQueue = append(finishedQueue, id)
-	if len(finishedQueue) > maxFinished {
-		// 淘汰最旧的
-		oldestID := finishedQueue[0]
-		finishedQueue = finishedQueue[1:]
-		delete(stateRequests, oldestID)
-	}
-}
-
-// SubscribeRequestState 注册一个 SSE 订阅者，返回接收通道。
-func SubscribeRequestState(ctx context.Context) <-chan *RequestState {
-	stateMu.Lock()
-	// 快照是在函数返回、handler 开始消费之前同步写入的，因此缓冲必须按当前
-	// stateRequests 精确扩容；固定 16/164 在高并发请求数超过阈值时都会卡死。
-	ch := make(chan *RequestState, len(stateRequests)+64)
-	stateWatchers[ch] = struct{}{}
-	for _, state := range stateRequests {
-		snapshot := *state
-		snapshot.Attempts = append([]AttemptSnapshot(nil), state.Attempts...)
-		ch <- &snapshot
-	}
-	stateMu.Unlock()
-
-	if ctx.Err() != nil {
-		UnsubscribeRequestState(ch)
-	}
-	return ch
-}
-
-// UnsubscribeRequestState 取消订阅。
-func UnsubscribeRequestState(ch <-chan *RequestState) {
-	stateMu.Lock()
-	defer stateMu.Unlock()
-	// 遍历删除（因为存储的是双向 chan，而传入的是单向只读 chan）
-	for key := range stateWatchers {
-		if (<-chan *RequestState)(key) == ch {
-			delete(stateWatchers, key)
-			break
-		}
-	}
+	s.markTerminalLocked("canceled", "")
 }
 
 // RedactRequestState projects a stable snapshot without exposing routing details to users.
@@ -446,20 +424,46 @@ func RedactRequestState(state *RequestState, isAdmin bool) *RequestState {
 	if state == nil {
 		return nil
 	}
-	snapshot := *state
-	snapshot.cancel = nil
-	snapshot.attemptCancel = nil
-	snapshot.Attempts = append([]AttemptSnapshot(nil), state.Attempts...)
+	snapshot := buildStateSnapshot(state)
 	if !isAdmin {
-		snapshot.Rescuable = false
-		snapshot.InterventionID = ""
-		snapshot.TargetChannel = ""
-		snapshot.TargetModel = ""
-		snapshot.Attempts = nil
-		// Match normal-user log summaries: never expose raw upstream errors.
-		snapshot.Error = ""
+		return publicRequestState(snapshot)
 	}
-	return &snapshot
+	// 管理员看真相：有真实上游状态/错误码就盖掉公开投影值；没有时（例如网关自己的
+	// 本地 429 限流）公开值本身就是真相，不许抹成 0/""。
+	if snapshot.rawErrorStatus != 0 || snapshot.rawErrorCode != "" {
+		snapshot.ErrorStatus, snapshot.ErrorCode = snapshot.rawErrorStatus, snapshot.rawErrorCode
+	}
+	return snapshot
+}
+
+// publicRequestState 用**字段白名单**重建普通用户可见的 DTO。
+//
+// 普通用户只该看到：状态、模型、时间、输出 token 计数/首字、公开 request id、统一公开错误码。
+// round、sending、目标渠道/上游模型、attempts、救援轮数、救援关联、原始错误、粘性命中都是
+// 调度事实，**根本不复制**——不是「拼完再清零」：以后往 RequestState 加字段时，默认不外露。
+func publicRequestState(snapshot *RequestState) *RequestState {
+	return &RequestState{
+		ID:                snapshot.ID,
+		RequestID:         snapshot.RequestID,
+		Status:            snapshot.Status,
+		StartedAt:         snapshot.StartedAt,
+		Model:             snapshot.Model,
+		Endpoint:          snapshot.Endpoint,
+		UserID:            snapshot.UserID,
+		APIKeyID:          snapshot.APIKeyID,
+		UserName:          snapshot.UserName,
+		APIKeyName:        snapshot.APIKeyName,
+		RequestUserAgent:  snapshot.RequestUserAgent,
+		ClientLabel:       snapshot.ClientLabel,
+		ErrorStatus:       snapshot.ErrorStatus,
+		ErrorCode:         snapshot.ErrorCode,
+		FinishedAt:        snapshot.FinishedAt,
+		TotalLatency:      snapshot.TotalLatency,
+		ExpiresAt:         snapshot.ExpiresAt,
+		OutputTokens:      snapshot.OutputTokens,
+		OutputTokenSource: snapshot.OutputTokenSource,
+		FirstOutputMs:     snapshot.FirstOutputMs,
+	}
 }
 
 // GetRequestStateSnapshot 获取当前所有请求状态的快照（供 HTTP 轮询接口）。
@@ -470,8 +474,10 @@ func GetRequestStateSnapshot() []*RequestState {
 // GetRequestStateSnapshotForUser returns admin-global state or only the caller's own
 // requests. UserID/APIKeyID 随负载序列化（实时标签的用户/Key 筛选用），归属隔离不变。
 func GetRequestStateSnapshotForUser(userID int, isAdmin bool) []*RequestState {
-	stateMu.RLock()
-	defer stateMu.RUnlock()
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	// 读时校验：过了保留期的终态不再出现在快照里（清扫定时器之外的第二道保证）。
+	pruneFinishedStatesLocked(nowForLiveState())
 
 	snapshot := make([]*RequestState, 0, len(stateRequests))
 	for _, state := range stateRequests {

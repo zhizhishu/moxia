@@ -191,6 +191,7 @@ func VideosHandlerKind(c *gin.Context, mediaKind string) {
 		lastErr          error
 		allAttempts      []model.ChannelAttempt
 		attemptSecrets   []string
+		attemptTerms     []string
 		triedReturnGroup bool
 		// 渠道级硬限流闸门（见 balancer/channel_gate.go）整轮排队状态：gateSkippedCount/
 		// gateSkipReason 汇总被拒事实，gateSkippedChannels 收集被拒渠道（含上限配置）供
@@ -235,6 +236,7 @@ runIterator:
 			}
 		}
 		item.ModelName = wireModelForItem(channel, item)
+		attemptTerms = appendAttemptTerms(attemptTerms, channel, requestModel, item.ModelName)
 		iter.RemapCurrentModel(item.ModelName)
 		availableKeys := channel.GetAvailableChannelKeys()
 		if len(availableKeys) == 0 {
@@ -411,14 +413,11 @@ runIterator:
 			finalErr = routeSelectionErrorFromAttempts(allAttempts)
 		}
 	}
+	publicStatus, publicCode := writeRawOpenAIHTTPError(c, finalErr, clientErrorScope{
+		RequestModel: requestModel, Secrets: attemptSecrets, Terms: attemptTerms, RequestID: formatRelayRequestID(metrics.LogID),
+	}, gateExhausted)
+	metrics.setPublicError(publicStatus, publicCode)
 	metrics.Save(ctx, false, finalErr, allAttempts)
-	status, code, message := relayErrorResponse(finalErr, attemptSecrets...)
-	if gateExhausted {
-		// 头部未提交时才写得出节奏提示；Retry-After 口径与 relay.go 相同（固定 1s）。
-		status, code, message = http.StatusTooManyRequests, channelRateLimitedCode, channelRateLimitedMessage
-		c.Header("Retry-After", strconv.Itoa(channelRateLimitedRetryAfterSeconds))
-	}
-	resp.ErrorWithCode(c, status, code, message)
 }
 
 // VideoPollHandler relays a poll (GET /v1/videos/:id) back to the exact

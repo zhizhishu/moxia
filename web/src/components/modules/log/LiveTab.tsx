@@ -7,7 +7,8 @@
 // 手机上也不会出现「页面滚一下、列表再滚一下」的双滚。
 // 数据与 LiveActivityPanel 同一套（SSE 在途状态 + 救援干预）。筛选选项取当前在途集合里
 // 出现过真实的用户/Key、渠道、模型、端点——文本框让人猜值，下拉直接列实际存在的值。
-// 默认按已耗时倒序（开始最早的在最前），请求结束就从列表移走。
+// 默认按已耗时倒序（开始最早的在最前）；结束的请求不立刻消失，而是在「刚结束」分区里
+// 留服务端给的一小段保留期（relay_live_finished_retention_seconds，30–60s，默认 45）。
 // 手机：状态条一行（计数 / 连接 / 筛选入口带数量角标与清空），筛选收进底部弹层；
 // md 起：筛选格 4 / 12 栏铺开，计数贴在右端，没有弹层入口。
 
@@ -134,20 +135,22 @@ export function LiveTab() {
     // 唯一滚动视口：用 state 收元素，引用在卸载前恒定，虚拟列表拿到的一直是同一个 viewport。
     const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
 
-    const running = useMemo(() => requestStates.filter((state) => state.status === 'running'), [requestStates]);
+    // 在途 + 刚结束都参与筛选：筛选某个渠道/模型时，刚结束的那条也要能落在同一口径里。
+    // 顶部计数仍然只算 running（「在途 N 条」不能把已结束的算进去），且跟随当前筛选。
+    const liveRows = requestStates;
 
-    // 下拉选项来自当前在途集合：用户/Key 合并为一个下拉（u:/k: 前缀区分），其余各一列。
+    // 下拉选项来自当前实时集合：用户/Key 合并为一个下拉（u:/k: 前缀区分），其余各一列。
     // 用户/Key 的选项优先可读名（无名回退 #ID），值仍是 id：过滤逻辑与权限范围不变。
-    const userKeyOptions = useMemo(() => liveUserKeyOptions(running, isAdmin, tLog), [isAdmin, running, tLog]);
-    const channelOptions = useMemo(() => uniq(running.map((s) => s.target_channel)), [running]);
-    const modelOptions = useMemo(() => uniq(running.flatMap((s) => [s.model, s.target_model])), [running]);
+    const userKeyOptions = useMemo(() => liveUserKeyOptions(liveRows, isAdmin, tLog), [isAdmin, liveRows, tLog]);
+    const channelOptions = useMemo(() => uniq(liveRows.map((s) => s.target_channel)), [liveRows]);
+    const modelOptions = useMemo(() => uniq(liveRows.flatMap((s) => [s.model, s.target_model])), [liveRows]);
     // 端点选项：认识的族合并成一项（与后端 <family>_<variant> 口径一致），认不出的保留原始
     // 端点本身——不能因为没登记就让人选不到在途请求。机器族名与在途的真实变体都进搜索池。
     const endpointOptions = useMemo<SearchableSelectOption[]>(() => {
         // 规范次序索引：endpointFilters 已经按 core → media → extended → internal 排好，且 internal 在最后。
         const canonicalOrder = new Map(endpointFilters.map((item, index) => [item.value, index]));
         const variants = new Map<string, Set<string>>();
-        for (const state of running) {
+        for (const state of liveRows) {
             const raw = state.endpoint?.trim();
             if (!raw) continue;
             const key = endpointFilterFamily(raw) ?? raw;
@@ -171,10 +174,10 @@ export function LiveTab() {
                     muted: entry?.group === 'internal' ? true : undefined,
                 };
             });
-    }, [running, tLog]);
+    }, [liveRows, tLog]);
 
     const filtered = useMemo(() => {
-        return running.filter((state) => {
+        return liveRows.filter((state) => {
             if (userKeyFilter) {
                 const [kind, id] = userKeyFilter.split(':');
                 if (kind === 'u' && String(state.user_id ?? '') !== id) return false;
@@ -187,7 +190,7 @@ export function LiveTab() {
             if (endpointFilter && (endpointFilterFamily(state.endpoint) ?? state.endpoint?.trim()) !== endpointFilter) return false;
             return true;
         });
-    }, [running, userKeyFilter, channelFilter, modelFilter, endpointFilter]);
+    }, [liveRows, userKeyFilter, channelFilter, modelFilter, endpointFilter]);
 
     // 默认按已耗时倒序：开始最早（=跑得最久）的排最前。
     const sorted = useMemo(() => {
@@ -217,7 +220,8 @@ export function LiveTab() {
         else if (key === 'model') setModelFilter('');
         else setEndpointFilter('');
     }, []);
-    const inFlightLabel = t('inFlight', { count: sorted.length });
+    const inFlightCount = useMemo(() => sorted.filter((state) => state.status === 'running').length, [sorted]);
+    const inFlightLabel = t('inFlight', { count: inFlightCount });
 
     // 下拉触发器：手机 44px 高、桌面 36px，宽度撑满所在栅格列。管理员 4 个下拉各占 3 栏铺满 12 栏；
     // 普通用户只有 3 个下拉、各占 4 栏，同样铺满。长文案由 SearchableSelect 自己 truncate 收住。

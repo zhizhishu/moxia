@@ -10,7 +10,11 @@ export type AttemptStatus = 'success' | 'failed' | 'circuit_break' | 'skipped' |
  */
 export interface RequestState {
     id: number;
-    status: 'running' | 'success' | 'failed' | 'canceled';
+    // 公开 request id = 本请求持久日志 ID 的字符串形式（与 id 这个进程内控制键刻意分开）：
+    // 用户拿 wire/历史里的 request id 能把它对回实时行。未分配到持久 ID 时不下发。
+    request_id?: string;
+    // blocked = 发上游前的审查拦截（后端会发这个终态；旧联合类型漏了它）。
+    status: 'running' | 'success' | 'failed' | 'blocked' | 'canceled';
     started_at: string;
     user_id?: number;
     api_key_id?: number;
@@ -23,13 +27,30 @@ export interface RequestState {
     rescuable?: boolean;
     model: string;
     endpoint: string;
-    round: number;
+    // round / sending / target_* / attempts / rescue_rounds 都是**调度事实**：
+    // 服务端对普通用户用字段白名单重建 DTO，这些键根本不出现（仍是可选）。
+    round?: number;
     target_channel?: string;
     target_model?: string;
-    sending: boolean;
+    sending?: boolean;
     error?: string;
     finished_at?: string;
+    // 终态的统一公开错误码/状态（普通用户可见的唯一错误线索）：上游类失败 → 503/service_unavailable，
+    // 网关自身限流 → 429/channel_rate_limited。真实上游状态只在管理员日志里。
+    error_status?: number;
+    error_code?: string;
+    // 服务端给的过期时刻（= finished_at + relay_live_finished_retention_seconds）：
+    // 前端只读它，不自己猜 TTL，重连/刷新都不会续期。
+    expires_at?: string;
     total_latency_ms?: number;
+    // 运行中的实时进度（只在内存；与最终计费无关，计费仍以落库 usage 为准）。
+    // output_token_source：''/缺省=未知，estimated=本地估算，upstream_partial=上游流内自报累计。
+    output_tokens?: number;
+    output_token_source?: 'estimated' | 'upstream_partial';
+    // 首个真实业务输出相对开始时刻的毫秒数；心跳不算首字。
+    first_output_ms?: number;
+    // 真实进入的救援派发轮数（管理员视图；普通用户收不到）。
+    rescue_rounds?: number;
     attempts?: {
         round: number;
         channel_name: string;

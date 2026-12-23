@@ -28,6 +28,7 @@ const LIVE_SOURCES = [
     `${LOG_DIR}/LiveTab.tsx`,
     `${LOG_DIR}/LiveActivityPanel.tsx`,
     `${LOG_DIR}/live-state-row.tsx`,
+    `${LOG_DIR}/live-finished-row.tsx`,
     `${LOG_DIR}/live-intervention-row.tsx`,
     `${LOG_DIR}/live-virtual-rows.tsx`,
 ];
@@ -340,6 +341,7 @@ test('live sources: every referenced i18n key exists in all three locales (real 
         'LiveTab.tsx': { t: 'log.liveTab', tLog: 'log', tToolbar: 'toolbar.popover.filter' },
         'LiveActivityPanel.tsx': { t: 'log.live' },
         'live-state-row.tsx': { t: 'log.live', tLog: 'log' },
+        'live-finished-row.tsx': { t: 'log.live' },
         'live-intervention-row.tsx': { t: 'log.live' },
     };
     const referenced = new Set(['log.tabs.live', 'log.tabs.requests', 'log.tabs.tasks']);
@@ -390,16 +392,17 @@ test('live tab: dropdowns come from the live set, count/sorting/high-water contr
     const tab = read(`${LOG_DIR}/LiveTab.tsx`);
     // SSE 常开——实时标签本身就是实时。
     assert.match(tab, /useRequestStateStream\(true\)/);
-    // 只放在途（running）请求；结束的从列表移走。
+    // PR3 起：顶部计数只算在途（running），刚结束的请求留在下方「刚结束」分区，
+    // 由服务端 expires_at（30–60s 保留期）过期——不再「结束即从列表移走」。
     assert.match(tab, /state\.status === 'running'/);
     // 下拉框不是文本框，选项取当前在途集合里出现过的值；原生 <select> 一个都不许剩。
     assert.doesNotMatch(tab, /type="text"/);
     assert.doesNotMatch(tab, /<select\b/);
     assert.equal((tab.match(/<SearchableSelect\b/g) || []).length, 4, '实时筛选必须正好 4 个 SearchableSelect');
-    assert.match(tab, /uniq\(running\.map/);
+    assert.match(tab, /uniq\(liveRows\.map/);
     assert.match(tab, /userKeyOptions/);
     assert.match(tab, /isAdmin && \(/, '用户/Key 下拉仅管理员');
-    assert.match(tab, /inFlight', \{ count: sorted\.length \}\)/, '在途总数');
+    assert.match(tab, /inFlight', \{ count: inFlightCount \}\)/, '在途总数只算 running（终态不进计数）');
     assert.match(tab, /return ta - tb/, '默认按已耗时倒序（开始最早的在最前）');
     assert.match(tab, /fullPage/);
     // 真实端点族/分组/搜索池不变（后端按族前缀匹配，一个字都不能改）。

@@ -9,130 +9,185 @@ import (
 )
 
 // runRescueRetry returns true for an original runIterator jump.
+//
+// 三档（direct / gentle / standard）共用 rescue_scheduler.go 这一个调度器：可恢复失败一律
+// 继续重试，直到成功或救援窗口/总钟用完；单成员（档内只有一条渠道一把 key）也反复重试
+// 同一目标。节奏只由调度器算：名义 500ms 起指数到 8s 封顶 + 有界非负抖动，上游
+// Retry-After 在收到时换算成绝对 not-before 时刻参与取 max（不再有「无熔断才守 floor」的
+// 例外，也不再用 now 把同一段等待重新起算）；Retry-After 落在窗口截止之后就不再派发。
+// 人工救援 preempt 分支的行为保持不变：admin 在实时页点「救援」的人工动作不受自动总闸约束，
+// 自动救援则在开关/预算被关掉后立刻停手（三档统一）。
 func (h *relayHandlerPhases) runRescueRetry(finalErr error, lastErrStr string) bool {
-	{
-		// 救援轮次的固定节奏（见 rescue_retry_pacing.go）：每轮固定 1s，不再按渠道剔除、
-		// 不再指数退避/抖动；整段救援只由「一次救援窗口(=首失败起 min(配置预算,300s))」与
-		// 整次请求总时长上限收口。同渠道可被反复重试（单渠道也能连续救超过 3 次）。
-		for {
-			h.interventionRounds++
-			// 档内专用（显式持有档）的救援节奏：档外一个候选都不许进，所以下一轮打谁、
-			// 什么时候打，只能看档内成员自己的可用时刻（见 plan_rescue_pacing.go）。
-			// 成员都在冷却就睡到最早恢复时刻再试；档内成员全都试过、也没有任何一个在
-			// 冷却 —— 没有可等可试的对象 —— 就按真实上游失败收尾（救援四条第四条：
-			// 窗内等不到就走既有终态），绝不按固定轮次每秒重打同一批：此前正是这一条把
-			// 一次档内失败拖成 250s+ 的连发。人工选渠道的 preempt 分支不受影响。
-			var planWait time.Duration
-			if h.routeResult.PlanMembersOnly {
-				pacing := planRescueNext(h.c.Request.Context(), h.routeResult.Group, h.requestEndpoint, h.internalRequest, h.allAttempts)
-				if !pacing.retry {
-					break
-				}
-				planWait = pacing.wait
+	// 上游 Retry-After 在候选扫描拿到结果时就已换算成绝对 not-before 存进调度器
+	// （noteUpstreamRetryAfter）：这里只读剩余量，切轮/重选组/重入都不再以 now 重新起算。
+	for {
+		now := time.Now()
+		input := rescueScheduleInput{
+			Now:               now,
+			LocalRecovery:     localRecoveryWait(finalErr),
+			ClientGone:        h.originalRequest.Context().Err() != nil,
+			BusinessCommitted: h.req.wroteBusinessData,
+			Unrecoverable:     h.fatalClientErr != nil || !isEligibleForInterventionRescue(finalErr),
+			AdminDisabled:     !h.operatorRescueRequested && !rescueAdminAllowed(intervention.NoBreakerRetryBudget()),
+		}
+		// 档内专用（显式持有档）：档外一个候选都不许进，下一轮打谁只能看档内成员
+		// （见 plan_rescue_pacing.go）。它只报「谁可发/最早何时恢复」，节奏仍由调度器定。
+		if h.routeResult.PlanMembersOnly {
+			pacing := planRescueNext(h.c.Request.Context(), h.routeResult.Group, h.requestEndpoint, h.internalRequest, h.allAttempts)
+			input.PlanMembersOnly = true
+			input.PlanRetryable = pacing.retry
+			input.PlanImmediate = pacing.immediate
+			if pacing.wait > input.LocalRecovery {
+				input.LocalRecovery = pacing.wait
 			}
-			backoff := rescueRoundBackoff(h.interventionRounds, h.sawNoBreakerChannel)
-			backoff = rescueBackoffWithRecoveryWait(backoff, finalErr)
-			// 上游明确要求"多久之后再来"时，这个节奏归它：比它更早重试只会再吃一次
-			// 429/503，把一次短暂限流拖成自己打自己的循环。这里只把等待拉长到上游
-			// 要求的下限；救援窗口仍由 armRescueDeadline 收口——窗口比 Retry-After
-			// 短就照旧按窗口结束，不会凭空续命。floor 与本轮 backoff 取大即清零，
-			// 下一轮重新只认新一轮上游给的节奏。
-			// 普通（有熔断）路由仍遵守上游 Retry-After 下限；无熔断渠道不被 floor 拖慢,
-			// 扫完一轮下一轮就是固定 1s。
-			if !h.sawNoBreakerChannel && h.retryAfterFloor > backoff {
-				backoff = h.retryAfterFloor
-			}
-			// 档内节奏就是档内成员自己的恢复节奏：等到的时刻比固定轮次早（上游给的是更短的
-			// 恢复时间）就按它来，比它晚也按它来——只有「现在就有没试过的成员」的 0 沿用上面
-			// 的固定轮次。
-			if planWait > 0 {
-				backoff = planWait
-			}
-			h.retryAfterFloor = 0
-			// 整次请求的绝对时长上限同样约束救援节奏(与第三道钟共用同一预算，不另算一套)：
-			// 预算用尽就退出循环，剩下的等待绝不越过上限；剩余额度不足一轮退避时按剩余额度等。
-			if remaining, active := h.req.totalBudgetRemaining(); active {
-				if remaining <= 0 {
-					log.Warnf("relay request total timeout (%s) reached during automatic rescue, stopping the retry loop", h.req.totalBudget)
-					break
-				}
-				if backoff > remaining {
-					backoff = remaining
-				}
-			}
-			nextRetry := time.Now().Add(backoff)
-			if h.interventionRegistered {
-				_ = intervention.UpdateStatus(h.pendingInterventionID, intervention.StatusAutoRetrying, h.interventionRounds, &nextRetry)
-			}
+		}
+		if input.PlanImmediate {
+			// 档内还有没试过、现在就能发的成员：立刻换人（档内健康成员接管不多等一轮）。
+			input.LocalRecovery = 0
+		}
+		decision := h.rescueScheduler.next(input)
+		if !decision.Dispatch {
+			log.Infof("automatic rescue stopped model=%s reason=%s rounds=%d", h.requestModel, decision.StopReason, h.rescueScheduler.rounds)
+			break
+		}
+		// 救援确认：确实要等了。对已协商为 SSE 的请求同步提交 200 + request-id + 注释心跳，
+		// 让 Anthropic/OpenAI 客户端在等头超时之前就看到响应头（头一提交，客户端就不会在救援
+		// 中途超时并重复发同一请求）。非流式请求一个字节都不提前写。首拍写失败说明客户端已经
+		// 断开：立刻停止救援（不再等、不再派发），而不是对着死连接空转（A12/B05）。
+		if !h.ensureRescueCommitKeepalive() {
+			h.lastErr = errRescueClientGone
+			log.Infof("rescue first heartbeat write failed endpoint=%s model=%s: stopping rescue", h.requestEndpoint, h.requestModel)
+			return false
+		}
+		// 等待已经覆盖上游 not-before：清掉绝对下限，下一轮不重复支付同一段等待。
+		h.rescueScheduler.clearUpstreamFloor()
+		nextRetry := now.Add(decision.Wait)
+		if h.interventionRegistered {
+			_ = intervention.UpdateStatus(h.pendingInterventionID, intervention.StatusAutoRetrying, h.interventionRounds, &nextRetry)
+		}
 
-			resolution, isPreempted, waitErr := waitRescueRound(h.interventionCtx, h.pendingInterventionID, h.interventionRegistered, backoff)
-			if waitErr != nil {
-				log.Infof("Intervention finished id=%s err=%v", h.pendingInterventionID, waitErr)
+		resolution, isPreempted, waitErr := waitRescueRound(h.interventionCtx, h.pendingInterventionID, h.interventionRegistered, decision.Wait)
+		if waitErr != nil {
+			log.Infof("Intervention finished id=%s err=%v", h.pendingInterventionID, waitErr)
+			break
+		}
+
+		if isPreempted {
+			if resolution.Action == intervention.ActionAbort {
+				// ActionAbort has already canceled the in-flight upstream attempt via
+				// Pending.CancelInternal (delivered by Resolve right after the decision);
+				// surface the terminal failure below. Nothing more to wait for.
 				break
 			}
-
-			if isPreempted {
-				if resolution.Action == intervention.ActionAbort {
-					// ActionAbort has already canceled the in-flight upstream attempt via
-					// Pending.CancelInternal (delivered by Resolve right after the decision);
-					// surface the terminal failure below. Nothing more to wait for.
-					break
-				}
-				h.req.interventionKeyID = resolution.KeyID
-				interventionGroup := singleChannelGroup(resolution, h.requestModel)
-				interventionGroup = enrichGroupForSmartRouting(h.c.Request.Context(), interventionGroup, h.preferStreamRouting)
-				interventionIter := balancer.NewIteratorWithSession(interventionGroup, h.apiKeyID, h.requestModel, "", false)
-				interventionIter.SeedCount(len(h.allAttempts)) // pack-1128 D: 接力迭代器序号连续
-				interventionIter.PrioritizeChannels(nativeProtocolChannelIDs(h.c.Request.Context(), h.inboundType, interventionGroup.Items))
-				h.metrics.debugRoute("manual", interventionGroup, interventionIter, false)
-				if interventionIter.Len() > 0 {
-					// 停止旧心跳协程，避免并发写 gin.Writer
-					if h.stopInterventionKeepalive != nil {
-						h.stopInterventionKeepalive()
-						h.stopInterventionKeepalive = nil
-					}
-					h.group = interventionGroup
-					h.iter = interventionIter
-					h.req.stickyEnabled = false
-					h.triedReturnGroup = false
-					h.base.restore(h.internalRequest, h.requestModel)
-					return true
-				}
-				// If the chosen channel had 0 items, remain in intervention loop
-				continue
-			}
-
-			// Machine-first automatic rescue retry: select fresh route group
-			freshRouteResult, freshStatus, _, freshErr := selectRouteGroup(h.c, h.apiKeyID, h.requestModel, h.anthropicAliases...)
-			if freshErr != nil || freshStatus != 0 {
-				continue
-			}
-			freshGroup := enrichGroupForSmartRouting(h.c.Request.Context(), freshRouteResult.Group, h.preferStreamRouting)
-			// 不再剔除"连续失败"渠道：固定 1s 轮次下同一个渠道可以反复重试，单渠道也能
-			// 连续失败 6 次后成功。循环只由救援窗口 / 总钟预算 / 取消收口。
-			freshSticky := routeStickyEnabled(freshGroup.Mode, h.clientSession.Source)
-			freshIter := balancer.NewIteratorWithSession(freshGroup, h.apiKeyID, h.requestModel, h.clientSessionKey, freshSticky)
-			freshIter.SeedCount(len(h.allAttempts)) // pack-1128 D: 接力迭代器序号连续
-			freshIter.PrioritizeChannels(nativeProtocolChannelIDs(h.c.Request.Context(), h.inboundType, freshGroup.Items))
-			prioritizeResponsesSessionOwner(h.c.Request.Context(), freshIter, h.internalRequest, h.apiKeyID, h.userID)
-			h.metrics.debugRoute("rescue", freshGroup, freshIter, freshSticky)
-			if freshIter.Len() > 0 {
+			h.req.interventionKeyID = resolution.KeyID
+			interventionGroup := singleChannelGroup(resolution, h.requestModel)
+			interventionGroup = enrichGroupForSmartRouting(h.c.Request.Context(), interventionGroup, h.preferStreamRouting)
+			interventionIter := balancer.NewIteratorWithSession(interventionGroup, h.apiKeyID, h.requestModel, "", false)
+			interventionIter.SeedCount(len(h.allAttempts)) // pack-1128 D: 接力迭代器序号连续
+			interventionIter.PrioritizeChannels(nativeProtocolChannelIDs(h.c.Request.Context(), h.inboundType, interventionGroup.Items))
+			h.metrics.debugRoute("manual", interventionGroup, interventionIter, false)
+			if interventionIter.Len() > 0 {
 				// 停止旧心跳协程，避免并发写 gin.Writer
 				if h.stopInterventionKeepalive != nil {
 					h.stopInterventionKeepalive()
 					h.stopInterventionKeepalive = nil
 				}
-				h.group = freshGroup
-				h.iter = freshIter
-				h.routeResult = freshRouteResult
-				h.req.stickyEnabled = freshSticky
-				h.req.interventionKeyID = 0
+				h.group = interventionGroup
+				h.iter = interventionIter
+				h.req.stickyEnabled = false
 				h.triedReturnGroup = false
 				h.base.restore(h.internalRequest, h.requestModel)
-				_ = intervention.UpdateAttempts(h.pendingInterventionID, h.allAttempts, lastErrStr)
+				// 这一轮是否真的发出上游请求由候选扫描决定：迭代器非空不等于派发（A13/C13）。
+				h.rescueDispatchPending = true
 				return true
 			}
+			// If the chosen channel had 0 items, remain in intervention loop
+			continue
+		}
+
+		// 等满窗口的那一档（成员恢复时刻落在窗口之外）：到点就直接收尾，绝不在窗口外
+		// 补发一次。人工 preempt 在上面已经处理完，不受这条约束。
+		if !h.rescueScheduler.dispatchable(time.Now()) {
+			log.Infof("automatic rescue window closed before the next dispatch model=%s rounds=%d", h.requestModel, h.rescueScheduler.rounds)
+			break
+		}
+
+		// Machine-first automatic rescue retry: select fresh route group
+		freshRouteResult, freshStatus, _, freshErr := selectRouteGroup(h.c, h.apiKeyID, h.requestModel, h.anthropicAliases...)
+		if freshErr != nil || freshStatus != 0 {
+			continue
+		}
+		freshGroup := enrichGroupForSmartRouting(h.c.Request.Context(), freshRouteResult.Group, h.preferStreamRouting)
+		// 不再剔除"连续失败"渠道：同一渠道可以反复重试（单渠道也能连续失败多次后成功），
+		// 节奏只由调度器的名义退避收口，绝不按秒重打。
+		freshSticky := routeStickyEnabled(freshGroup.Mode, h.clientSession.Source)
+		freshIter := balancer.NewIteratorWithSession(freshGroup, h.apiKeyID, h.requestModel, h.clientSessionKey, freshSticky)
+		freshIter.SeedCount(len(h.allAttempts)) // pack-1128 D: 接力迭代器序号连续
+		freshIter.PrioritizeChannels(nativeProtocolChannelIDs(h.c.Request.Context(), h.inboundType, freshGroup.Items))
+		prioritizeResponsesSessionOwner(h.c.Request.Context(), freshIter, h.internalRequest, h.apiKeyID, h.userID)
+		h.metrics.debugRoute("rescue", freshGroup, freshIter, freshSticky)
+		if freshIter.Len() > 0 {
+			// 停止旧心跳协程，避免并发写 gin.Writer
+			if h.stopInterventionKeepalive != nil {
+				h.stopInterventionKeepalive()
+				h.stopInterventionKeepalive = nil
+			}
+			h.group = freshGroup
+			h.iter = freshIter
+			h.routeResult = freshRouteResult
+			h.req.stickyEnabled = freshSticky
+			h.req.interventionKeyID = 0
+			h.triedReturnGroup = false
+			h.base.restore(h.internalRequest, h.requestModel)
+			_ = intervention.UpdateAttempts(h.pendingInterventionID, h.allAttempts, lastErrStr)
+			// 同上：迭代器非空只代表「可以试试」，真正派发在候选扫描里记账。
+			h.rescueDispatchPending = true
+			return true
 		}
 	}
 	return false
+}
+
+// ensureRescueCommitKeepalive 在救援确认「确实要等」的那一刻**同步**提交首拍：响应头 +
+// request-id + 一个可忽略的 SSE 注释，随后按 relay_stream_keepalive_interval_seconds 续拍。
+// 返回 false 表示首拍写失败——客户端已断开，调用方必须停止救援。
+//
+// 为什么必须同步：首拍一旦落到协程里，「救援已确认」到「客户端真的收到注释」之间就有窗口，
+// 慢候选/长回退会把这一拍无限推迟，客户端仍可能在等到注释之前超时并重复发同一请求。
+// 只对已协商为流式 SSE 的请求生效：非流式请求的 body 必须是纯 JSON，提前写任何字节都会把
+// 「本来还能如实返回的 503」变成 200 + 脏 body。已在运行时是空操作——同一时刻只允许一条写
+// gin.Writer 的路径，绝不开第二个心跳协程。
+func (h *relayHandlerPhases) ensureRescueCommitKeepalive() bool {
+	if h == nil || h.c == nil || h.req == nil {
+		return true
+	}
+	if !internalRequestPrefersStream(h.req.internalRequest) {
+		return true
+	}
+	if h.stopInterventionKeepalive != nil {
+		return true
+	}
+	if currentStreamKeepaliveInterval() <= 0 {
+		// 管理员关掉了下游心跳：首拍也不写（响应头保持未提交，最终失败还能如实回 503）。
+		return true
+	}
+	if err := writeRescueFirstBeat(h.c, &h.req.precontentHeartbeatCommitted); err != nil {
+		log.Warnf("rescue first heartbeat write failed: %v", err)
+		return false
+	}
+	h.stopInterventionKeepalive = startRescueCommitKeepalive(h.c.Request.Context(), h.c, &h.req.precontentHeartbeatCommitted)
+	return true
+}
+
+// noteRescueDispatch 在救援循环领进来的这一轮**真的发出上游请求**之后记一轮救援：
+// 等待、建迭代器、候选全被本地准入跳过都不计轮（A13/C13）。日志/实时页/干预面板共用
+// 这一个计数，所以只能有一个记账点。
+func (h *relayHandlerPhases) noteRescueDispatch() {
+	if h == nil || !h.rescueDispatchPending {
+		return
+	}
+	h.rescueDispatchPending = false
+	h.rescueScheduler.noteDispatch()
+	h.interventionRounds = h.rescueScheduler.rounds
+	h.requestState.noteRescueRoundStarted()
 }

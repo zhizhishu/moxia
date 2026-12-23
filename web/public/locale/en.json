@@ -656,6 +656,7 @@
       "bodyMode": "Error body mode",
       "publicCode": "Public error code",
       "publicCodePlaceholder": "Code shown to users, e.g. service_busy",
+      "unified": "Unified (503 service unavailable)",
       "redacted": "Redacted upstream",
       "custom": "Custom message",
       "standard": "Moxia standard",
@@ -962,6 +963,10 @@
       "noBreaker": {
         "label": "Automatic recovery duration (seconds)",
         "hint": "Up to 300 seconds. Enter 0 to turn off automatic recovery on all channels."
+      },
+      "liveRetention": {
+        "label": "Live page finished-request retention (seconds)",
+        "hint": "Affects the admin Live tab only: how long a just-finished request stays visible, 30–60 seconds (default 45). Does not change history log retention."
       },
       "reclaim": {
         "label": "Auto-reclaim disk space",
@@ -1300,7 +1305,26 @@
       "collapse": "Collapse live requests",
       "expand": "Expand live requests",
       "collapsedRescue": "Rescue {count}",
-      "collapsedRetrying": "Retrying {count}"
+      "collapsedRetrying": "Retrying {count}",
+      "finishedTitle": "Just finished",
+      "finishedCount": "{count} finished",
+      "outputTokens": "{tokens} output tokens",
+      "outputTokensEstimated": "≈{tokens} output tokens (estimated)",
+      "outputTokensUnknown": "Output tokens unknown",
+      "outputTokensLabel": "Output tokens",
+      "firstOutput": "First token {ms}ms",
+      "firstOutputPending": "Waiting for first token",
+      "firstOutputNotDelivered": "No output delivered",
+      "firstOutputUnrecorded": "First token not recorded",
+      "firstOutputLabel": "First token",
+      "round": "Round {count}",
+      "roundLabel": "Round",
+      "rescueRounds": "{count} rescue rounds",
+      "statusSuccess": "Succeeded",
+      "statusFailed": "Failed",
+      "statusBlocked": "Blocked",
+      "statusCanceled": "Canceled",
+      "statusUnknown": "Finished"
     },
     "autoRefresh": {
       "label": "Auto refresh",

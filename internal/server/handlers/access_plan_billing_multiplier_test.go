@@ -56,8 +56,6 @@ func billingTestProfiles(t *testing.T, env userAdminEnv) map[string]model.Access
 // 4 位小数 = 400，且不留下半个方案。
 func TestAccessPlanCreateMultiplierBodyDistinguishesOmittedFromExplicit(t *testing.T) {
 	env := setupUserAdminEnv(t)
-	// /access-plan/create 会排一次后台渠道同步，等它跑完再关库。
-	t.Cleanup(waitAccessPlanSync)
 
 	post := func(body map[string]any) (int, model.AccessPlan) {
 		t.Helper()
@@ -250,7 +248,6 @@ func TestAccessBillingProfileAndModelRuleEndpointsReturnBadRequest(t *testing.T)
 // 不能等它失败留下半截。
 func TestAccessPlanUpdateRejectsExplicitMultiplierBeforeAnyWrite(t *testing.T) {
 	env := setupUserAdminEnv(t)
-	t.Cleanup(waitAccessPlanSync)
 	baseline := billingTestPlanBySlug(t, env, "vip")
 
 	post := func(multiplier any) int {

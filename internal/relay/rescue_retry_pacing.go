@@ -1,33 +1,16 @@
 package relay
 
 import (
-	"errors"
-	"time"
-
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 )
 
-// Pacing for the automatic-rescue rounds.
+// 救援节奏已经收敛到 rescue_scheduler.go（名义退避 500ms 起、8s 封顶、有界非负抖动，
+// 上游 Retry-After 一律取 max）。这里只剩「回退轮不许重打本次已试过的渠道」这一条
+// 通道集合规则：它属于选路，不属于节奏。
 //
-// The schedule is a fixed one-second round, shared by plain and no-breaker channels. The
-// earlier build grew the wait exponentially with jitter and dropped a channel after three
-// consecutive failures; that is gone. Rescue is instead bounded by exactly two clocks: the
-// ONE automatic-recovery window (= first rescuable failure, min(configured budget, 300s))
-// and the whole-request ceiling. Within that window the same channel may be retried again
-// and again — a single channel can fail six times and still be rescued on the seventh.
-const (
-	// rescueRoundInterval is the fixed wait before every automatic-rescue round.
-	rescueRoundInterval = time.Second
-)
-
-// rescueRoundBackoff is the wait before automatic-rescue round `round` (1-based). It is
-// always rescueRoundInterval; the arguments are kept for call-site compatibility only (the
-// round number and whether a no-breaker channel was seen no longer change the pace).
-func rescueRoundBackoff(round int, noBreakerChannelSeen bool) time.Duration {
-	_ = round
-	_ = noBreakerChannelSeen
-	return rescueRoundInterval
-}
+// 历史包袱：本文件原来的 rescueRoundInterval / rescueRoundBackoff（固定 1s）和
+// rescueBackoffWithRecoveryWait（拿本地错误覆盖 backoff）都是第二套节奏，已经删除——
+// 同一份等待只允许有一个算法。
 
 // excludeAttemptedChannels drops the channels this request already dispatched to. The
 // access-route pool fallback is a SECOND pass over another candidate set, and it used to
@@ -57,17 +40,4 @@ func excludeAttemptedChannels(group dbmodel.Group, attempts []dbmodel.ChannelAtt
 	}
 	group.Items = kept
 	return group, len(kept) > 0
-}
-
-// rescueBackoffWithRecoveryWait implements the 2026-11-28 all-candidates-cooling
-// rule: when route selection already knows the earliest cooldown/half-open
-// recovery time, the rescue loop sleeps until that time instead of polling the
-// same closed breaker once a second. The rescue deadline and client cancellation
-// still bound the wait; this helper only chooses the per-round sleep length.
-func rescueBackoffWithRecoveryWait(backoff time.Duration, err error) time.Duration {
-	var localErr *localRelayError
-	if errors.As(err, &localErr) && localErr != nil && localErr.retryAfter > backoff {
-		return localErr.retryAfter
-	}
-	return backoff
 }

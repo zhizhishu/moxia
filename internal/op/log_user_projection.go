@@ -16,8 +16,14 @@ func relayLogUserProjection(scope *model.RelayLogScope) bool {
 func RelayLogExportSummary(row model.RelayLog, userProjection bool) model.RelayLogUserSummary {
 	summary := RelayLogUserSummary(row)
 	if !userProjection {
+		// 管理员轻量导出仍拿全部真相：RelayLogUserSummary 已经按普通用户口径把
+		// error_status/error_code/total_attempts/route_sticky_hit 降级过，这里改回原值。
 		summary.ActualModelName = row.ActualModelName
 		summary.BillingModel = row.BillingModel
+		summary.ErrorStatus = row.ErrorStatus
+		summary.ErrorCode = row.ErrorCode
+		summary.TotalAttempts = row.TotalAttempts
+		summary.RouteStickyHit = row.RouteStickyHit
 	}
 	return summary
 }
@@ -30,11 +36,17 @@ func relayLogUserSearchProjection(row model.RelayLog) model.RelayLog {
 	row.ChannelName = ""
 	row.UserName = ""
 	row.Error = ""
+	// 错误码/状态不能用原值参与用户侧关键词匹配：否则用搜索就能探测出真实
+	// error_code（命不命中即真假），等于绕过了统一公开值的投影。
+	row.ErrorCode = ""
+	row.ErrorStatus = 0
 	return row
 }
 
 func relayLogUserSearchCond(trimmed string) (string, []any) {
-	columns := []string{"request_api_key_name", "request_model_name", "request_endpoint", "request_path", "session_key", "error_code", "request_user_agent"}
+	// error_code 故意不在列：普通用户能搜 error_code 就等于能用「命中与否」
+	// 探测真实上游错误码，统一公开值的投影就形同虚设。
+	columns := []string{"request_api_key_name", "request_model_name", "request_endpoint", "request_path", "session_key", "request_user_agent"}
 	conditions := make([]string, 0, len(columns)+1)
 	args := make([]any, 0, len(columns)+1)
 	if id, err := strconv.ParseInt(trimmed, 10, 64); err == nil && id > 0 {

@@ -133,15 +133,20 @@ func TestHandlerInterceptsEmptyClientRequestsWithoutStats(t *testing.T) {
 			}
 			var gotCode, gotMsg string
 			if errObj, ok := rawBody["error"].(map[string]any); ok {
-				// OpenAI error envelope {"error":{"message":..,"code":..}} (used for responses inbound)
+				// OpenAI error envelope {"error":{"message":..,"code":..}}（responses/chat 入站）
+				// 或 Anthropic 原生信封 {"type":"error","error":{"type",…,"message"}}：
+				// 后者没有 code 字段（协议就没有），类目落在 error.type 上。
 				if c, ok := errObj["code"].(string); ok {
+					gotCode = c
+				}
+				if c, ok := errObj["type"].(string); ok && gotCode == "" {
 					gotCode = c
 				}
 				if m, ok := errObj["message"].(string); ok {
 					gotMsg = m
 				}
 			} else {
-				// Octopus-internal ResponseStruct {code, error_code, message} (used for chat/anthropic/gemini)
+				// 网关内部 ResponseStruct {code, error_code, message}（gemini / embedding 等）
 				if c, ok := rawBody["error_code"].(string); ok {
 					gotCode = c
 				}
@@ -149,8 +154,14 @@ func TestHandlerInterceptsEmptyClientRequestsWithoutStats(t *testing.T) {
 					gotMsg = m
 				}
 			}
-			if gotCode != clientEmptyRequestCode {
-				t.Fatalf("expected %s, got %q body %s", clientEmptyRequestCode, gotCode, rec.Body.String())
+			wantCode := clientEmptyRequestCode
+			if tt.inboundType == inbound.InboundTypeAnthropic {
+				// Anthropic 协议只有 error.type，没有自定义 code；真实 code 仍落在管理员日志
+				// （下面的 got.ErrorCode 断言）与统计里。
+				wantCode = "invalid_request_error"
+			}
+			if gotCode != wantCode {
+				t.Fatalf("expected %s, got %q body %s", wantCode, gotCode, rec.Body.String())
 			}
 			if !strings.Contains(strings.ToLower(gotMsg), "empty request") {
 				t.Fatalf("expected empty request message, got %q", gotMsg)

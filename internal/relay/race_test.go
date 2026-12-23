@@ -127,32 +127,46 @@ func TestPrepareRacerAttemptDoesNotMutateParentRequest(t *testing.T) {
 }
 
 func TestChannelRaceFast200WinsAfter429(t *testing.T) {
+	// Only an upstream arrival proves that the loser was actually dispatched.
+	// The deadline fails a broken fixture; it never releases the winning response.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	slowArrived, rateLimitedReplied := make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
 		switch request.Header.Get("Authorization") {
 		case "Bearer rate-limited":
 			responseWriter.Header().Set("Content-Type", "application/json")
 			responseWriter.WriteHeader(http.StatusTooManyRequests)
 			_, _ = responseWriter.Write([]byte(`{"error":{"message":"busy"}}`))
+			if err := http.NewResponseController(responseWriter).Flush(); err != nil {
+				t.Errorf("flush upstream 429: %v", err)
+				return
+			}
+			close(rateLimitedReplied)
 		case "Bearer healthy":
+			for _, ready := range []<-chan struct{}{rateLimitedReplied, slowArrived} {
+				select {
+				case <-ready:
+				case <-ctx.Done():
+					return
+				}
+			}
 			responseWriter.Header().Set("Content-Type", "application/json")
 			_, _ = responseWriter.Write([]byte(`{"id":"race-win","choices":[{"message":{"role":"assistant","content":"recovered"},"finish_reason":"stop"}]}`))
 		case "Bearer slow":
+			close(slowArrived)
 			select {
 			case <-request.Context().Done():
-				// Deterministic flake reproducer: the real flake only shows under load,
-				// where the cancel -> sendRequest-return chain exceeds the 250ms drain
-				// budget. This sleep widens that window on an idle machine.
-				time.Sleep(300 * time.Millisecond)
-			case <-time.After(2 * time.Second):
-				responseWriter.WriteHeader(http.StatusGatewayTimeout)
+			case <-ctx.Done():
 			}
 		default:
 			responseWriter.WriteHeader(http.StatusUnauthorized)
 		}
 	}))
 	defer server.Close()
+	defer cancel()
 
 	recorder, request, channel := setupRaceTestRequest(t, server.URL)
+	request.c.Request = request.c.Request.WithContext(ctx)
 	channel.RaceKeyConcurrency = 3
 	keys := []dbmodel.ChannelKey{
 		{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "rate-limited"},
@@ -169,6 +183,9 @@ func TestChannelRaceFast200WinsAfter429(t *testing.T) {
 		"",
 		0,
 	)
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("race fixture hit its deadline: %v", err)
+	}
 	if !result.Success {
 		t.Fatalf("race failed: %v", result.Err)
 	}
@@ -224,6 +241,11 @@ func TestChannelRaceHedgeSkipsSecondKeyAfterFastWinner(t *testing.T) {
 	if secondKeyHits.Load() != 0 {
 		t.Fatalf("delayed hedge launched after winner: hits=%d", secondKeyHits.Load())
 	}
+	for _, attempt := range request.iter.Attempts() {
+		if attempt.ChannelKeyID == 2 {
+			t.Fatalf("undispatched hedge appeared in attempts: %#v", attempt)
+		}
+	}
 }
 
 // The parent snapshot must be a true value snapshot: later mutations of the parent (the
@@ -240,7 +262,7 @@ func TestCopyRelayRequestForRacerSnapshotIsIndependent(t *testing.T) {
 			PromptSnapshot: promptOverrideSnapshot{Mode: dbmodel.PromptOverrideModeAppendSystem},
 		},
 	}
-	parent.suppressPreContentKeepalive.Store(true)
+	parent.precontentHeartbeatCommitted.Store(true)
 
 	snapshot := copyRelayRequestForRacer(parent, &transformerModel.InternalLLMRequest{Model: "gpt-4o"})
 	if snapshot == nil {
@@ -255,11 +277,11 @@ func TestCopyRelayRequestForRacerSnapshotIsIndependent(t *testing.T) {
 	}
 
 	// Atomic flag: copied by value at snapshot time, not shared.
-	if !snapshot.suppressPreContentKeepalive.Load() {
-		t.Fatal("atomic suppress flag must be copied at snapshot time")
+	if !snapshot.precontentHeartbeatCommitted.Load() {
+		t.Fatal("atomic heartbeat-commit flag must be copied at snapshot time")
 	}
-	parent.suppressPreContentKeepalive.Store(false)
-	if !snapshot.suppressPreContentKeepalive.Load() {
+	parent.precontentHeartbeatCommitted.Store(false)
+	if !snapshot.precontentHeartbeatCommitted.Load() {
 		t.Fatal("snapshot atomic flag must not follow later parent stores")
 	}
 

@@ -282,6 +282,7 @@ func TestPolicyReplayOnlyStructuredUpstreamDenials(t *testing.T) {
 		status  int
 		body    string
 		blocked bool
+		unified bool
 	}{
 		{
 			name:    "structured cyber policy",
@@ -298,6 +299,13 @@ func TestPolicyReplayOnlyStructuredUpstreamDenials(t *testing.T) {
 			blocked: true,
 		},
 		{
+			name:    "structured 403 content policy denial",
+			marker:  "CASE-POLICY-403",
+			status:  http.StatusForbidden,
+			body:    `{"error":{"code":"content_policy_violation","message":"refused"}}`,
+			blocked: true,
+		},
+		{
 			name:    "generic invalid_request_error is not a policy code",
 			marker:  "CASE-INVALID",
 			status:  http.StatusBadRequest,
@@ -310,6 +318,7 @@ func TestPolicyReplayOnlyStructuredUpstreamDenials(t *testing.T) {
 			status:  http.StatusForbidden,
 			body:    `forbidden`,
 			blocked: false,
+			unified: true,
 		},
 		{
 			name:    "plain 429 rate limit",
@@ -317,6 +326,7 @@ func TestPolicyReplayOnlyStructuredUpstreamDenials(t *testing.T) {
 			status:  http.StatusTooManyRequests,
 			body:    `{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"slow down"}}`,
 			blocked: false,
+			unified: true,
 		},
 		{
 			name:    "policy word only inside the message text",
@@ -350,15 +360,22 @@ func TestPolicyReplayOnlyStructuredUpstreamDenials(t *testing.T) {
 
 			send := func(label string, wantStatus int, wantCalls int32) {
 				t.Helper()
-				sendPolicyReplayChat(t, channel.ID, key.ID, user.ID, body, label, wantStatus, wantCalls, calls)
+				rec := sendPolicyReplayChat(t, channel.ID, key.ID, user.ID, body, label, wantStatus, wantCalls, calls)
+				if wantStatus == http.StatusServiceUnavailable {
+					requireUnifiedOpenAIWire(t, rec.Code, rec.Header(), rec.Body.Bytes())
+				}
 			}
 
-			send("first attempt", testCase.status, 1)
+			publicStatus := testCase.status
+			if testCase.unified {
+				publicStatus = http.StatusServiceUnavailable
+			}
+			send("first attempt", publicStatus, 1)
 			if testCase.blocked {
 				send("replay is blocked locally", http.StatusForbidden, 0)
 				return
 			}
-			send("replay still reaches upstream", testCase.status, 1)
+			send("replay still reaches upstream", publicStatus, 1)
 			// 真的没有落表：按同一份正文查一次短期表。
 			digest, ok := requestaudit.PolicyReplayDigest("application/json", []byte(body))
 			if !ok {

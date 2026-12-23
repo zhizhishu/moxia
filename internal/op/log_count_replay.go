@@ -84,7 +84,7 @@ func RelayLogSeverityCounts(ctx context.Context, startTime, endTime *int, scope 
 		// idx_relay_logs_time_severity 做覆盖扫描（见 EXPLAIN 测试）。钉死这条
 		// 索引会让「搜索 id IN (...)」的计数也被迫按时间扫一遍。
 		// fast / hybrid 下每个 CASE 的 WHEN 互斥且并集为全集，SUM 即 total。
-		sel, args := relayLogSeverityCountSelect(mode)
+		sel, args := relayLogSeverityCountSelectForScope(mode, scope)
 		var row struct {
 			Total        int64
 			SuccessError int64
@@ -106,7 +106,8 @@ func RelayLogSeverityCounts(ctx context.Context, startTime, endTime *int, scope 
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
 
-	var counts model.RelayLogSeverityCounts
+	counts := model.RelayLogSeverityCounts{}
+	userProjection := scope != nil && scope.UserProjection
 	for _, relayLog := range relayLogCache {
 		if !relayLogMatchScope(relayLog, scope) {
 			continue
@@ -115,7 +116,13 @@ func RelayLogSeverityCounts(ctx context.Context, startTime, endTime *int, scope 
 			continue
 		}
 		counts.Total++
-		switch relayLogSeverityValue(relayLog) {
+		// 普通用户的公开口径没有 warn（见 model.ClassifyRelayLogPublicSeverity）：
+		// 重试后成功算 success，否则“筛到 warn”就成了重试次数的侧信道。
+		bucket := relayLogSeverityValue(relayLog)
+		if userProjection {
+			bucket = relayLogPublicSeverityValue(relayLog)
+		}
+		switch bucket {
 		case "success":
 			counts.Success++
 		case "warn":

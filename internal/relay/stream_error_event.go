@@ -80,12 +80,12 @@ func writeResponsesFailedSSE(c *gin.Context, requestModel string, code string, m
 	})
 	if err != nil {
 		_ = c.Error(err)
-		return true
+		return false
 	}
 
 	if _, err := fmt.Fprintf(c.Writer, "event: response.failed\ndata: %s\n\ndata: [DONE]\n\n", payload); err != nil {
 		_ = c.Error(err)
-		return true
+		return false
 	}
 	flusher.Flush()
 	return true
@@ -114,12 +114,12 @@ func writeAnthropicErrorSSE(c *gin.Context, errorType string, message string) bo
 	payload, err := json.Marshal(body)
 	if err != nil {
 		_ = c.Error(err)
-		return true
+		return false
 	}
 
 	if _, err := fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", payload); err != nil {
 		_ = c.Error(err)
-		return true
+		return false
 	}
 	flusher.Flush()
 	return true
@@ -158,11 +158,55 @@ func writeChatErrorSSE(c *gin.Context, code string, message string, typ ...strin
 	payload, err := json.Marshal(body)
 	if err != nil {
 		_ = c.Error(err)
-		return true
+		return false
 	}
 	if _, err := fmt.Fprintf(c.Writer, "data: %s\n\ndata: [DONE]\n\n", payload); err != nil {
 		_ = c.Error(err)
-		return true
+		return false
+	}
+	flusher.Flush()
+	return true
+}
+
+// geminiStreamErrorBody 是 Gemini 原生协议的错误形状：{"error":{"code":…,"status":…,"message":…}}。
+// 上游 Gemini 自己在 200 流里报错就是这个形状（见 sniffGeminiStreamError），所以下游在已提交的
+// 流里只能写同一种形状——写成 Chat 的 {"error":{"type":…}} 属于错协议（B06）。
+type geminiStreamErrorBody struct {
+	Error struct {
+		Code    int    `json:"code"`
+		Status  string `json:"status"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// writeGeminiErrorSSE 在已提交的 Gemini 原生流里写一条原生错误帧（data: {...}，与入站适配器
+// 逐帧写出的一致），不写 Chat 信封、不写 [DONE]（Gemini 没有这个终止符）。
+func writeGeminiErrorSSE(c *gin.Context, status int, message string) bool {
+	if c == nil || c.Writer == nil {
+		return false
+	}
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		return false
+	}
+	body := geminiStreamErrorBody{}
+	body.Error.Code = status
+	body.Error.Status = "UNAVAILABLE"
+	if status == http.StatusTooManyRequests {
+		body.Error.Status = "RESOURCE_EXHAUSTED"
+	}
+	body.Error.Message = strings.TrimSpace(message)
+	if body.Error.Message == "" {
+		body.Error.Message = "upstream stream failed"
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		_ = c.Error(err)
+		return false
+	}
+	if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", payload); err != nil {
+		_ = c.Error(err)
+		return false
 	}
 	flusher.Flush()
 	return true
@@ -327,15 +371,34 @@ func flushCommittedRestoreTail(ra *relayAttempt) bool {
 // OpenAI-protocol inbound. Chat / Anthropic inbound keep their existing octopus-internal
 // / Anthropic error shapes; only the responses inbound changes here.
 //
+// /v1/messages 也一样：Anthropic SDK 只认 {"type":"error","error":{"type",…,"message"}}，
+// 网关自己的 {code,error_code,message} 在它眼里就是 unknown error——把一次可重试的 503
+// 读成"看不懂的失败"。这是协议 bug 修复，与错误体档位无关。
+// OpenAI Chat 在统一档位下同样要发标准 OpenAI 信封（server_error + service_unavailable），
+// 旧档位保持原有网关信封一字不改。
+//
 // This is the pre-stream (no SSE prelude committed) branch counterpart of the post-stream
 // switch in relay.go (writeResponsesFailedSSE / writeChatErrorSSE / writeAnthropicErrorSSE):
 // here c.Writer.Written() is false and we deliver the error as a normal JSON HTTP response.
 // Once any meaningful bytes are flushed (heartbeats or prelude), the post-stream switch
 // takes over and writes the error in-band on the SSE stream.
 func writeRelayErrorPreStream(c *gin.Context, inboundType inbound.InboundType, httpStatus int, errType string, errCode string, message string) {
+	unified := unifiedPublicErrors()
 	switch inboundType {
 	case inbound.InboundTypeOpenAIResponse:
 		resp.OpenAIError(c, httpStatus, errType, errCode, message)
+	case inbound.InboundTypeAnthropic:
+		writeAnthropicErrorJSON(c, httpStatus, anthropicErrorTypeFor(httpStatus, errType), message)
+	case inbound.InboundTypeOpenAIChat:
+		if unified {
+			resp.OpenAIError(c, httpStatus, errType, errCode, message)
+			return
+		}
+		if errCode == "" {
+			resp.Error(c, httpStatus, message)
+		} else {
+			resp.ErrorWithCode(c, httpStatus, errCode, message)
+		}
 	default:
 		if errCode == "" {
 			resp.Error(c, httpStatus, message)

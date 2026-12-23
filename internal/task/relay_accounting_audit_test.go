@@ -35,7 +35,7 @@ func TestRelayAccountingAudit(t *testing.T) {
 		input, output, cached         int64
 	}{
 		{"success", chatPath, auditChatBody, auditChatResponse, 200, 1, 0.00235, 11, 7, 3},
-		{"failure", chatPath, auditChatBody, "", 502, 1, 0, 0, 0, 0},
+		{"failure", chatPath, auditChatBody, "", http.StatusServiceUnavailable, 1, 0, 0, 0, 0},
 		{"rescue", chatPath, auditChatBody, auditChatResponse, 200, 2, 0.00235, 11, 7, 3},
 		{"race", chatPath, auditChatBody, auditChatResponse, 200, 2, 0.00235, 11, 7, 3},
 		{"image", imagePath, `"prompt":"cat"`, auditImageResponse, 200, 1, 0.25, 11, 7, 0},
@@ -54,7 +54,17 @@ func TestRelayAccountingAudit(t *testing.T) {
 			t.Cleanup(middleware.ResetRequestLimits)
 			auditMust(t, op.RelayLogClear(ctx, nil))
 			auditMust(t, op.SettingSetString(model.SettingKeyRelayLogKeepEnabled, "true"))
-			auditMust(t, op.SettingSetString(model.SettingKeyRelayInterventionEnabled, "false"))
+			// failure 审计单次上游失败的计费；rescue 则必须实际重派并统计两次尝试。
+			previousRescue, err := op.SettingGetString(model.SettingKeyRelayInterventionEnabled)
+			auditMust(t, err)
+			t.Cleanup(func() {
+				auditMust(t, op.SettingSetString(model.SettingKeyRelayInterventionEnabled, previousRescue))
+			})
+			rescue := "true"
+			if scenario.name == "failure" {
+				rescue = "false"
+			}
+			auditMust(t, op.SettingSetString(model.SettingKeyRelayInterventionEnabled, rescue))
 			auditMust(t, op.SettingSetString(model.SettingKeyRelayNoBreakerRetryBudgetSec, "5"))
 			auditMust(t, op.SettingSetString(model.SettingKeyAsyncImageEnabled, "true"))
 			auditMust(t, op.SettingSetString(model.SettingKeyStatsTimezone, "UTC"))
@@ -273,6 +283,18 @@ func TestRelayAccountingAudit(t *testing.T) {
 			}
 			if scenario.name == "failure" {
 				want.RequestSuccess, want.RequestFailed = 0, 1
+				id := fmt.Sprint(entry.ID)
+				if entry.ID <= 0 || rec.Header().Get("X-Request-ID") != id {
+					t.Errorf("public request id=%q, want persisted log id %s", rec.Header().Get("X-Request-ID"), id)
+				}
+				var payload struct {
+					Error struct{ Type, Code, Message string }
+				}
+				auditMust(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+				wantMessage := "Service temporarily unavailable, please retry later. (request id: " + id + ")"
+				if payload.Error.Type != "server_error" || payload.Error.Code != "service_unavailable" || payload.Error.Message != wantMessage {
+					t.Errorf("wrong public failure for request %s: %s", id, rec.Body)
+				}
 			}
 			if entry.AccessPlanID != plan.ID {
 				t.Errorf("relay log plan=%d, want authorized plan %d", entry.AccessPlanID, plan.ID)

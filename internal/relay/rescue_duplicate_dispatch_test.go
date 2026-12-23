@@ -36,17 +36,17 @@ import (
 func newRouteFallbackChannel(t *testing.T, ctx context.Context, upstreamURL, name, requestModel, upstreamModel string) dbmodel.Channel {
 	t.Helper()
 	channel := dbmodel.Channel{
-		Name:   name,
-		Type:   outbound.OutboundTypeOpenAIChat,
+		Name:    name,
+		Type:    outbound.OutboundTypeOpenAIChat,
 		Enabled: true,
 		// The live shape: a no-breaker channel and the rescue switch on, which is what makes
 		// the automatic rescue loop (the paced retry path) actually run.
 		DisableCircuitBreaker: true,
-		Model:        upstreamModel,
-		ModelMapping: map[string]string{requestModel: upstreamModel},
-		Priority:     1,
-		BaseUrls:     []dbmodel.BaseUrl{{URL: upstreamURL}},
-		Keys:         []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "route-key"}},
+		Model:                 upstreamModel,
+		ModelMapping:          map[string]string{requestModel: upstreamModel},
+		Priority:              1,
+		BaseUrls:              []dbmodel.BaseUrl{{URL: upstreamURL}},
+		Keys:                  []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "route-key"}},
 	}
 	if err := op.ChannelCreate(&channel, ctx); err != nil {
 		t.Fatalf("create channel %s: %v", name, err)
@@ -166,9 +166,10 @@ func TestRouteFallbackDoesNotReDispatchAChannelThatJustFailed(t *testing.T) {
 		}
 	}
 	// The pool fallback finds no untried channel, so the count is the paced round count in the
-	// rescue window — not double it.
-	if len(measured) > 3 {
-		t.Fatalf("expected at most 3 paced attempts in 2.5s, got %d upstream requests", len(measured))
+	// rescue window — not double it. 2026-12（A07）: 窗口内还剩 ≥500ms 时允许一次收紧到 D-200ms 的
+	// 最后一次机会，所以 2.5s 窗口合法会发 4 次（0 / 0.5 / 1.5 / 2.3s），但绝不允许更多。
+	if len(measured) > 4 {
+		t.Fatalf("expected at most 4 paced attempts in 2.5s (incl. the tightened final one), got %d upstream requests", len(measured))
 	}
 	if rec.Code == http.StatusOK && !strings.Contains(rec.Body.String(), "error") {
 		t.Fatalf("an always-529 channel must not be reported as success, got %d body %s", rec.Code, rec.Body.String())

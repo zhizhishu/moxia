@@ -1343,11 +1343,13 @@ data: {"type":"message_start","message":{"id":"msg_timeout","type":"message","ro
 	// disabled here, the data-interval timeout surfaces as a clean HTTP 504 (which is
 	// retryable and would fail over to another channel) instead of a committed but
 	// dead SSE stream. The buffered opener must NOT leak into the body.
-	if rec.Code != http.StatusGatewayTimeout {
-		t.Fatalf("expected 504 gateway timeout for silent-after-opener upstream, got %d body %s", rec.Code, rec.Body.String())
+	// 统一对外报错（默认档）+ Anthropic 原生信封：上游无数据超时是上游类失败，客户端看到
+	// 503 + event/body 里的 overloaded_error；真实原因留在管理员日志的 error_code 里。
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for silent-after-opener upstream, got %d body %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "moxia_upstream_stream_timeout") {
-		t.Fatalf("expected stream-timeout error code, got %s", rec.Body.String())
+	if body := rec.Body.String(); !strings.Contains(body, `"type":"error"`) || !strings.Contains(body, "overloaded_error") {
+		t.Fatalf("expected an Anthropic overloaded_error envelope, got %s", body)
 	}
 	if strings.Contains(rec.Body.String(), "message_start") {
 		t.Fatalf("deferred-commit opener must not leak before content, got %s", rec.Body.String())

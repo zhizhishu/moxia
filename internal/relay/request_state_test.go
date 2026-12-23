@@ -11,8 +11,13 @@ func resetRequestStateForTest() {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	stateRequests = make(map[uint64]*RequestState)
-	stateWatchers = make(map[chan *RequestState]struct{})
+	for sub := range stateWatchers {
+		sub.unregisterLocked()
+	}
+	stateWatchers = make(map[*stateSubscription]struct{})
 	finishedQueue = nil
+	stopFinishedSweepLocked()
+	liveFinishedRetentionSec.Store(0)
 	stateIDSeq.Store(0)
 }
 
@@ -56,12 +61,12 @@ func TestRequestStatePublishesRunningRoundImmediately(t *testing.T) {
 	defer UnsubscribeRequestState(updates)
 
 	state := newRequestState("model-a", "responses", 11, 101)
-	initial := <-updates
+	initial := waitFrame(t, updates)
 	if initial.ID != state.ID || initial.Status != "running" {
 		t.Fatalf("initial update = %+v, want running request %d", initial, state.ID)
 	}
 	state.startRound("channel-1", "mapped-model")
-	round := <-updates
+	round := waitFrame(t, updates)
 	if !round.Sending || round.Round != 1 || round.TargetChannel != "channel-1" {
 		t.Fatalf("round update = %+v, want channel-1 sending round 1", round)
 	}
@@ -79,7 +84,7 @@ func TestRequestStatePublishedRunningCarriesOwnerNamesBeforeBroadcast(t *testing
 	defer UnsubscribeRequestState(updates)
 
 	state := newRequestStateWithNames("model-a", "responses", 11, 101, requestOwnerNames{User: "alice", APIKey: "prod-key"}, nil)
-	initial := <-updates
+	initial := waitFrame(t, updates)
 	if initial.ID != state.ID || initial.Status != "running" {
 		t.Fatalf("initial update = %+v, want running request %d", initial, state.ID)
 	}
@@ -187,7 +192,7 @@ func TestRequestStateFirstPublishedCarriesClientIdentity(t *testing.T) {
 	state := newRequestStateWithNames("model-a", "responses", 11, 101, requestOwnerNames{
 		User: "alice", APIKey: "prod-key", UserAgent: "claude-cli/2.1.12",
 	}, nil)
-	initial := <-updates
+	initial := waitFrame(t, updates)
 	if initial.ID != state.ID || initial.Status != "running" {
 		t.Fatalf("first update = %+v, want running request %d", initial, state.ID)
 	}

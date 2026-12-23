@@ -7,12 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/utils/log"
-	"github.com/gin-gonic/gin"
 )
 
 // 选路在"还没有尝试任何渠道"之前就失败的原因。
@@ -99,6 +99,9 @@ func buildPreUpstreamRelayLog(ctx context.Context, c *gin.Context, inboundType i
 	}
 
 	relayLog := dbmodel.RelayLog{
+		// 与 handler 入口预分配的持久日志 ID 同一个值：错误响应里的 request id 因此
+		// 能直接查到这条行（上游未触达的本地拒绝也一致）。
+		ID:                 relayRequestLogID(c),
 		UserID:             c.GetInt("user_id"),
 		APIKeyID:           c.GetInt("api_key_id"),
 		RequestIP:          c.GetString("request_ip"),

@@ -144,15 +144,13 @@ func TestRequestLimitUsesRelayTerminalState(t *testing.T) {
 			// 救援成功：首发 500，救援轮打同一渠道成功 —— 最终只结一次成功。
 			//
 			// 救援的前置条件必须真的成立，否则这条用例测的就不是「救援成功」：setupRelayErrorDB
-			// 关掉了 relay_intervention_enabled（普通用例要快速失败），此时 relay 的
-			// autoRescue = rescuable && (intervention.Enabled() || sawNoBreakerChannel) && 预算 > 0
-			// 只有「无熔断渠道」（channel.DisableCircuitBreaker）这一条路可走，而
-			// relay_no_breaker_retry_budget_seconds 这份预算也只对无熔断渠道生效。渠道不带这个
-			// 标记时，首发 500 之后一个候选都不剩、救援窗口压根没开，收尾就是上游那个 500 的公开
-			// 包装（502 service_busy），跟成功位结算毫无关系 —— 这条用例曾经这样红过。
+			// 关掉了 relay_intervention_enabled（普通用例要快速失败），而三档统一的救援总闸
+			// 就是这条开关 + 预算——无熔断渠道不再有「开关关了仍自救」的特例。所以这里显式
+			// 打开自动救援，保留「首发失败 + 救援轮打同一渠道」这条语义。
 			name:        "rescue_success",
 			wantSuccess: true,
 			run: func(t *testing.T, ctx context.Context, key dbmodel.APIKey) {
+				enableAutomaticRescue(t)
 				setIdleSetting(t, dbmodel.SettingKeyRelayNoBreakerRetryBudgetSec, "10")
 				upstream, hits := newFirstTokenUpstream(t, func(w http.ResponseWriter, _ *http.Request, hit int32) {
 					if hit == 1 {

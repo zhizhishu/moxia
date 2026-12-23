@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/client"
 	"github.com/zhizhishu/moxia/internal/helper"
+	resp "github.com/zhizhishu/moxia/internal/httperror"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/relay/bodycache"
@@ -270,6 +271,29 @@ func rawProtocolAttemptWithGate(
 	}
 	u, w, err := proxyNonStream(c, respUp)
 	return respUp.StatusCode, w, u, upstreamCT, "", err
+}
+
+// The provider replied, but its body could not be safely delivered. This is an
+// upstream failure, not bad client input. Never retry after this terminal decision.
+func writeRawIdentityFailure(c *gin.Context, m *rawProtocolRelayMetrics) {
+	code, message := "upstream_error", "invalid upstream response"
+	if unifiedPublicErrors() {
+		id := formatRelayRequestID(m.LogID)
+		status, typ, publicCode, publicMessage := publicFailureProjection(id)
+		m.setPublicError(status, publicCode)
+		if !c.Writer.Written() {
+			writePublicRequestIDHeader(c, id)
+			resp.OpenAIError(c, status, typ, publicCode, publicMessage)
+			return
+		}
+		code, message = publicCode, publicMessage
+	} else if !c.Writer.Written() {
+		resp.Error(c, http.StatusBadGateway, message)
+		return
+	}
+	if isResponsesInboundPath(c.Request.URL.Path) {
+		writeResponsesFailedSSE(c, m.RequestModel, code, message)
+	}
 }
 
 func mergeRequestQuery(parsedURL *url.URL, requestQuery url.Values) {

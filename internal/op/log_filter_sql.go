@@ -106,10 +106,17 @@ func relayLogApplyScopeRaw(query *gorm.DB, scope *model.RelayLogScope, mode rela
 		}
 	}
 	if scope.Severity != "" {
+		// 用户范围的桶必须走公开口径（没有 warn）：否则「筛选成功/warn」就能反推出
+		// 这条到底重试过几次（B08）。管理员继续用存库的真实三桶。
 		expr, args := relayLogSeverityBucketSQL(mode, scope.Severity)
+		if scope.UserProjection {
+			expr, args = relayLogSeverityPublicBucketSQL(mode, scope.Severity)
+		}
 		query = query.Where(expr, args...)
 	}
-	if scope.RetriedOnly {
+	if scope.RetriedOnly && !scope.UserProjection {
+		// 普通用户拿不到重试轮次（total_attempts 不下发），这个筛选对他们只会
+		// 把隐藏的调度事实变成可推断的"是/否"，所以直接忽略。
 		// 不写 COALESCE(total_attempts,0) > 1: 那会把列变成表达式, 索引直接失效
 		// (实测 10 万行 990ms → 有索引后 10ms 量级)。语义完全等价 ——
 		// SQL 里 NULL > 1 为 NULL 即不匹配, 而 Go 侧 relayLogMatchScope 用的是

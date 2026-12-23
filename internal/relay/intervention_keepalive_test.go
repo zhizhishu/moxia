@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
-	"github.com/gin-gonic/gin"
 )
 
 // TestStartInterventionKeepaliveFiresShortDelay verifies the hold-loop keepalive uses
@@ -138,12 +138,18 @@ func TestInterventionHoldEmitsDownstreamHeartbeats(t *testing.T) {
 			}
 		}
 	}()
-	// 新契约(大领导 18:38 定的): 救援期间**不许**发预内容心跳。心跳会把响应提交成 HTTP 200,
-	// 提交之后"全渠道失败"就只能写成带内错误帧 —— 调用方看到 200 + 空内容, 比报错更糟。
-	// 心跳让位给真错误码: 请求保持未提交, 收尾时如实回上游状态。这条测试的上游一直失败,
-	// 所以调用方必须拿到真错误码, 且正文里不许出现任何心跳注释。
+	// New contract (2026-12): the moment the rescue confirms it will wait, the gateway
+	// IMMEDIATELY commits 200 + an SSE comment heartbeat on a negotiated SSE request --
+	// the Anthropic/OpenAI SDK timeout only covers receiving headers, so a committed head
+	// stops the client from timing out and re-sending while the gateway still rescues.
+	// The "fake success" guard moved to the terminal: once the head is committed, a final
+	// failure MUST write a protocol-correct in-band error event, never an empty success.
+	// This test therefore asserts three things:
+	//   1. the caller gets HTTP 200 (head committed) with at least one comment heartbeat;
+	//   2. the body carries the Chat in-band error (error + service_unavailable);
+	//   3. a heartbeat never masquerades as business content (no finish_reason).
 	var received []byte
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(8 * time.Second)
 	for {
 		select {
 		case c := <-chunks:
@@ -151,17 +157,23 @@ func TestInterventionHoldEmitsDownstreamHeartbeats(t *testing.T) {
 				received = append(received, c.data...)
 			}
 			if c.err != nil {
-				if n := strings.Count(string(received), ":\n\n"); n != 0 {
-					t.Fatalf("a failing-over request must not send pre-content heartbeats (got %d) — they commit HTTP 200 and turn "+
-						"the failure into a fake success; received=%q", n, received)
+				text := string(received)
+				if resp.StatusCode != http.StatusOK {
+					t.Fatalf("the rescue-committed stream must be HTTP 200, got %d body=%q", resp.StatusCode, text)
 				}
-				if resp.StatusCode == http.StatusOK {
-					t.Fatalf("the caller got HTTP 200 for a request that never got content: body=%q", received)
+				if n := strings.Count(text, ":\n\n"); n == 0 {
+					t.Fatalf("the rescue must commit 200 with at least one comment heartbeat, body=%q", text)
+				}
+				if !strings.Contains(text, `"error"`) || !strings.Contains(text, "service_unavailable") {
+					t.Fatalf("an exhausted rescue must end with a protocol-correct in-band error, not an empty success; body=%q", text)
+				}
+				if strings.Contains(text, `"finish_reason"`) {
+					t.Fatalf("a heartbeat must never masquerade as business content; body=%q", text)
 				}
 				return
 			}
 		case <-deadline:
-			t.Fatalf("the failing request neither finished nor failed within 5s: received=%q", received)
+			t.Fatalf("the failing request neither finished nor failed within 8s: received=%q", received)
 		}
 	}
 }

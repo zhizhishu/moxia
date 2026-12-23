@@ -22,35 +22,48 @@ var autoRescueCap = 300 * time.Second
 // with a deterministic (non-rescuable) error does not start the clock, and a value
 // already set is preserved verbatim — that is what makes the window branch-independent.
 func markRecoveryStart(current time.Time, err error) time.Time {
+	return markRecoveryStartAt(current, err, time.Time{})
+}
+
+// markRecoveryStartAt 是 markRecoveryStart 的显式时刻版本：竞速等并发路径把「首个可救
+// 失败」的时刻当作**事实**交回唯一 owner，owner 用它钉 S，而不是等整组/最后一波返回后
+// 才从「现在」起算（A12：预算原点不得因并发等待而后移）。at 为零值时才回退墙钟。
+func markRecoveryStartAt(current time.Time, err error, at time.Time) time.Time {
 	if !current.IsZero() || !isEligibleForInterventionRescue(err) {
 		return current
 	}
-	return time.Now()
+	if at.IsZero() {
+		at = time.Now()
+	}
+	return at
 }
 
-// rescueWindowDeadline returns the absolute instant the automatic-recovery window closes.
+// rescueWindowDeadline returns the absolute instant D the automatic-recovery window closes.
 // It is always capped at autoRescueCap; the configured rescue budget
 // (relay_no_breaker_retry_budget_seconds, shared by plain and no-breaker channels) may
 // tighten it further (ignored when larger, and when <= 0).
 //
-// operatorHold is kept only for call-site compatibility and is deliberately IGNORED: the
-// legacy operator hold timeout (relay_intervention_timeout_seconds, default 1800s) must
-// not influence the shared automatic-recovery window — it neither extends nor shortens it.
-func rescueWindowDeadline(recoveryStart time.Time, rescueBudget time.Duration, rescueBudgetActive bool, operatorHold time.Duration, requestCeilingActive bool, requestRemaining time.Duration) time.Time {
-	_ = operatorHold
+// The whole-request ceiling (relay_request_total_timeout_seconds, the third clock) is the
+// outermost bound: D = min(recoveryStart+budget, requestDeadline). Both operands are
+// ABSOLUTE instants on purpose — the old shape took "how much is left right now" and added
+// it to the first-failure instant, which mixed two clocks: on a hold re-entry (machine
+// rescue retry / operator channel switch) the time already spent was subtracted twice and
+// the window closed early. The legacy operator hold timeout
+// (relay_intervention_timeout_seconds) stays deliberately absent: it may neither extend
+// nor shorten this window.
+func rescueWindowDeadline(recoveryStart time.Time, rescueBudget time.Duration, rescueBudgetActive bool, requestDeadline time.Time) time.Time {
+	if recoveryStart.IsZero() {
+		return time.Time{}
+	}
 	cap := autoRescueCap
 	if rescueBudgetActive && rescueBudget > 0 && rescueBudget < cap {
 		cap = rescueBudget
 	}
-	// The whole-request ceiling (relay_request_total_timeout_seconds) is the outermost
-	// bound of all: an automatic-recovery hold may not outlive it either, or "end at the
-	// ceiling" would silently become "end 300s after the ceiling". Tighten-only, like the
-	// budgets above; when the ceiling is disabled, or the request has one that already
-	// passed, the hold behaves exactly as before.
-	if requestCeilingActive && requestRemaining < cap {
-		cap = requestRemaining
+	deadline := recoveryStart.Add(cap)
+	if !requestDeadline.IsZero() && requestDeadline.Before(deadline) {
+		deadline = requestDeadline
 	}
-	return recoveryStart.Add(cap)
+	return deadline
 }
 
 // rescueDeadlineExpired reports whether the automatic-recovery window has already

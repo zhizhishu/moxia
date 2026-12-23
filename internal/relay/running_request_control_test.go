@@ -104,10 +104,10 @@ func TestRequestStateInterventionIDBinding(t *testing.T) {
 	defer UnsubscribeRequestState(updates)
 
 	state := newRequestState("test-model", "test-endpoint", 1, 1)
-	<-updates // initial running
+	waitFrame(t, updates) // initial running
 
 	state.BindInterventionID("rescue-12345")
-	update := <-updates
+	update := waitFrame(t, updates)
 	if update.InterventionID != "rescue-12345" {
 		t.Fatalf("expected intervention_id 'rescue-12345', got %s", update.InterventionID)
 	}

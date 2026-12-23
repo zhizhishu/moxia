@@ -25,6 +25,14 @@ func RelayLogRedact(relayLog model.RelayLog) model.RelayLog {
 	if relayLog.Error != "" {
 		relayLog.Error = "[redacted]"
 	}
+	// 错误码/状态也必须降级成统一公开值：受限 key 与普通用户拿不到原始上游状态
+	// （例如 429）——否则把 attempts 藏了等于白藏，一个 error_status 就把真相漏完。
+	status, code := relayLogPublicFailure(relayLog)
+	relayLog.ErrorStatus, relayLog.ErrorCode = status, code
+	// 轮次/等待属于调度诊断，与非管理员摘要同口径。
+	relayLog.TotalAttempts = 0
+	// 粘性命中同理：它说明“网关把你分流到了上次那个渠道”，是调度事实而不是业务结果。
+	relayLog.RouteStickyHit = false
 	return relayLog
 }
 
@@ -180,7 +188,15 @@ func relayLogApplyAuditToCache(logID int64, verdict string, score, findingN int,
 	}
 }
 
+func relayLogPublicFailure(relayLog model.RelayLog) (int, string) {
+	if relayLog.ErrorStatus <= 0 && relayLog.ErrorCode == "" && relayLog.Error == "" {
+		return relayLog.ErrorStatus, relayLog.ErrorCode
+	}
+	return model.RelayLogPublicError(relayLog.ErrorStrategy, relayLog.ErrorStatus, relayLog.ErrorCode)
+}
+
 func RelayLogUserSummary(relayLog model.RelayLog) model.RelayLogUserSummary {
+	publicStatus, publicCode := relayLogPublicFailure(relayLog)
 	return model.RelayLogUserSummary{
 		ID:                relayLog.ID,
 		UserID:            relayLog.UserID,
@@ -193,22 +209,28 @@ func RelayLogUserSummary(relayLog model.RelayLog) model.RelayLogUserSummary {
 		RequestUserAgent:  relayLog.RequestUserAgent,
 		RequestAPIKeyName: relayLog.RequestAPIKeyName,
 		// Compatibility identity fields use the requested name, including empty historical names.
-		ActualModelName:    relayLog.RequestModelName,
-		InputTokens:        relayLog.InputTokens,
-		OutputTokens:       relayLog.OutputTokens,
-		CacheHitTokens:     relayLog.CacheHitTokens,
-		CacheWriteTokens:   relayLog.CacheWriteTokens,
-		CacheInputTokens:   relayLog.CacheInputTokens,
-		CacheHitRate:       relayLog.CacheHitRate,
-		Ftut:               relayLog.Ftut,
-		UseTime:            relayLog.UseTime,
-		Cost:               relayLog.Cost,
-		ErrorCode:          relayLog.ErrorCode,
-		ErrorStatus:        relayLog.ErrorStatus,
-		TotalAttempts:      relayLog.TotalAttempts,
-		SessionKey:         relayLog.SessionKey,
-		SessionSource:      relayLog.SessionSource,
-		RouteStickyHit:     relayLog.RouteStickyHit,
+		ActualModelName:  relayLog.RequestModelName,
+		InputTokens:      relayLog.InputTokens,
+		OutputTokens:     relayLog.OutputTokens,
+		CacheHitTokens:   relayLog.CacheHitTokens,
+		CacheWriteTokens: relayLog.CacheWriteTokens,
+		CacheInputTokens: relayLog.CacheInputTokens,
+		CacheHitRate:     relayLog.CacheHitRate,
+		Ftut:             relayLog.Ftut,
+		UseTime:          relayLog.UseTime,
+		Cost:             relayLog.Cost,
+		// 普通用户只看统一公开值（上游类失败 → 503 / service_unavailable），真实
+		// error_status/error_code 只在管理员可见的 RelayLog 行里。request id 就是
+		// 这条日志行的 ID，随摘要一起下发，用户拿它找客服/管理员能直接查到同一行。
+		ErrorCode:   publicCode,
+		ErrorStatus: publicStatus,
+		// 重试轮次属于调度诊断：普通用户不下发（omitempty + 0），管理员日志保留真实值。
+		TotalAttempts: 0,
+		SessionKey:    relayLog.SessionKey,
+		SessionSource: relayLog.SessionSource,
+		// 粘性命中（route_sticky_hit）也是调度事实：它直接说明“网关把你分流到了哪个旧渠道”，
+		// 与 round/attempts 同类。普通用户拿不到（B08），管理员日志行里保留真值。
+		RouteStickyHit:     false,
 		OutputIncomplete:   relayLog.OutputIncomplete,
 		IsStream:           relayLog.IsStream,
 		UsageSource:        relayLog.UsageSource,

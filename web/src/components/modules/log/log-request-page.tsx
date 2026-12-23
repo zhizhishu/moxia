@@ -118,7 +118,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                 </Popover>
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg bg-muted/60 p-1">
-                {severityFilters.map((filter) => {
+                {severityFilters.filter((filter) => isAdmin || filter.id !== 'warn').map((filter) => {
                     const Icon = filter.icon;
                     const active = severityFilter === filter.id;
                     return (

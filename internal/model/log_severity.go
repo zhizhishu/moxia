@@ -57,6 +57,21 @@ func RelayLogSeverityLabel(severity int) string {
 	}
 }
 
+// ClassifyRelayLogPublicSeverity 是**普通用户可见**的三档分类。
+//
+// 与管理员口径的区别只有一个：公开视图没有 warn。warn 的判定是
+// total_attempts > 1，而重试/换渠道属于调度诊断——普通用户连 attempts 都
+// 拿不到，却能用“成功 vs warn”的筛选/计数反推出“这条重试过”，等于把
+// 藏起来的调度事实又开了个侧信道（B08）。所以公开口径只有：
+//   - error:   请求最终失败（公开投影也是错误）；
+//   - success: 其余（包括“重试后成功”，对用户就是成功）。
+func ClassifyRelayLogPublicSeverity(relayLog RelayLog) int {
+	if ClassifyRelayLogSeverity(relayLog) == RelayLogSeverityError {
+		return RelayLogSeverityError
+	}
+	return RelayLogSeveritySuccess
+}
+
 // BeforeCreate stamps the bucket on every GORM insert (flush, backup import,
 // new-api migration). A caller that leaves Severity at 0 would otherwise
 // insert a row the counter treats as not-yet-backfilled.

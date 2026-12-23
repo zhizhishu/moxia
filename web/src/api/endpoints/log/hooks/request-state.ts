@@ -2,24 +2,12 @@ import { apiClient, API_BASE_URL } from '../client';
 import { logger } from '@/lib/logger';
 // 冻结闩 / 缓冲 / 恢复的判定全在纯状态机里（lib/log-live-buffer.ts，node 测试直接跑真模块），
 // 这里只负责执行它的输出：setQueryData 合并、refetch、取消在途请求。
+//
+// 合并/分区/过期规则同样挪到了纯模块 request-state-feed.ts（node 测试直接压真模块）：
+// 这里只做「收到帧就合并、定时按服务端 expires_at 淘汰、断开重连补快照」。
 import { useEffect, useRef, useState } from 'react';
 import type { RequestState } from './types';
-function mergeRequestState(current: RequestState, incoming: RequestState): RequestState {
-    const currentFinished = current.status !== 'running';
-    const incomingFinished = incoming.status !== 'running';
-    if (currentFinished !== incomingFinished) {
-        return incomingFinished ? incoming : current;
-    }
-    const currentAttempts = current.attempts?.length ?? 0;
-    const incomingAttempts = incoming.attempts?.length ?? 0;
-    if (incoming.round !== current.round) {
-        return incoming.round > current.round ? incoming : current;
-    }
-    if (incomingAttempts !== currentAttempts) {
-        return incomingAttempts > currentAttempts ? incoming : current;
-    }
-    return incoming;
-}
+import { mergeRequestState, pruneRequestStates } from './request-state-feed';
 
 
 /**
@@ -31,18 +19,25 @@ export function useRequestStateStream(enabled = true) {
     const [isConnected, setIsConnected] = useState(false);
     const eventSourceRef = useRef<EventSource | null>(null);
     const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // 帧序号表跟着连接走，但放在 ref 里：淘汰终态行时必须同步删掉对应条目，否则 Map 只涨不落。
+    const lastEventSeqByIDRef = useRef<Map<number, number>>(new Map());
 
     useEffect(() => {
         if (!enabled) {
             setStates([]);
             setIsConnected(false);
+            // 关掉观测就同时丢掉帧序号：换账号/换页面时不复用上一份归属缓存。
+            lastEventSeqByIDRef.current.clear();
             return;
         }
         let cancelled = false;
         let reconnectAttempt = 0;
         let eventSeq = 0;
         let appliedSnapshotSeq = 0;
-        const lastEventSeqByID = new Map<number, number>();
+        const lastEventSeqByID = lastEventSeqByIDRef.current;
+        // 每条连接从 0 重新编号，所以旧序号必须先清掉：跨连接的序号会把「快照里已经没有」
+        // 误判成「刚收到过更新」，让已结束/已被服务端删掉的行永远留在 running 分区。
+        lastEventSeqByID.clear();
         const mergeState = (state: RequestState) => {
             const seq = ++eventSeq;
             lastEventSeqByID.set(state.id, seq);
@@ -99,6 +94,12 @@ export function useRequestStateStream(enabled = true) {
                         logger.error('[RequestStateStream] Parse error:', err);
                     }
                 };
+                // 服务端订阅积压超过硬上限时会发一个 reset：那段增量可能整段缺失（不是少一行），
+                // 所以丢掉本地帧序号、重拉一次权威快照。不重连、不重建队列（在线继续）。
+                eventSource.addEventListener('resync', () => {
+                    lastEventSeqByID.clear();
+                    void refreshSnapshot().catch((err) => logger.error('[RequestStateStream] Resync snapshot error:', err));
+                });
                 eventSource.onerror = () => {
                     eventSource.close();
                     if (cancelled) return;
@@ -131,17 +132,17 @@ export function useRequestStateStream(enabled = true) {
 
     useEffect(() => {
         const cleanup = setInterval(() => {
-            const now = Date.now();
-            const fiveMinutesAgo = now - 5 * 60 * 1000;
-            const tenMinutesAgo = now - 10 * 60 * 1000;
-            setStates((prev) => prev.filter((state) => {
-                if (state.status === 'running') {
-                    return new Date(state.started_at).getTime() > tenMinutesAgo;
+            // 终态按服务端 expires_at（= 完成时间 + 30–60s 设置）淘汰；running 不按本地时长删。
+            setStates((prev) => {
+                const next = pruneRequestStates(prev, Date.now());
+                if (next === prev) return prev;
+                const liveIDs = new Set(next.map((state) => state.id));
+                for (const id of lastEventSeqByIDRef.current.keys()) {
+                    if (!liveIDs.has(id)) lastEventSeqByIDRef.current.delete(id);
                 }
-                if (!state.finished_at) return true;
-                return new Date(state.finished_at).getTime() > fiveMinutesAgo;
-            }));
-        }, 30000);
+                return next;
+            });
+        }, 5000);
         return () => clearInterval(cleanup);
     }, []);
 

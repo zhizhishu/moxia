@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"github.com/gin-gonic/gin"
 )
 
 // upstream_header_timeout_seconds bounds the one gap the first-content guard cannot
@@ -91,11 +91,13 @@ func TestUpstreamHeaderTimeoutCutsSilentUpstream(t *testing.T) {
 	if elapsed > 8*time.Second {
 		t.Fatalf("a silent upstream must be cut at the 1s budget, took %s", elapsed)
 	}
-	if rec.Code != http.StatusGatewayTimeout {
-		t.Fatalf("expected 504 for a silent upstream, got %d body %s", rec.Code, rec.Body.String())
+	// 统一对外报错（默认档）：上游超时是上游类失败，客户端只该看到 503 + service_unavailable；
+	// 真实原因 moxia_upstream_header_timeout 留在管理员日志与 attempts 里。
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for a silent upstream, got %d body %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "moxia_upstream_header_timeout") {
-		t.Fatalf("expected the header-timeout error code, got %s", rec.Body.String())
+	if body := rec.Body.String(); !strings.Contains(body, "service_unavailable") {
+		t.Fatalf("expected the unified public code, got %s", body)
 	}
 }
 

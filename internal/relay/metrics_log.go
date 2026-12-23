@@ -219,6 +219,22 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 			relayLog.ErrorCode = code
 			relayLog.ErrorStrategy = strategy
 		}
+		// 写日志那一刻就把「客户端可见的错误投影」固化进 error_strategy（0 新列、0 迁移）：
+		// 普通用户的 list/detail/export/实时流都只读这一份结论，真实上游状态码/错误码
+		// 永远留在管理员可见的 error_status / error_code 里。收尾路径已经算过 wire 投影
+		// 时以它为准（避免设置读两次、两处不一致）；否则（其它写日志入口）现场分类。
+		publicStatus, publicCode := m.publicErrorStatus, m.publicErrorCode
+		if publicStatus <= 0 {
+			publicStatus, _, publicCode, _ = classifyClientError(err, clientErrorScope{})
+		}
+		relayLog.ErrorStrategy = model.RelayLogStrategyWithPublicError(relayLog.ErrorStrategy, publicStatus, publicCode)
+		if m.heartbeatInbandError {
+			// 已对客户端提交 200 + 心跳、最终只能写流内错误帧：与真实 HTTP 错误区分开。
+			relayLog.ErrorStrategy += ";delivery=heartbeat_then_inband_error"
+		} else if m.heartbeatInbandWriteFailed {
+			// 已提交 200 + 心跳，但终帧没写出去（连接已断/写错误）：不得标成已发。
+			relayLog.ErrorStrategy += ";delivery=heartbeat_then_inband_error_write_failed"
+		}
 	}
 
 	return relayLog
