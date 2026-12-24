@@ -72,7 +72,7 @@ func TestModelRequestRankCacheIsTTLBoundedNotPerAddInvalidated(t *testing.T) {
 }
 
 func TestRelayLogStreamTokenCarriesLiveFilters(t *testing.T) {
-	token, err := RelayLogStreamTokenCreate(model.RelayLogScope{
+	token, err := RelayLogStreamTokenCreate(13, model.RelayLogScope{
 		Endpoint:      "messages",
 		Severity:      "error",
 		RetriedOnly:   true,

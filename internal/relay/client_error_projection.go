@@ -22,6 +22,11 @@ func classifyClientError(err error, s clientErrorScope) (int, string, string, st
 	const unavailable = "service temporarily unavailable, please retry"
 	ev := failureEvidenceFromError(err, 0, false, false)
 	localStatus, localCode, _, isLocal := localRelayErrorDetails(err)
+	if isLocal && localStatus == http.StatusServiceUnavailable &&
+		(localCode == "moxia_rescue_revoked" || localCode == "moxia_rescue_outside_plan") {
+		// These are private authorization decisions, never upstream diagnostics.
+		return publicFailureProjection(s.RequestID)
+	}
 	if isLocal && localStatus >= 400 && localStatus < 600 && !ev.StreamError {
 		if localCode == redactBodyTooLargeCode {
 			return localStatus, "invalid_request_error", localCode, fmt.Sprintf(
@@ -42,12 +47,30 @@ func classifyClientError(err error, s clientErrorScope) (int, string, string, st
 		}
 		return status, "", code, "request canceled by client"
 	}
-	if status, typ, code, message, ok := terminalContentPolicyResponse(ev, s); ok {
+	// ev.Message is already an admin-redacted summary. Check the original
+	// message (the original body for an unparsed summary) before publishing
+	// any part of that summary. Keep the referee's evidence unchanged.
+	up := upstreamErrorOf(err)
+	publicEv := ev
+	var parsed, publicMessage string
+	if up != nil && (up.statusCode == http.StatusBadRequest || up.statusCode == http.StatusUnprocessableEntity) {
+		parsed = extractUpstreamErrorMessage([]byte(up.Body()))
+		raw := strings.TrimSpace(firstNonEmpty(parsed, up.Body()))
+		// The credential-only redactor also recognizes shapes such as cloud
+		// access keys, JWTs and long hex tokens. Compare before general
+		// public-text sanitization, which also rewrites non-secret details.
+		if clientCredential.MatchString(raw) || clientSafeUpstreamText(raw) != raw {
+			publicEv.Message = ""
+		} else if s.RequestModel != "" || !clientVendor.MatchString(parsed) {
+			publicMessage = parsed
+		}
+	}
+	if status, typ, code, message, ok := terminalContentPolicyResponse(publicEv, s); ok {
 		return status, typ, code, message
 	}
 	if status, code, _, ok := upstreamErrorDetails(err); ok && status >= 400 && status < 600 {
 		if isContextWindowError(err) {
-			return contextWindowProjection(ev, s)
+			return contextWindowProjection(publicEv, s)
 		}
 		if unifiedPublicErrors() {
 			if status == http.StatusRequestEntityTooLarge && (strings.EqualFold(ev.Code, "context_length_exceeded") || strings.EqualFold(ev.Type, "context_length_exceeded")) {
@@ -61,29 +84,24 @@ func classifyClientError(err error, s clientErrorScope) (int, string, string, st
 			if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
 				return publicFailureProjection(s.RequestID)
 			}
-			up := upstreamErrorOf(err)
-			message := extractUpstreamErrorMessage([]byte(up.Body()))
-			if isModelNotFoundUpstreamError(up) || publicHTTPCapacityFailure(ev, message) {
+			if isModelNotFoundUpstreamError(up) || publicHTTPCapacityFailure(ev, parsed) {
 				return publicFailureProjection(s.RequestID)
 			}
 			// An ordinary 400/422 need not repeat its status in a code or
 			// message. Don't expose the raw diagnostic used by the referee
 			// when no public message field could be parsed.
-			ev.Message = message
-			if clientCredential.MatchString(ev.Message) || (s.RequestModel == "" && clientVendor.MatchString(ev.Message)) {
-				ev.Message = ""
-			}
-			return requestFaultProjection(ev, s)
+			publicEv.Message = publicMessage
+			return requestFaultProjection(publicEv, s)
 		}
 		if isRequestInvalidUpstreamError(err) || isClientRequestFault(ev) {
-			return requestFaultProjection(ev, s)
+			return requestFaultProjection(publicEv, s)
 		}
 		if status >= 500 && !upstreamErrorStatusPassthrough() {
 			status = http.StatusBadGateway
 		}
 		detail := ""
-		if (status == 400 || status == 422) && !clientCredential.MatchString(ev.Message) {
-			detail = ev.Message
+		if status == 400 || status == 422 {
+			detail = publicEv.Message
 		}
 		return status, ev.Type, upstreamErrorPublicCode(code), projectClientErrorMessage(detail, "upstream request failed", s)
 	}
@@ -225,6 +243,6 @@ func projectClientErrorMessage(raw, fallback string, s clientErrorScope) string 
 }
 
 func requestInvalidUserMessage(err error) string {
-	_, _, _, msg := requestFaultProjection(failureEvidenceFromError(err, 0, false, false), clientErrorScope{})
+	_, _, _, msg := relayErrorResponseFor(err, clientErrorScope{})
 	return msg
 }

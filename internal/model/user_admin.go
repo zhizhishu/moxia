@@ -1,10 +1,9 @@
 package model
 
-// UserBalanceLog 是一条余额变动记录（管理员加 / 减 / 直接改成）。
-//
-// 只记管理员手动改余额的动作：中继扣费、签到、兑换码各有自己的账（日志 / 签到表 /
-// 兑换码表），不在这里重复记，免得每次请求都多写一行。
-// Delta 是库里真实发生的变化（BalanceAfter - BalanceBefore）。
+import "gorm.io/gorm"
+
+// UserBalanceLog records administrative changes and system batch wallet movements.
+// For a monthly bucket the before/after values are the available allowance.
 type UserBalanceLog struct {
 	ID            int64   `json:"id" gorm:"primaryKey"`
 	UserID        int     `json:"user_id" gorm:"index;not null"`
@@ -14,14 +13,30 @@ type UserBalanceLog struct {
 	Delta         float64 `json:"delta" gorm:"type:real;default:0"`
 	BalanceBefore float64 `json:"balance_before" gorm:"type:real;default:0"`
 	BalanceAfter  float64 `json:"balance_after" gorm:"type:real;default:0"`
-	Reason        string  `json:"reason" gorm:"size:255"`
-	CreatedAt     int64   `json:"created_at" gorm:"autoCreateTime;index"`
+	TaskID        string  `json:"task_id,omitempty" gorm:"size:64"`
+	ReceiptID     *string `json:"receipt_id,omitempty" gorm:"size:96;uniqueIndex:ux_balance_receipt"`
+	// Old balance log columns may be binary32. These three nullable fields are
+	// the authoritative database movement for system entries, not a second debit.
+	SystemBefore *float64 `json:"-" gorm:"type:double precision"`
+	SystemAfter  *float64 `json:"-" gorm:"type:double precision"`
+	SystemDelta  *float64 `json:"-" gorm:"type:double precision"`
+	Reason       string   `json:"reason" gorm:"size:255"`
+	CreatedAt    int64    `json:"created_at" gorm:"autoCreateTime;index"`
+}
+
+func (l *UserBalanceLog) AfterFind(_ *gorm.DB) error {
+	if l.ReceiptID != nil && l.SystemBefore != nil && l.SystemAfter != nil && l.SystemDelta != nil {
+		l.BalanceBefore, l.BalanceAfter, l.Delta = *l.SystemBefore, *l.SystemAfter, *l.SystemDelta
+	}
+	return nil
 }
 
 const (
 	UserBalanceModeAdd      = "add"
 	UserBalanceModeSubtract = "subtract"
 	UserBalanceModeSet      = "set"
+	UserBalanceModeCharge   = "charge"
+	UserBalanceModeRefund   = "refund"
 )
 
 // UserBalanceAdjustRequest 是 POST /api/v1/user/balance 的请求体。

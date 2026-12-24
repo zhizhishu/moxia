@@ -121,8 +121,12 @@ func (s *imagesStreamCommit) recordDownstreamCommit() {
 
 func proxySSE(ctx context.Context, c *gin.Context, respUp *http.Response, firstTokenTimeOutSec int, metrics firstTokenMetrics, scanAllData bool, clientSafeSecrets ...string) (*imagesUsage, bool, error) {
 	var requestModel, actualModel string
+	auditSecrets := clientSafeSecrets
 	if commit, ok := metrics.(*imagesStreamCommit); ok && commit != nil && commit.metrics != nil {
 		requestModel, actualModel = commit.metrics.RequestModel, commit.metrics.ActualModel
+		if len(commit.metrics.failureSecrets) != 0 {
+			auditSecrets = commit.metrics.failureSecrets
+		}
 	}
 	usage, written, _, err := proxySSEWithOptions(ctx, c, respUp, firstTokenTimeOutSec, metrics, proxySSEOptions{
 		ScanAllData:               scanAllData,
@@ -131,6 +135,7 @@ func proxySSE(ctx context.Context, c *gin.Context, respUp *http.Response, firstT
 		HoldEventShell:            true,
 		RedactUpstreamErrorEvents: true,
 		ClientSafeSecrets:         clientSafeSecrets,
+		AuditSecrets:              auditSecrets,
 	})
 	return usage, written, err
 }

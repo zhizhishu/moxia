@@ -34,12 +34,18 @@ func newRoutingTraceStub(isAdmin, valid bool) *routingTraceStub {
 
 func (s *routingTraceStub) deps() routingTraceDeps {
 	return routingTraceDeps{
-		verifyToken: func(string) (bool, bool) { return s.isAdmin, s.valid },
-		revokeToken: func(token string) {
+		consume: func(token string) (routingStreamTicket, bool) {
 			s.mu.Lock()
+			defer s.mu.Unlock()
+			if token == "" || !s.valid {
+				return routingStreamTicket{}, false
+			}
+			s.valid = false
 			s.revoked = append(s.revoked, token)
-			s.mu.Unlock()
+			return routingStreamTicket{actorUserID: 13, issuedAdmin: s.isAdmin}, true
 		},
+		viewerState: func(context.Context, int) (bool, bool, error) { return true, true, nil },
+		heartbeat:   time.Second,
 		subscribe: func(context.Context) <-chan relay.RoutingTrace {
 			s.mu.Lock()
 			s.subscribes++
@@ -220,7 +226,8 @@ func TestRoutingSnapshotHydratesColdStartWithoutBodyLeak(t *testing.T) {
 		snapshot: func(int, int) relay.RoutingSnapshot {
 			return relay.RoutingSnapshot{GatewayLabel: "Moxia"}
 		},
-		listLogs: func(_ context.Context, userID int, limit int) ([]model.RelayLog, error) {
+		listLogs: func(_ context.Context, scope model.RelayLogScope, limit int) ([]model.RelayLog, error) {
+			userID := scope.UserID
 			if userID != 0 || limit != routingSnapshotColdThreshold {
 				t.Errorf("listLogs(%d, %d), want (0, %d)", userID, limit, routingSnapshotColdThreshold)
 			}
@@ -281,6 +288,134 @@ func TestRoutingSnapshotHydratesColdStartWithoutBodyLeak(t *testing.T) {
 	for _, secret := range []string{"SUPER_SECRET_USER_PROMPT", "SUPER_SECRET_ASSISTANT_REPLY", "SUPER_SECRET_UPSTREAM_BODY"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("snapshot leaked %q", secret)
+		}
+	}
+}
+
+func TestRoutingStreamRejectsRevocationDuringSnapshot(t *testing.T) {
+	stub := newRoutingTraceStub(true, true)
+	deps := stub.deps()
+	checks := 0
+	deps.viewerState = func(ctx context.Context, actor int) (bool, bool, error) {
+		checks++
+		deadline, bounded := ctx.Deadline()
+		if actor != 13 || !bounded || time.Until(deadline) > streamQueryTimeout {
+			t.Fatal("role lookup must have a deadline and use the immutable actor")
+		}
+		return checks == 1, true, nil
+	}
+	deps.listLogs = func(ctx context.Context, scope model.RelayLogScope, _ int) ([]model.RelayLog, error) {
+		if _, ok := ctx.Deadline(); !ok || scope.UserID != 7 {
+			t.Fatal("hydration lost its deadline or target filter")
+		}
+		return []model.RelayLog{{ID: 11, UserID: 7, ChannelName: "fixture-private-route"}}, nil
+	}
+	c, rec := newRoutingTestContext("/api/v1/routing/stream?token=issued&user_id=7")
+	serveRoutingStream(c, deps)
+	if checks != 2 || strings.Contains(rec.Body.String(), "snapshot") || strings.Contains(rec.Body.String(), "fixture-private-route") {
+		t.Fatal("snapshot candidate crossed a revoked role boundary")
+	}
+}
+
+func TestRoutingStreamRechecksIdleAndDelta(t *testing.T) {
+	for _, name := range []string{"heartbeat", "delta"} {
+		t.Run(name, func(t *testing.T) {
+			stub := newRoutingTraceStub(true, true)
+			deps := stub.deps()
+			deps.heartbeat = 5 * time.Millisecond
+			if name == "delta" {
+				deps.heartbeat = time.Hour
+				stub.traces <- relay.RoutingTrace{UserID: 7, UserName: "fixture-revoked-row"}
+			}
+			checks := 0
+			deps.viewerState = func(ctx context.Context, actor int) (bool, bool, error) {
+				checks++
+				return checks <= 2, name == "delta" || checks <= 2, nil
+			}
+			rec := newCountingRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/routing/stream?token=issued", nil).WithContext(ctx)
+			serveRoutingStream(c, deps)
+			body := rec.text()
+			if checks != 3 || ctx.Err() != nil || !strings.Contains(body, "event: snapshot") ||
+				strings.Contains(body, "event: route") || strings.Contains(body, ": heartbeat") {
+				t.Fatalf("stream must stop at first failed %s authorization: checks=%d", name, checks)
+			}
+			select {
+			case <-stub.unsubscribed:
+			default:
+				t.Fatal("revocation did not release the subscription")
+			}
+		})
+	}
+}
+
+func TestRoutingTicketScopeAppliesToSnapshotAggregatesHydrationAndDelta(t *testing.T) {
+	ctx := setupLiveStreamDB(t)
+	admin := newLiveStreamTestUser(t, ctx, model.UserRoleAdmin)
+	token := mintStreamTicket(t, admin, "api_key_id=17&endpoint=messages&model=fixture")
+	stub := newRoutingTraceStub(true, true)
+	deps := stub.deps()
+	deps.consume = consumeRoutingStreamTicket
+	deps.snapshot = func(userID, limit int) relay.RoutingSnapshot {
+		if limit != 0 {
+			t.Fatal("pre-filter top-N drops matching traces behind other keys")
+		}
+		return relay.RoutingSnapshot{
+			Summary:   relay.RoutingSummary{Total: 66},
+			UsersSeen: []relay.RoutingUserSeen{{UserID: 9, UserName: "excluded-chooser", RequestCount: 66}},
+			Routes: []relay.RoutingTrace{
+				{ID: 5, APIKeyID: 17, UserID: 3, UserName: "included-live", Model: "fixture", Endpoint: "messages"},
+				{ID: 4, APIKeyID: 25, UserID: 9, UserName: "excluded-key", Model: "fixture", Endpoint: "messages"},
+				{ID: 3, APIKeyID: 17, UserID: 9, UserName: "excluded-model", Model: "other", Endpoint: "messages"},
+			},
+		}
+	}
+	deps.listLogs = func(ctx context.Context, f model.RelayLogScope, _ int) ([]model.RelayLog, error) {
+		if f.APIKeyID != 17 || f.Model != "fixture" || f.Endpoint != "messages" {
+			t.Fatal("hydration lost the signed predicates")
+		}
+		return []model.RelayLog{
+			{ID: 1, Time: 500, APIKeyID: 17, UserID: 3, UserName: "included-cold", RequestModelName: "fixture", RequestEndpoint: "messages"},
+			{ID: 2, Time: 500, APIKeyID: 25, UserID: 9, UserName: "excluded-cold", RequestModelName: "fixture", RequestEndpoint: "messages"},
+		}, nil
+	}
+	stub.traces <- relay.RoutingTrace{APIKeyID: 25, UserID: 3, UserName: "excluded-delta", Model: "fixture", Endpoint: "messages"}
+	stub.traces <- relay.RoutingTrace{APIKeyID: 17, UserID: 3, UserName: "included-delta", Model: "fixture", Endpoint: "messages"}
+	close(stub.traces)
+	rec := newCountingRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/routing/stream?token="+token, nil)
+	serveRoutingStream(c, deps)
+	body := rec.text()
+	for _, marker := range []string{"included-live", "included-cold", "included-delta", "\"total\":2", "\"request_count\":2"} {
+		if !strings.Contains(body, marker) {
+			t.Errorf("scoped stream lost %s", marker)
+		}
+	}
+	if strings.Contains(body, "excluded-") || strings.Contains(body, "\"total\":66") {
+		t.Fatal("out-of-scope metadata contributed to a frame or aggregate")
+	}
+}
+
+func TestHistoricalFiltersCannotBeRedeemedOnOtherStreams(t *testing.T) {
+	ctx := setupLiveStreamDB(t)
+	admin := newLiveStreamTestUser(t, ctx, model.UserRoleAdmin)
+	for _, restricted := range []string{"severity=warn", "search=fixture", "request_source=mcp", "retried=true", "upstream_model_mismatch=false", "start_time=1&end_time=2"} {
+		for _, alternate := range []gin.HandlerFunc{streamRoutingSSE, LogStreamSSE} {
+			token := mintStreamTicket(t, admin, restricted)
+			c, rec := newRoutingTestContext("/stream?token=" + token)
+			alternate(c)
+			if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "data:") {
+				t.Fatalf("%s cannot be widened by switching stream", restricted)
+			}
+			c, rec = newRoutingTestContext("/stream?token=" + token)
+			streamLog(c)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatal("unsupported ticket was not consumed")
+			}
 		}
 	}
 }

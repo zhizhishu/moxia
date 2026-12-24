@@ -142,15 +142,17 @@ func TestRelayAccountingAudit(t *testing.T) {
 				started := time.Now()
 				time.Sleep(delay)
 				if scenario.name == "rescue" && hit == 1 {
-					// The current iteration only has the first key. A new rescue iteration
-					// must reload the channel and pick the now-enabled replacement.
-					first, second := channel.Keys[0], channel.Keys[1]
-					first.Enabled, second.Enabled = false, true
-					if err := op.ChannelKeyUpdate(first); err != nil {
-						t.Errorf("disable first key: %v", err)
-					}
-					if err := op.ChannelKeyUpdate(second); err != nil {
-						t.Errorf("enable replacement key: %v", err)
+					// Commit the switch just as the admin endpoint does. A cache-only
+					// change doesn't authorize the replacement at the next dispatch.
+					off, on := false, true
+					if _, err := op.ChannelUpdate(&model.ChannelUpdateRequest{
+						ID: channel.ID,
+						KeysToUpdate: []model.ChannelKeyUpdateRequest{
+							{ID: channel.Keys[0].ID, Enabled: &off},
+							{ID: channel.Keys[1].ID, Enabled: &on},
+						},
+					}, ctx); err != nil {
+						t.Errorf("switch channel keys: %v", err)
 					}
 				}
 				if scenario.name == "failure" || (scenario.name == "rescue" && hit == 1) {

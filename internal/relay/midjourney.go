@@ -745,7 +745,7 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 	defer metrics.quota.close()
 	actualModel := wireModelForItem(channel, model.GroupItem{ModelName: plan.model})
 	started := time.Now()
-	metrics.debug.target(channel, entry.channelKeyID)
+	metrics.targetUpstream(channel, entry.channelKeyID, channelKey)
 	// 钉扎的后续动作也是真发往上游的请求，与路由路径同一道闸门（balancer/channel_gate.go）：
 	// 占不到并发位/RPM 名额就是「此刻发不出去」，直接 429，不碰熔断/健康分。
 	releaseGate, gateReason := balancer.AdmitChannelGate(ctx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, estInputTokensForBodyBytes(int64(len(body))), 0, func() bool { return ctx.Err() != nil })
@@ -768,7 +768,7 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 	}()
 	if fwdErr != nil {
 		policyReplay.noteDenial(fwdErr, attemptStatusCode(statusCode, fwdErr), channel.ID, plan.model, policyReplaySample(auditSampleOf(body)))
-		metrics.Save(ctx, false, fwdErr, midjourneySingleAttempt(channel, entry.channelKeyID, actualModel, false, started, auditErrorMessage(fwdErr), 1))
+		metrics.Save(ctx, false, fwdErr, midjourneySingleAttempt(channel, entry.channelKeyID, actualModel, false, started, auditErrorMessage(fwdErr, attemptAuditSecrets(channel, channelKey)...), 1))
 		status, _, message := relayErrorResponse(fwdErr, attemptSecretValues(channel, channelKey)...)
 		writeMidjourneyError(c, status, message)
 		return
@@ -910,7 +910,7 @@ runIterator:
 
 			span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
 			recordAttemptProxy(span, channel)
-			metrics.debug.target(channel, usedKey.ID)
+			metrics.targetUpstream(channel, usedKey.ID, usedKey.ChannelKey)
 			statusCode, respBody, upstreamCT, fwdErr := func() (int, []byte, string, error) {
 				finish := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finish()
@@ -948,7 +948,7 @@ runIterator:
 			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
 			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, plan.model, policyReplaySample(auditSampleOf(body)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
-			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
+			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr, attemptAuditSecrets(channel, usedKey.ChannelKey)...))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)
 			if !channel.DisableCircuitBreaker && breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
@@ -1104,7 +1104,7 @@ func MidjourneyTaskFetchHandler(c *gin.Context, suffix string) {
 	ctx = metrics.enableDebugCapture(ctx, c.Request.Header)
 	metrics.ActualModel = entry.model
 	started := time.Now()
-	metrics.debug.target(channel, entry.channelKeyID)
+	metrics.targetUpstream(channel, entry.channelKeyID, channelKey)
 	// 与路由路径同一道闸门（见 midjourneySubmitPinned 的注释）。
 	releaseGate, gateReason := balancer.AdmitChannelGate(ctx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, 0, 0, func() bool { return ctx.Err() != nil })
 	if gateReason != "" {
@@ -1125,7 +1125,7 @@ func MidjourneyTaskFetchHandler(c *gin.Context, suffix string) {
 		return midjourneyForward(ctx, c, http.MethodGet, "/mj/task/"+url.PathEscape(taskID)+"/"+suffix, nil, channel, channelKey, releaseGate)
 	}()
 	if fwdErr != nil {
-		metrics.Save(ctx, false, fwdErr, midjourneySingleAttempt(channel, entry.channelKeyID, entry.model, false, started, auditErrorMessage(fwdErr), 1))
+		metrics.Save(ctx, false, fwdErr, midjourneySingleAttempt(channel, entry.channelKeyID, entry.model, false, started, auditErrorMessage(fwdErr, attemptAuditSecrets(channel, channelKey)...), 1))
 		status, _, message := relayErrorResponse(fwdErr, attemptSecretValues(channel, channelKey)...)
 		writeMidjourneyError(c, status, message)
 		return
@@ -1191,7 +1191,7 @@ func MidjourneyTaskListByConditionHandler(c *gin.Context) {
 			continue
 		}
 		body, _ := json.Marshal(map[string]any{"ids": groups[k]})
-		metrics.debug.target(channel, k.keyID)
+		metrics.targetUpstream(channel, k.keyID, key)
 		// 与路由路径同一道闸门（见 midjourneySubmitPinned 的注释）；占不到就跳过这条
 		// 渠道分组，不算失败。
 		releaseGate, gateReason := balancer.AdmitChannelGate(ctx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, estInputTokensForBodyBytes(int64(len(body))), 0, func() bool { return ctx.Err() != nil })
@@ -1211,8 +1211,8 @@ func MidjourneyTaskListByConditionHandler(c *gin.Context) {
 			return midjourneyForward(ctx, c, http.MethodPost, "/mj/task/list-by-condition", body, channel, key, releaseGate)
 		}()
 		if fwdErr != nil {
-			log.Warnf("midjourney list-by-condition on channel %d failed: %v", channel.ID, fwdErr)
-			attempts = append(attempts, midjourneySingleAttempt(channel, k.keyID, "", false, started, auditErrorMessage(fwdErr), len(attempts)+1)...)
+			log.Warnf("midjourney list-by-condition on channel %d failed: %v", channel.ID, loggedFailureMessage(fwdErr, metrics.failureSecrets))
+			attempts = append(attempts, midjourneySingleAttempt(channel, k.keyID, "", false, started, auditErrorMessage(fwdErr, attemptAuditSecrets(channel, key)...), len(attempts)+1)...)
 			continue
 		}
 		var part []json.RawMessage

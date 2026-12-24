@@ -11,10 +11,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
-	"github.com/gin-gonic/gin"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
 )
 
 // TestExportDBIsNotCacheable pins the whole-site backup endpoint.
@@ -46,6 +47,10 @@ func TestExportLogIsNotCacheable(t *testing.T) {
 	if err := op.InitCache(); err != nil {
 		t.Fatalf("init cache: %v", err)
 	}
+	admin := model.User{Username: "cache-export-admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	if err := db.GetDB().Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.GetDB().Create(&model.RelayLog{
 		ID:               9101,
 		Time:             9101,
@@ -66,7 +71,11 @@ func TestExportLogIsNotCacheable(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodGet, target, nil)
+		middleware.SetCurrentUser(c, admin)
 		exportLog(c)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: export status=%d body=%s", target, rec.Code, rec.Body.String())
+		}
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 			t.Fatalf("%s: log export must be uncacheable, got Cache-Control=%q", target, got)
 		}

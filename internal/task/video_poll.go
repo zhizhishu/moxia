@@ -244,7 +244,7 @@ func pollOneVideoTask(ctx context.Context, channel *model.Channel, task model.Vi
 		return
 	}
 
-	result, perr := parseVideoTaskPollBody(body)
+	result, perr := parseVideoTaskPollBody(body, channel, channelKey)
 	if perr != nil {
 		// 一条读不懂的响应不许拖垮整批，也不许静默：记下来，下一轮再试（同样要排到队尾）。
 		log.Warnf("video task poll: task %s returned an unparseable body: %v", task.UpstreamTaskID, perr)
@@ -264,7 +264,7 @@ type videoTaskPollResult struct {
 	snippet string
 }
 
-func parseVideoTaskPollBody(body []byte) (videoTaskPollResult, error) {
+func parseVideoTaskPollBody(body []byte, channel *model.Channel, channelKey string) (videoTaskPollResult, error) {
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return videoTaskPollResult{}, err
@@ -276,10 +276,10 @@ func parseVideoTaskPollBody(body []byte) (videoTaskPollResult, error) {
 		status:     status,
 		progress:   videoTaskProgress(raw),
 		resultURL:  videoTaskResultURL(raw),
-		failReason: videoTaskFailureReason(raw),
+		failReason: relay.MediaTaskFailureText(channel, channelKey, videoTaskFailureReason(raw)),
 	}
 	if status == model.VideoTaskUnknown {
-		result.snippet = truncateVideoTaskSnippet(rawStatus, body)
+		result.snippet = truncateVideoTaskSnippet(rawStatus, relay.MediaTaskFailureText(channel, channelKey, string(body)))
 	}
 	return result, nil
 }
@@ -362,8 +362,8 @@ func videoTaskFailureReason(raw map[string]any) string {
 	return ""
 }
 
-func truncateVideoTaskSnippet(rawStatus string, body []byte) string {
-	snippet := strings.TrimSpace(string(body))
+func truncateVideoTaskSnippet(rawStatus, body string) string {
+	snippet := strings.TrimSpace(body)
 	if snippet == "" {
 		snippet = fmt.Sprintf("status=%q", rawStatus)
 	}
@@ -636,7 +636,7 @@ func videoTaskTimeoutResolvedUpstream(ctx context.Context, task model.VideoTask)
 		log.Warnf("video task poll: last-look query for timed-out task %s failed (status=%d): %v", task.UpstreamTaskID, statusCode, err)
 		return false
 	}
-	result, perr := parseVideoTaskPollBody(body)
+	result, perr := parseVideoTaskPollBody(body, channel, channelKey)
 	if perr != nil {
 		// 读不懂的响应同样问不出结论。
 		log.Warnf("video task poll: last-look query for timed-out task %s returned an unparseable body: %v", task.UpstreamTaskID, perr)

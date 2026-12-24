@@ -471,19 +471,16 @@ type relayAttempt struct {
 	historyBridged bool
 
 	// responsesDowngradedToChat is set when the responses->chat compatibility fallback
-	// swapped the outbound to chat/completions. It lets bridgeResponsesHistoryForChat run on
-	// that downgraded wire (which keeps no server-side response state) so a previous_response_id
-	// turn is rebuilt-or-loudly-rejected instead of forwarded context-stripped under a 200.
+	// swapped the outbound to chat/completions so bridgeResponsesHistoryForChat runs on
+	// that downgraded wire (a previous_response_id turn is rebuilt-or-loudly-rejected).
 	responsesDowngradedToChat bool
 
-	// Credential-redaction per-attempt state. redactSession is THIS attempt's own
-	// redaction session (created lazily by applyInboundRedaction with this channel's
-	// flags); each attempt owns its placeholder mapping so failover/race never shares a
-	// mapping across channels. redactApplied flips true once inbound text was actually
-	// rewritten (placeholders exist client-side), which gates response restoration —
-	// clean traffic never pays restore cost. redactFailed marks fail-closed rejection.
-	// redactSse is the stream restorer (created on the main goroutine's first restored
-	// event); redactStreamBroken degrades stream restoration to an explicit error.
+	// Credential-redaction per-attempt state. redactSession is THIS attempt's own session
+	// (applyInboundRedaction creates it with this channel's flags), so failover/race never
+	// shares a placeholder mapping across channels. redactApplied gates response restoration
+	// (clean traffic never pays restore cost); redactFailed marks fail-closed rejection;
+	// redactSse is the stream restorer on the main goroutine and redactStreamBroken degrades
+	// restoration to an explicit error.
 	redactSession      *redact.Session
 	redactApplied      bool
 	redactFailed       bool
@@ -507,14 +504,17 @@ type attemptResult struct {
 	// Skipped 表示这次「尝试」根本没发出去：渠道级硬限流闸门（见
 	// balancer.AdmitChannelGate）没占到「渠道并发位 + 渠道 RPM 名额」。
 	// 它刻意不是一种失败：没有字节能到达上游，所以不计入 attempt 错误统计、不碰
-	// 熔断器、不扣渠道健康分、也不 pin 救援窗口。主循环看到它只记一条 skipped
-	// 审计（AttemptSkipped，带 SkipReason）然后换下一个候选；整轮候选全被拒时，
-	// 终态是 429 channel_rate_limited（渠道此刻满），不是 5xx（上游坏）。
+	// 熔断器/健康分，也不 pin 救援窗口；主循环只记一条 skipped 审计（带 SkipReason）
+	// 然后换下一个候选。整轮候选全被拒时终态是 429 channel_rate_limited（渠道满，不是上游坏）。
 	Skipped    bool
 	SkipReason string // 被拒的维度：channel_concurrency_limit / channel_rpm_limit
 
 	// FirstFailureAt：竞速交回的「首个可救失败时刻」事实，只有唯一 owner 用它钉 S（A12）。
 	FirstFailureAt time.Time
+
+	// KeyQuotaExhausted：上游明确说「这把凭据的额度永久耗尽且等不回来」（isExhaustedQuotaWithoutRetryWindow）。
+	// 只影响本请求内是否再选同一把 Key，不改换 Key/渠道的语义，也不把普通 429 当永久。
+	KeyQuotaExhausted bool
 
 	// GateSkippedChannels 是这一波（单次尝试或一段竞速 wave）被闸门拒掉的渠道快照
 	// （ChannelID + 该渠道的上限配置），只在 Skipped=true 时有值。主循环把它并进

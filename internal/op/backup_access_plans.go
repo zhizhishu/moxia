@@ -70,7 +70,7 @@ func exportAccessPlanTables(conn *gorm.DB, d *model.DBDump) error {
 
 // importAccessPlanTables 在调用方的事务里按「父 → 子 → 绑定」写方案段。
 func importAccessPlanTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImportResult) error {
-	if dump.Version < dbDumpVersion || !dbDumpHasAccessPlanSection(dump) {
+	if dump.Version < 3 || !dbDumpHasAccessPlanSection(dump) {
 		return nil
 	}
 	if err := upsertImportedAccessRows(tx, res, &model.AccessRouteProfile{}, "access_route_profiles",

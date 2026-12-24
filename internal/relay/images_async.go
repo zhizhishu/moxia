@@ -696,7 +696,7 @@ func ImageTaskRunUpstream(
 			releaseGate.Release()
 		}
 	}()
-	debugCall := taskLog.debugBegin(channel)
+	debugCall := taskLog.debugBegin(channel, channelKey)
 	// 字节出门口：请求已构造完、只差这一下真的发出去。封口后名额不退（feat/rpm-tpm：
 	// 上游 4xx/5xx/超时都算一次）；req 的 context 已结束（单条超时/整轮预算收工）时
 	// sealGateAdmissionBeforeSend 不封口，交给上面的 Release 按 seq 退还 RPM/TPM 预占。
@@ -724,7 +724,7 @@ func ImageTaskRunUpstream(
 		debugCall.errorBody(respBody)
 		// 上游错误体的摘要（经 xredact 脱敏 + 截断）留给运维诊断；
 		// 它进的是 image_tasks.error_message 与本次 Warn 日志，不是 result_json。
-		summary := upstreamBodySummary(string(respBody))
+		summary := upstreamBodySummary(string(respBody), attemptAuditSecrets(channel, channelKey)...)
 		if summary == "" {
 			summary = http.StatusText(respUp.StatusCode)
 		}

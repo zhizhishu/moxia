@@ -11,6 +11,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/cache"
 	"github.com/zhizhishu/moxia/internal/utils/log"
+	"gorm.io/gorm"
 )
 
 var userCache = cache.New[int, model.User](8)
@@ -158,11 +159,14 @@ func UserInit() error {
 }
 
 func backfillLegacyOwnership(ctx context.Context) error {
-	admin, err := UserDefaultAdmin(ctx)
-	if err != nil {
-		return err
+	return backfillLegacyOwnershipDB(db.GetDB().WithContext(ctx))
+}
+
+func backfillLegacyOwnershipDB(conn *gorm.DB) error {
+	var admin model.User
+	if err := conn.Select("id").Where("role = ?", model.UserRoleAdmin).Order("id").First(&admin).Error; err != nil {
+		return fmt.Errorf("default admin user not found: %w", err)
 	}
-	conn := db.GetDB().WithContext(ctx)
 	if conn.Migrator().HasColumn(&model.APIKey{}, "user_id") {
 		if err := conn.Model(&model.APIKey{}).Where("user_id = 0 OR user_id IS NULL").Update("user_id", admin.ID).Error; err != nil {
 			return fmt.Errorf("failed to backfill api key owner: %w", err)

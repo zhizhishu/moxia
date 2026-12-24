@@ -30,27 +30,34 @@ type relayHandlerPhases struct {
 	clientSessionKey    string
 	preferStreamRouting bool
 	routeResult         routeGroupResult
-	group               dbmodel.Group
-	iter                *balancer.Iterator
-	metrics             *RelayMetrics
-	originalRequest     *http.Request
-	requestState        *RequestState
-	base                attemptBase
-	rescueLease         *rescueEpisodeLease
-	req                 *relayRequest
-	requestEndpoint     string
-	requestAudit        *requestAuditPlan
-	policyReplay        *policyReplayPlan
-	promptRules         []dbmodel.PromptRule
-	lastErr             error
-	allAttempts         []dbmodel.ChannelAttempt
-	attemptTerms        []string
-	attemptSecrets      []string // 本轮实际用过渠道的 key/base URL 原文，供回下游报错精确打码
-	triedReturnGroup    bool
-	interventionRounds  int
-	fatalClientErr      error // 确定性客户端错误(上下文超长/请求体非法): 停止遍历与救援, 原样透传真实 4xx
-	requestSucceeded    bool  // 重试前的 lastErr 可能仍非 nil，终态需按真实成功结果判断
-	machineRescueRan    bool  // startRecovery 首次 pin 成功即置真: 预算耗尽/机器终止都据此压制同名消息
+
+	// originRoute 是请求起始那一次选路的**不可变**身份（A02）：救援重选只改 routeResult
+	// （本轮候选），originRoute 永不被覆盖。撤权后的重选不得把请求降级成全站候选，
+	// 也不再允许回落到全站模型池（见 selectRouteGroupScoped / shouldReturnToOriginalPool）。
+	originRoute  routeGroupResult
+	manualOrigin op.InterventionOrigin
+
+	group              dbmodel.Group
+	iter               *balancer.Iterator
+	metrics            *RelayMetrics
+	originalRequest    *http.Request
+	requestState       *RequestState
+	base               attemptBase
+	rescueLease        *rescueEpisodeLease
+	req                *relayRequest
+	requestEndpoint    string
+	requestAudit       *requestAuditPlan
+	policyReplay       *policyReplayPlan
+	promptRules        []dbmodel.PromptRule
+	lastErr            error
+	allAttempts        []dbmodel.ChannelAttempt
+	attemptTerms       []string
+	attemptSecrets     []string // 本轮实际用过渠道的 key/base URL 原文，供回下游报错精确打码
+	triedReturnGroup   bool
+	interventionRounds int
+	fatalClientErr     error // 确定性客户端错误(上下文超长/请求体非法): 停止遍历与救援, 原样透传真实 4xx
+	requestSucceeded   bool  // 重试前的 lastErr 可能仍非 nil，终态需按真实成功结果判断
+	machineRescueRan   bool  // startRecovery 首次 pin 成功即置真: 预算耗尽/机器终止都据此压制同名消息
 
 	// Routing-trace observations owned by this handler goroutine. The trace
 	// itself lives in routingTraceState and is mutated under that store's lock.
@@ -173,6 +180,7 @@ func newHandlerRelayPhases(
 		clientSessionKey:    clientSessionKey,
 		preferStreamRouting: preferStreamRouting,
 		routeResult:         routeResult,
+		originRoute:         routeResult,
 		group:               group,
 		iter:                iter,
 		metrics:             metrics,
@@ -188,6 +196,7 @@ func newHandlerRelayPhases(
 		rescueFired:         &atomic.Bool{},
 		rescueScheduler:     newRescueScheduler(req.totalDeadline),
 	}
+	h.manualOrigin = h.freezeManualOrigin()
 	return h
 }
 

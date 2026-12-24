@@ -1,7 +1,8 @@
 package relay
 
-// pack-1128 监工纠偏双向钉：同一条带假 key 的上游错误——
-// 落库/审计（admin）原样保留，回下游客户端的报错必须打码。
+// pack-1128 双向钉的 B01 修正：同一条带假 key 的上游错误——
+// 落库/审计侧按 B01 只遮蔽**渠道自己的上游凭据**与凭据形状（§B01），回下游客户端的
+// 报错必须同样打码；用户请求内容不经这条路径，原文保留（见 admin_redaction_b01_test.go）。
 
 import (
 	"net/http"
@@ -21,10 +22,10 @@ func TestUpstreamErrorLogVerbatimClientRedacted(t *testing.T) {
 	upErr := newUpstreamError(http.StatusUnauthorized,
 		[]byte(`{"error":{"message":"bad key `+fakeKey+` rejected, see https://up.example/v1?key=`+fakeKey+`"}}`))
 
-	// 审计/落库侧：原样。
-	audit := auditErrorMessage(upErr)
-	if !strings.Contains(audit, fakeKey) {
-		t.Fatalf("audit message must preserve upstream text verbatim: %q", audit)
+	// 审计/落库侧：与客户端同一份遮蔽（B01）——渠道 key 本体与凭据形状都不许落库。
+	audit := auditErrorMessage(upErr, fakeKey)
+	if strings.Contains(audit, fakeKey) {
+		t.Fatalf("admin audit must mask the upstream credential: %q", audit)
 	}
 
 	// 客户端侧：打码在唯一出口 relayErrorResponse 统一做。
@@ -55,8 +56,8 @@ func TestClientSafeUpstreamMessageExactKeyAndHost(t *testing.T) {
 	if !strings.Contains(out, "[已省略]") {
 		t.Fatalf("exact replacement marker missing: %s", out)
 	}
-	// 日志侧从不走这个函数：原文原样。
-	if strings.Contains(raw, fakeKey) != true || strings.Contains(raw, fakeHost) != true {
+	// 日志侧：`adminSafeUpstreamText` 与客户端出口同一套替换；原文本身不被改写。
+	if !strings.Contains(raw, fakeKey) || !strings.Contains(raw, fakeHost) {
 		t.Fatal("test premise broken")
 	}
 }
@@ -79,8 +80,8 @@ func TestRelayErrorResponseExactRedactionExit(t *testing.T) {
 	if strings.Contains(fallback, fakeKey) {
 		t.Fatalf("pattern fallback must redact sk- shaped key: %q", fallback)
 	}
-	// 审计侧同一条错误原样。
-	if audit := auditErrorMessage(upErr); !strings.Contains(audit, fakeKey) {
-		t.Fatalf("audit must be verbatim: %q", audit)
+	// 审计侧同一条错误同样遮蔽（B01）。
+	if audit := auditErrorMessage(upErr); strings.Contains(audit, fakeKey) {
+		t.Fatalf("audit must mask sk- shaped key: %q", audit)
 	}
 }

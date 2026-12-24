@@ -7,7 +7,9 @@ package relay
 //   - 不读、不重挂请求体（出站 body 字节由「记录发给上游的实际请求」开关单独负责）；
 //   - 不碰 TLS、头序、路由、计费。关闭时 m.debug == nil，所有钩子第一行就返回。
 //
-// pack-1128（用户 11-28 拍板）：捕获内容含凭据类头一律原样落库，不再打码/隐藏。
+// 入站业务内容与出站观测分开：出站认证头、本渠道凭据在截断/复制进记录器之前隐藏。
+// B01（用户本轮拍板）：上游响应体 / 传输错误 / 上游 URL 这三处只遮蔽**渠道自己的**凭据
+// （精确值 + Bearer/sk-/AKIA 等形状，见 admin_safe_upstream.go）；用户请求内容不经这里。
 // 每一项都有上限，整份再有总上限。
 
 import (
@@ -43,12 +45,20 @@ type debugRecorder struct {
 	targetChannelID   int
 	targetChannelName string
 	targetKeyID       int
+
+	targetSecrets       []string
+	targetHeaderSecrets []string
 }
 
 type debugCall struct {
 	d      *debugRecorder
 	rec    dbmodel.RelayLogDebugCall
 	sentAt time.Time
+
+	// secrets 是这一发上游调用实际使用的渠道凭据原文（attemptSecretValues）：上游响应体/
+	// 传输错误/上游 URL 写进管理员日志前先精确替换掉它们（B01）。用户请求体不经这里。
+	secrets       []string
+	headerSecrets []string
 }
 
 // newDebugRecorder 只在调试模式打开时返回记录器；关着返回 nil。
@@ -115,13 +125,15 @@ func debugGroupModeName(mode dbmodel.GroupMode) string {
 	}
 }
 
-// target 告诉记录器下一次上游调用属于哪个渠道、哪把 Key（只记编号，不碰 Key 本身）。
-func (d *debugRecorder) target(channel *dbmodel.Channel, keyID int) {
+// target freezes the actual credential for this serial send, not just its DB id.
+func (d *debugRecorder) target(channel *dbmodel.Channel, keyID int, keyMaterial string) {
 	if d == nil {
 		return
 	}
 	d.mu.Lock()
 	d.targetChannelID, d.targetChannelName, d.targetKeyID = 0, "", keyID
+	d.targetSecrets = attemptAuditSecrets(channel, keyMaterial)
+	d.targetHeaderSecrets = debugChannelHeaderSecrets(channel, keyMaterial)
 	if channel != nil {
 		d.targetChannelID, d.targetChannelName = channel.ID, channel.Name
 	}
@@ -129,12 +141,12 @@ func (d *debugRecorder) target(channel *dbmodel.Channel, keyID int) {
 }
 
 // begin 在发往上游之前调用，只记时间和渠道，不碰请求。超过次数上限返回 nil。
-func (d *debugRecorder) begin(channelID int, channelName string, keyID int) *debugCall {
+func (d *debugRecorder) begin(channelID int, channelName string, keyID int, secrets, headerSecrets []string) *debugCall {
 	if d == nil {
 		return nil
 	}
 	now := time.Now()
-	call := &debugCall{d: d, sentAt: now}
+	call := &debugCall{d: d, sentAt: now, secrets: secrets, headerSecrets: headerSecrets}
 	call.rec.StartMs = now.Sub(d.start).Milliseconds()
 	call.rec.ChannelID = channelID
 	call.rec.ChannelName = channelName
@@ -155,8 +167,9 @@ func (d *debugRecorder) beginTarget() *debugCall {
 	}
 	d.mu.Lock()
 	id, name, key := d.targetChannelID, d.targetChannelName, d.targetKeyID
+	secrets, headerSecrets := d.targetSecrets, d.targetHeaderSecrets // immutable per target
 	d.mu.Unlock()
-	return d.begin(id, name, key)
+	return d.begin(id, name, key, secrets, headerSecrets)
 }
 
 type debugRecorderKey struct{}
@@ -195,22 +208,34 @@ func (c *debugCall) end(req *http.Request, resp *http.Response, err error) {
 	headerMs := time.Since(c.sentAt).Milliseconds()
 	var method, url string
 	var reqHeaders []dbmodel.RelayLogDebugHeader
+	// Collect both sides before projecting either: response cookies and request
+	// authorization can be echoed under any header name or in the error body.
+	headerSecrets := append([]string(nil), c.headerSecrets...)
+	if req != nil {
+		headerSecrets = headerCredentials(req.Header, headerSecrets)
+	}
+	if resp != nil {
+		headerSecrets = headerCredentials(resp.Header, headerSecrets)
+	}
+	c.secrets = append(append([]string(nil), c.secrets...), headerSecrets...)
 	if req != nil {
 		method = req.Method
 		if req.URL != nil {
-			url = truncateUTF8(req.URL.String(), dbmodel.RelayLogDebugMaxHeaderValue*2)
+			// URL 已去掉查询串里的渠道凭据：Gemini 一类渠道的 key 就在 query 上。
+			url = truncateUTF8(adminSafeUpstreamText(req.URL.String(), c.secrets...), dbmodel.RelayLogDebugMaxHeaderValue*2)
 		}
-		reqHeaders = debugHeaders(req.Header)
+		reqHeaders = debugOutboundHeaders(req.Header, headerSecrets)
 	}
 	var status int
 	var respHeaders []dbmodel.RelayLogDebugHeader
 	if resp != nil {
 		status = resp.StatusCode
-		respHeaders = debugHeaders(resp.Header)
+		respHeaders = debugOutboundHeaders(resp.Header, headerSecrets)
 	}
 	var errText string
 	if err != nil {
-		errText = truncateUTF8(err.Error(), 1024)
+		// 传输错误会带完整 URL（含 ?key=）与地址：上游侧文本，先遮蔽渠道凭据（B01）。
+		errText = truncateUTF8(adminSafeUpstreamText(err.Error(), c.secrets...), 1024)
 	}
 	c.d.mu.Lock()
 	c.rec.Method = method
@@ -223,12 +248,12 @@ func (c *debugCall) end(req *http.Request, resp *http.Response, err error) {
 	c.d.mu.Unlock()
 }
 
-// errorBody 记下上游非 2xx 的原文（打码、上限 8KB）。body 是已经读出来的副本。
+// errorBody 记下上游非 2xx 的原文（渠道凭据遮蔽、上限 8KB）。body 是已经读出来的副本。
 func (c *debugCall) errorBody(body []byte) {
 	if c == nil || len(body) == 0 {
 		return
 	}
-	text := truncateUTF8(string(body), dbmodel.RelayLogDebugMaxErrorBody)
+	text := truncateUTF8(adminSafeUpstreamText(string(body), c.secrets...), dbmodel.RelayLogDebugMaxErrorBody)
 	c.d.mu.Lock()
 	c.rec.ErrorBody = text
 	c.d.mu.Unlock()
@@ -256,7 +281,7 @@ func (ra *relayAttempt) debugBeginCall() *debugCall {
 	if ra.channel != nil {
 		id, name = ra.channel.ID, ra.channel.Name
 	}
-	call := ra.metrics.debug.begin(id, name, ra.usedKey.ID)
+	call := ra.metrics.debug.begin(id, name, ra.usedKey.ID, attemptAuditSecrets(ra.channel, ra.usedKey.ChannelKey), debugChannelHeaderSecrets(ra.channel, ra.usedKey.ChannelKey))
 	// 超过次数上限时 call 为 nil：同样覆盖掉，免得报错原文写到上一发的记录里。
 	ra.debugCall = call
 	return call
@@ -390,10 +415,11 @@ func capDebugInfo(info *dbmodel.RelayLogDebugInfo) {
 	}
 }
 
-
-// debugHeaders 把一组头转成可落库的列表：按名字排序、凭据整值隐藏、其余值打码并截断。
-// 只读 h，不修改。
 func debugHeaders(h http.Header) []dbmodel.RelayLogDebugHeader {
+	return debugHeaderList(h, nil)
+}
+
+func debugHeaderList(h http.Header, mask func(name, value string) string) []dbmodel.RelayLogDebugHeader {
 	if len(h) == 0 {
 		return nil
 	}
@@ -407,7 +433,19 @@ func debugHeaders(h http.Header) []dbmodel.RelayLogDebugHeader {
 		if len(out) >= dbmodel.RelayLogDebugMaxHeaders {
 			break
 		}
-		value := truncateUTF8(strings.Join(h[name], ", "), dbmodel.RelayLogDebugMaxHeaderValue)
+		var value string
+		if mask != nil {
+			for _, entry := range h[name] {
+				if mask(name, entry) == dbmodel.RelayLogDebugHeaderHiddenTag {
+					value = dbmodel.RelayLogDebugHeaderHiddenTag
+					break
+				}
+			}
+		}
+		if value == "" {
+			value = strings.Join(h[name], ", ")
+		}
+		value = truncateUTF8(value, dbmodel.RelayLogDebugMaxHeaderValue)
 		out = append(out, dbmodel.RelayLogDebugHeader{Name: truncateUTF8(name, 128), Value: value})
 	}
 	return out

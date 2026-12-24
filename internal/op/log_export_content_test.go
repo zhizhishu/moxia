@@ -20,6 +20,11 @@ import (
 // 这条测试同时钉住两侧：要正文时真的有，要摘要时真的没有（摘要不能顺带泄露）。
 func TestRelayLogExportIncludesContentWhenRequested(t *testing.T) {
 	ctx := setupRelayLogTest(t)
+	admin := model.User{Username: "content-export-admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	if err := db.GetDB().Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	viewer := RelayLogExportViewer{ActorUserID: admin.ID, IsAdmin: true}
 
 	const reqBody = `{"model":"kimi-k3","messages":[{"role":"user","content":"SECRET_PROMPT_MARKER"}]}`
 	const respBody = `{"choices":[{"message":{"content":"SECRET_REPLY_MARKER"}}]}`
@@ -37,7 +42,7 @@ func TestRelayLogExportIncludesContentWhenRequested(t *testing.T) {
 
 	// ---- 场景 A：完整导出（userSummary=false）→ 正文必须存在 ----
 	var full bytes.Buffer
-	if err := RelayLogStreamExportNDJSON(ctx, &full, nil, nil, 100, &model.RelayLogScope{}, false); err != nil {
+	if err := RelayLogStreamExportNDJSON(ctx, &full, nil, nil, 100, &model.RelayLogScope{}, false, viewer); err != nil {
 		t.Fatalf("export full: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(full.String()), "\n")
@@ -60,7 +65,7 @@ func TestRelayLogExportIncludesContentWhenRequested(t *testing.T) {
 
 	// ---- 场景 B：摘要导出（userSummary=true）→ 正文必须被清掉 ----
 	var summary bytes.Buffer
-	if err := RelayLogStreamExportNDJSON(ctx, &summary, nil, nil, 100, &model.RelayLogScope{}, true); err != nil {
+	if err := RelayLogStreamExportNDJSON(ctx, &summary, nil, nil, 100, &model.RelayLogScope{}, true, viewer); err != nil {
 		t.Fatalf("export summary: %v", err)
 	}
 	if strings.Contains(summary.String(), "SECRET_PROMPT_MARKER") ||

@@ -245,20 +245,11 @@ func runRaceContenders(
 				return
 			}
 
-			// 票的所有权交给这个 contender 自己的 attempt（一 contender 一票）：封口不在本 goroutine
-			// 里拍板，而是由实际发送层 relayAttempt.sendRequest 在 URL/body/头/client 构造完、紧贴
-			// 真实 Do 之前完成。上面准备失败（prepareRacerAttemptForTemplate）时票仍未封口，
-			// finishAttempt 的 Release 会退还 RPM/TPM 预占；真的发出去（包括输家被取消、赢家成功）
-			// 封口后名额不退，按实际派发次数计一次（feat/rpm-tpm 方案 7.2）。
-			if ra != nil {
-				ra.gateTicket = releaseGate
-			}
-
-			// Bound this racer's upstream lifetime by the request's absolute ceiling (a no-op
-			// when no budget is armed). cancelAll only cancels raceCtx, and the winner's
-			// racerCancel is released after response handling, so the winner body stays readable.
+			// The wave only fences new sends; an admitted response keeps its own lifetime.
+			// A denied prepared racer leaves the ticket unsealed for deferred Release.
 			if outboundReq != nil {
-				outboundReq = outboundReq.WithContext(ra.boundUpstreamLifetime(racerCtx))
+				wireCtx := withRaceDispatchPermit(ra.boundUpstreamLifetime(racerCtx), raceCtx, releaseGate)
+				outboundReq = outboundReq.WithContext(wireCtx)
 			}
 			// 渠道等待时间的起点统一到「真的发包」那一刻：sendRequestObserved 底层
 			// （dispatchUpstream）打点，普通链和竞速 contender 用的是同一处。metrics 是
@@ -269,6 +260,9 @@ func runRaceContenders(
 			}
 			startTime = time.Now()
 			resp, sendErr = ra.sendRequestObserved(outboundReq)
+			if sendErr == errRaceDispatchStopped {
+				return // No physical dispatch, attempt telemetry or sealed gate reservation.
+			}
 			// 打点拿到了就按它起算：这次尝试里发包之前的本地准备（鉴权 / body 构建 /
 			// 审计 / 建客户端）不是在等渠道，不能记到渠道头上。没走到发包点（打点仍为
 			// 零）才退回发包前那个兜底时刻。
@@ -452,16 +446,16 @@ func runRaceContenders(
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, upstreamErrorBodyLimit))
 			observedAt := time.Now()
 			upErr := newUpstreamError(resp.StatusCode, body)
+			if d, ok := retryAfterFromHeader(resp.Header); ok {
+				upErr.retryAfter = d
+				upErr.hasRetryAfter = true
+			}
 			noteRefusal(upErr, resp.StatusCode, contender.channel.ID, observedAt)
 			_ = resp.Body.Close()
 			cleanedUp = true
 			ra.debugErrorBody(body)
 			finishAttempt()
 			racerCancel()
-			if d, ok := retryAfterFromHeader(resp.Header); ok {
-				upErr.retryAfter = d
-				upErr.hasRetryAfter = true
-			}
 			resultsChan <- racerResult{
 				keyIndex:        idx,
 				channel:         contender.channel,
@@ -654,7 +648,7 @@ func runRaceContenders(
 		// Handling failed after winning response header
 		recStatus := attemptStatusCode(winner.statusCode, handleErr)
 		op.ChannelKeyRecordUse(winnerRA.usedKey, recStatus, usedAt, 0)
-		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(handleErr), winnerDuration)
+		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(handleErr, attemptAuditSecrets(winner.channel, winner.key.ChannelKey)...), winnerDuration)
 
 		breakerCounted := shouldRecordBreakerFailure(recStatus, handleErr)
 		if breakerCounted {

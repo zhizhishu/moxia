@@ -29,7 +29,7 @@ func TestNextRaceWaveOnePerChannelThenFill(t *testing.T) {
 		testRaceContender(1, 12, 5),
 		testRaceContender(2, 22, 5),
 	}
-	wave, rest := nextRaceWave(queue)
+	wave, rest := nextRaceWave(queue, nil)
 	if len(wave) != 5 {
 		t.Fatalf("wave size = %d, want 5", len(wave))
 	}
@@ -51,7 +51,7 @@ func TestNextRaceWaveGlobalCapFive(t *testing.T) {
 		testRaceContender(5, 51, 5),
 		testRaceContender(6, 61, 5),
 	}
-	wave, rest := nextRaceWave(queue)
+	wave, rest := nextRaceWave(queue, nil)
 	if len(wave) != 5 {
 		t.Fatalf("global cap must be 5, got %d", len(wave))
 	}
@@ -70,12 +70,57 @@ func TestNextRaceWavePerChannelClamp(t *testing.T) {
 		testRaceContender(1, 13, 2),
 		testRaceContender(2, 23, 2),
 	}
-	wave, rest := nextRaceWave(queue)
+	wave, rest := nextRaceWave(queue, nil)
 	if len(wave) != 4 {
 		t.Fatalf("per-channel clamp 2 across 2 channels -> wave 4, got %d", len(wave))
 	}
 	if len(rest) != 2 {
 		t.Fatalf("rest = %d, want 2", len(rest))
+	}
+}
+
+func TestRaceQuotaRefusalAtPeerSelectionAndNextWave(t *testing.T) {
+	for _, mode := range []string{dbmodel.CircuitModeDirect, dbmodel.CircuitModeGentle, dbmodel.CircuitModeStandard} {
+		t.Run(mode, func(t *testing.T) {
+			const channelID, keyID = 62307, 623071
+			key := dbmodel.ChannelKey{ID: keyID, ChannelID: channelID, Enabled: true, ChannelKey: "fixture-only"}
+			channel := &dbmodel.Channel{ID: channelID, Enabled: true, CircuitMode: mode, Keys: []dbmodel.ChannelKey{key}}
+			if err := channel.NormalizeCircuitProtection(); err != nil || channel.ResolveCircuitMode() != mode {
+				t.Fatalf("bad circuit mode fixture: %s, %v", channel.ResolveCircuitMode(), err)
+			}
+			req := &relayRequest{metrics: &RelayMetrics{}}
+			item := dbmodel.GroupItem{ChannelID: channelID, ModelName: "mx6-model"}
+			peerKeys := func(preset []dbmodel.ChannelKey) []dbmodel.ChannelKey {
+				return raceKeysForChannel(req, item, channel, "chat", item.ModelName, "stream", preset)
+			}
+			busy := newUpstreamError(http.StatusTooManyRequests, []byte(a03TransientRateLimitBody))
+			busy.retryAfter, busy.hasRetryAfter = 5*time.Second, true
+			req.metrics.burnKeyIfQuotaExhausted(channel, keyID, busy)
+			if keys := peerKeys(nil); len(keys) != 1 || keys[0].ID != keyID {
+				t.Fatal("a temporary 429 must not permanently exclude the key")
+			}
+			// Snapshot the queue before the previous wave reports a permanent refusal.
+			queue := []raceContender{{channel: channel, key: key}}
+			refused := newUpstreamError(http.StatusTooManyRequests, []byte(a03PermanentQuotaBody))
+			req.metrics.burnKeyIfQuotaExhausted(channel, keyID, refused)
+			if mode == dbmodel.CircuitModeDirect {
+				// 熔断全关：不做本地拉黑，名单与已建队列都照常保留这把 Key。
+				if keys := peerKeys(nil); len(keys) != 1 || keys[0].ID != keyID {
+					t.Fatal("direct tier must not exclude a quota-refused key")
+				}
+				if wave, _ := nextRaceWave(queue, req.metrics); len(wave) != 1 {
+					t.Fatal("direct tier must keep the key in the prebuilt queue")
+				}
+				return
+			}
+			if len(peerKeys(nil)) != 0 || len(peerKeys(channel.Keys)) != 0 {
+				t.Fatal("peer collection or a preset list restored the refused key")
+			}
+			wave, rest := nextRaceWave(queue, req.metrics)
+			if len(wave) != 0 || len(rest) != 0 {
+				t.Fatal("a prebuilt queue must neither dispatch nor requeue the refused key")
+			}
+		})
 	}
 }
 
@@ -277,5 +322,86 @@ func TestInterleaveGroupRaceContendersRoundRobin(t *testing.T) {
 		if !got[i].promptOverridesApplied {
 			t.Fatalf("interleave[%d] must carry promptOverridesApplied", i)
 		}
+	}
+}
+
+func TestWaveStopDuringPreparationNeverCallsTransport(t *testing.T) {
+	const channelID = 736210
+	balancer.ResetChannelGates()
+	t.Cleanup(balancer.ResetChannelGates)
+	wave, stop := context.WithCancel(context.Background())
+	defer stop()
+	ticket, reason := balancer.AdmitChannelGate(context.Background(), channelID, 1, 1, 10, 3, 0, nil)
+	if reason != "" || ticket == nil {
+		t.Fatalf("fixture gate: %s", reason)
+	}
+	t.Cleanup(ticket.Release)
+	ctx := withRaceDispatchPermit(context.Background(), wave, ticket)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://fixture.invalid", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ra := &relayAttempt{relayRequest: &relayRequest{metrics: &RelayMetrics{}}}
+	hits := 0
+	client := &http.Client{Transport: replayTestTransport(func(r *http.Request) (*http.Response, error) {
+		hits++
+		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody, Request: r}, nil
+	})}
+	preparing, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		close(preparing)
+		<-release // Even cancellation-oblivious local preparation finishes normally.
+		_, err := ra.dispatchUpstream(client, req)
+		done <- err
+	}()
+	<-preparing
+	stop()
+	close(release)
+	if got := <-done; got != errRaceDispatchStopped || hits != 0 || !ra.metrics.attemptDispatchAt.IsZero() {
+		t.Fatalf("stop before wire: err=%v transportCalls=%d sent=%v", got, hits, ra.metrics.attemptDispatchAt)
+	}
+	ticket.Release()
+	if rpm, tpm := balancer.ChannelGateCurrentRPM(channelID), balancer.ChannelGateCurrentTPM(channelID); rpm != 0 || tpm != 0 {
+		t.Fatalf("unsent racer consumed quota: rpm=%d tpm=%d", rpm, tpm)
+	}
+}
+
+func TestStoppingWaveDoesNotCancelAdmittedResponse(t *testing.T) {
+	wave, stop := context.WithCancel(context.Background())
+	defer stop()
+	ctx := withRaceDispatchPermit(context.Background(), wave, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://fixture.invalid", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	client := &http.Client{Transport: replayTestTransport(func(r *http.Request) (*http.Response, error) {
+		close(entered)
+		<-release
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody, Request: r}, nil
+	})}
+	done := make(chan error, 1)
+	go func() {
+		resp, err := (*relayAttempt)(nil).dispatchUpstream(client, req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("transport never admitted: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("transport never admitted")
+	}
+	stop()
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("prior admission must not be revoked: %v", err)
 	}
 }

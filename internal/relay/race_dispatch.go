@@ -53,10 +53,12 @@ func runChannelRace(
 // Because the queue is round-robin interleaved, taking the prefix yields one key per
 // channel first, then fills the remaining global slots. The untouched tail is returned
 // for the next wave — this is a pure splitter, not a scheduler.
-func nextRaceWave(queue []raceContender) (wave []raceContender, rest []raceContender) {
+func nextRaceWave(queue []raceContender, metrics *RelayMetrics) (wave []raceContender, rest []raceContender) {
 	perChannel := make(map[int]int)
 	for _, c := range queue {
-		if c.channel == nil {
+		// The previous wave may have reported a permanent refusal after this
+		// queue was composed. Never carry that key into another wave.
+		if c.channel == nil || metrics.keyBurned(c.key.ID) {
 			continue
 		}
 		if len(wave) >= raceWaveGlobalCap {
@@ -106,6 +108,10 @@ func runGroupRace(
 	var maxRetryAfter time.Duration
 	var firstFailureAt time.Time
 	ranAny := false
+	var metrics *RelayMetrics
+	if parentReq != nil {
+		metrics = parentReq.metrics
+	}
 
 	for len(queue) > 0 {
 		// Never launch another wave once the caller's context is gone: the client
@@ -117,7 +123,7 @@ func runGroupRace(
 			}
 			break
 		}
-		wave, rest := nextRaceWave(queue)
+		wave, rest := nextRaceWave(queue, metrics)
 		if len(wave) == 0 {
 			break
 		}

@@ -31,6 +31,9 @@ type DBDump struct {
 	UserAccessPlans         []UserAccessPlan         `json:"user_access_plans,omitempty"`
 	APIKeyAccessPlans       []APIKeyAccessPlan       `json:"api_key_access_plans,omitempty"`
 
+	// Admin-login backup only. Never embed this section in a user-facing response.
+	Wallet *WalletBackup `json:"wallet,omitempty"`
+
 	StatsTotal   []StatsTotal   `json:"stats_total,omitempty"`
 	StatsDaily   []StatsDaily   `json:"stats_daily,omitempty"`
 	StatsHourly  []StatsHourly  `json:"stats_hourly,omitempty"`

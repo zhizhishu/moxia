@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sync"
 	"time"
@@ -14,11 +15,32 @@ import (
 
 // dbDumpVersion 3 起备份带方案 / 路由 / 计费 / 绑定九张表（见 model.DBDump）。
 // 3 只加数组、不改旧字段：v1、v2 备份照常导入，旧版本二进制拒收 v3（版本只单向前进）。
-const dbDumpVersion = 3
+const dbDumpVersion = 4
 
 func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DBDump, error) {
-	conn := db.GetReadDB().WithContext(ctx)
+	conn := db.GetDB().WithContext(ctx)
+	options := &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}
+	if db.IsSQLite(conn) {
+		options = nil // SQLite pins a snapshot at the first read of a transaction.
+	}
+	var dump *model.DBDump
+	err := conn.Transaction(func(tx *gorm.DB) error {
+		var err error
+		dump, err = exportDBSnapshot(tx, includeLogs, includeStats)
+		return err
+	}, options)
+	if err != nil {
+		return nil, err
+	}
+	if includeLogs {
+		if err := RelayLogHydrateBodies(ctx, dump.RelayLogs); err != nil {
+			return nil, fmt.Errorf("hydrate relay_logs: %w", err)
+		}
+	}
+	return dump, nil
+}
 
+func exportDBSnapshot(conn *gorm.DB, includeLogs, includeStats bool) (*model.DBDump, error) {
 	d := &model.DBDump{
 		Version:      dbDumpVersion,
 		ExportedAt:   time.Now().UTC(),
@@ -51,6 +73,10 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 		return nil, err
 	}
 
+	if err := exportWalletTables(conn, d); err != nil {
+		return nil, err
+	}
+
 	if includeStats {
 		if err := conn.Find(&d.StatsTotal).Error; err != nil {
 			return nil, fmt.Errorf("export stats_total: %w", err)
@@ -75,9 +101,6 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 	if includeLogs {
 		if err := conn.Find(&d.RelayLogs).Error; err != nil {
 			return nil, fmt.Errorf("export relay_logs: %w", err)
-		}
-		if err := RelayLogHydrateBodies(ctx, d.RelayLogs); err != nil {
-			return nil, fmt.Errorf("hydrate relay_logs: %w", err)
 		}
 	}
 
@@ -162,18 +185,21 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 	res := &model.DBImportResult{RowsAffected: map[string]int64{}}
 
 	err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		if err := checkBackupWriter(tx); err != nil {
+			return err
+		}
 		// base tables
 		if n, err := createDoNothing(tx, dump.Users); err != nil {
 			return fmt.Errorf("import users: %w", err)
 		} else {
 			res.RowsAffected["users"] = n
 		}
-		if n, err := createDoNothing(tx, prepareImportedChannels(dump.Channels)); err != nil {
+		if n, err := createBackupSwitches(tx, dump.Version, prepareImportedChannels(dump.Channels), func(v model.Channel) (int, bool) { return v.ID, v.Enabled }); err != nil {
 			return fmt.Errorf("import channels: %w", err)
 		} else {
 			res.RowsAffected["channels"] = n
 		}
-		if n, err := createDoNothing(tx, dump.ChannelKeys); err != nil {
+		if n, err := createBackupSwitches(tx, dump.Version, dump.ChannelKeys, func(v model.ChannelKey) (int, bool) { return v.ID, v.Enabled }); err != nil {
 			return fmt.Errorf("import channel_keys: %w", err)
 		} else {
 			res.RowsAffected["channel_keys"] = n
@@ -183,7 +209,7 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 		} else {
 			res.RowsAffected["llm_infos"] = n
 		}
-		if n, err := createDoNothing(tx, dump.APIKeys); err != nil {
+		if n, err := createBackupSwitches(tx, dump.Version, dump.APIKeys, func(v model.APIKey) (int, bool) { return v.ID, v.Enabled }); err != nil {
 			return fmt.Errorf("import api_keys: %w", err)
 		} else {
 			res.RowsAffected["api_keys"] = n
@@ -200,6 +226,10 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 		}
 		// 方案段必须排在 users / api_keys 之后：绑定与主档列都指向上面刚写的行。
 		if err := importAccessPlanTables(tx, dump, res); err != nil {
+			return err
+		}
+
+		if err := importWalletTables(tx, dump, res); err != nil {
 			return err
 		}
 
@@ -244,12 +274,9 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 			}
 		}
 
-		return nil
+		return backfillLegacyOwnershipDB(tx)
 	})
 	if err != nil {
-		return nil, err
-	}
-	if err := backfillLegacyOwnership(ctx); err != nil {
 		return nil, err
 	}
 	// 事务已提交：方案 / 路由 / 绑定缓存必须在这里重建，不能只指望 ImportAndInitCache ——

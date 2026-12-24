@@ -362,25 +362,21 @@ func BatchImageItemIndexResult(ctx context.Context, id int64, fields map[string]
 		payload[k] = v
 	}
 	payload["indexed_at"] = time.Now().Unix()
-	res := db.GetDB().WithContext(ctx).
-		Model(&model.BatchImageItem{}).
-		Where("id = ? AND status = ?", id, model.BatchImageItemStatusPending).
-		Updates(payload)
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected > 0, nil
+	return batchIndexUnderParent(ctx, id, payload)
 }
 
 // BatchImageCountItems 统计一批里各状态的子项数量。
 func BatchImageCountItems(ctx context.Context, batchID string) (success, failed, cancelled int, err error) {
+	return batchItemCountsTx(db.GetDB().WithContext(ctx), batchID)
+}
+
+func batchItemCountsTx(tx *gorm.DB, batchID string) (success, failed, cancelled int, err error) {
 	type row struct {
 		Status string
 		Total  int
 	}
 	var rows []row
-	err = db.GetDB().WithContext(ctx).
-		Model(&model.BatchImageItem{}).
+	err = tx.Model(&model.BatchImageItem{}).
 		Select("status, COUNT(*) AS total").
 		Where("batch_id = ?", strings.TrimSpace(batchID)).
 		Group("status").
@@ -435,61 +431,6 @@ func BatchImageCountActiveForOwner(ctx context.Context, ownerUserID int) (int64,
 	return total, err
 }
 
-// BatchImageClaimSettle 抢"这一单的结算权"，抢到的那一次才动钱。
-//
-// 与 ImageTaskClaimRefund 同一套裁判：一条带条件的 UPDATE 把 settled_at 从 0 写成
-// 非零，只有真正写成的那一个写者拿到 true。退款/扣款都必须先抢这个权，
-// 否则失败路径 + 过期清扫 + 重启补扫各退一次 = 凭空给用户加钱。
-func BatchImageClaimSettle(ctx context.Context, id int64) (bool, error) {
-	if id <= 0 {
-		return false, fmt.Errorf("invalid batch image job id: %d", id)
-	}
-	res := db.GetDB().WithContext(ctx).
-		Model(&model.BatchImageJob{}).
-		Where("id = ? AND settled_at = 0", id).
-		Update("settled_at", time.Now().Unix())
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected > 0, nil
-}
-
-// BatchImageWriteSettlement 在**已抢到结算权**之后写入最终金额。
-//
-// 刻意不带 settled_at 条件：抢权那一步已经把它从 0 改成了非零，这里再要求 0
-// 会永远写不进去。它只写 charged_amount / hold_amount 两列。
-func BatchImageWriteSettlement(ctx context.Context, id int64, charged, hold float64) error {
-	if id <= 0 {
-		return fmt.Errorf("invalid batch image job id: %d", id)
-	}
-	return db.GetDB().WithContext(ctx).
-		Model(&model.BatchImageJob{}).
-		Where("id = ?", id).
-		Updates(map[string]any{
-			"charged_amount": charged,
-			"hold_amount":    hold,
-			"updated_at":     time.Now().Unix(),
-		}).Error
-}
-
-// BatchImageRestoreSettleClaim 把抢到手的结算权**还回去**，让下一轮可以重试。
-//
-// 【什么时候必须调】抢权成功之后、真正动钱之前失败了（数不出条目数、退款写库失败）。
-// 不还回去的话 settled_at 已经非零，这条任务从此再也结算不了——钱既没退也没记，
-// 而且没有任何后续流程会碰它。这是"抢权式幂等"唯一的已知代价，必须显式补偿。
-//
-// 【调用纪律】只允许在 BatchImageWriteSettlement **成功之前**调用。
-// 结算金额一旦落库，再还权就会让下一轮重复结算，等于重复退款。
-func BatchImageRestoreSettleClaim(ctx context.Context, id int64) error {
-	if id <= 0 {
-		return fmt.Errorf("invalid batch image job id: %d", id)
-	}
-	return db.GetDB().WithContext(ctx).
-		Model(&model.BatchImageJob{}).
-		Where("id = ?", id).
-		Update("settled_at", 0).Error
-}
-
 // BatchImageMarkOutputDeleted 把产物标记为已删（终态改写）。
 //
 // 【为什么不走 CanTransition】completed → output_deleted 是**产物生命周期**的改写，
@@ -503,7 +444,7 @@ func BatchImageMarkOutputDeleted(ctx context.Context, id int64) (bool, error) {
 	now := time.Now().Unix()
 	res := db.GetDB().WithContext(ctx).
 		Model(&model.BatchImageJob{}).
-		Where("id = ? AND output_deleted_at = 0", id).
+		Where("id = ? AND status = ? AND output_deleted_at = 0", id, model.BatchImageJobStatusCompleted).
 		Updates(map[string]any{
 			"status":            model.BatchImageJobStatusOutputDeleted,
 			"output_deleted_at": now,
@@ -540,16 +481,14 @@ func BatchImageDeleteRecord(ctx context.Context, id int64, batchID string) (bool
 		return false, fmt.Errorf("invalid batch image job reference")
 	}
 	deleted := false
-	err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("batch_id = ?", batchID).Delete(&model.BatchImageItem{}).Error; err != nil {
-			return err
-		}
-		res := tx.Where("id = ?", id).Delete(&model.BatchImageJob{})
-		if res.Error != nil {
+	err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		deleted = false
+		res := tx.Where("id = ? AND batch_id = ? AND settled_at > 0 AND COALESCE(refund_owed_amount, 0) = 0", id, batchID).Delete(&model.BatchImageJob{})
+		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
-		deleted = res.RowsAffected > 0
-		return nil
+		deleted = true
+		return tx.Where("batch_id = ?", batchID).Delete(&model.BatchImageItem{}).Error
 	})
 	return deleted, err
 }
@@ -614,48 +553,18 @@ func IsUniqueViolation(err error) bool {
 	return false
 }
 
-// BatchImageListUnsettledTerminal 列出"已经是终态、但还没结算"的任务。
+// BatchImageListUnsettledTerminal 列出"已经是终态、但还没结算完"的任务。
 //
-// 【为什么必须有这个查询】结算流程是"抢权 → 退款 → 写金额"。抢权那一步就把
-// settled_at 写成了非零，所以进程若在"抢权成功、退款还没写"之间退出（崩溃、重启、
-// 请求 context 被取消），那条记录看起来**已经结算过了**：settled_at 非零、
-// charged_amount 仍是 0，而退款从未发生。用户的钱就这么少了，且没有任何流程会再碰它。
-//
-// 判据用 charged_amount = 0 AND hold_amount > 0：预扣过钱、但结算金额从未落库。
-// 这比"看 settled_at"可靠——settled_at 恰恰是被抢权提前写脏的那个字段。
+// 零金额批次也可能有需要结清的计数配额。已结行不重扫。
 func BatchImageListUnsettledTerminal(ctx context.Context, limit int) ([]model.BatchImageJob, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	var jobs []model.BatchImageJob
 	err := db.GetDB().WithContext(ctx).
-		Where("status IN ?", []string{
-			model.BatchImageJobStatusCompleted,
-			model.BatchImageJobStatusFailed,
-			model.BatchImageJobStatusCancelled,
-		}).
-		Where("charged_amount = 0 AND hold_amount > 0").
+		Where("status IN ? AND settled_at = 0", batchTerminalStatuses).
 		Order("updated_at ASC").
 		Limit(limit).
 		Find(&jobs).Error
 	return jobs, err
-}
-
-// BatchImageReclaimSettle 强制夺回一条"已抢权但从未写入结算金额"的结算权。
-//
-// 与 BatchImageClaimSettle 的区别：那个要求 settled_at = 0（正常首次抢权），
-// 这个专门对付被抢权写脏的残留行。条件里带 charged_amount = 0，保证
-// **绝不会覆盖已经真正结算过的记录**——那是重复退款的风险点。
-func BatchImageReclaimSettle(ctx context.Context, id int64) (bool, error) {
-	if id <= 0 {
-		return false, fmt.Errorf("invalid batch image job id: %d", id)
-	}
-	res := db.GetDB().WithContext(ctx).
-		Model(&model.BatchImageJob{}).
-		Where("id = ? AND charged_amount = 0 AND hold_amount > 0", id).
-		Update("settled_at", time.Now().Unix())
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected > 0, nil
 }

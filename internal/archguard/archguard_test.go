@@ -23,7 +23,7 @@ func TestRepositoryArchitecture(t *testing.T) {
 	}
 	// Explicitly approved additions; keep the historical P1 snapshot frozen.
 	currentMigrations := append([]string(nil), legacyMigrationFiles...)
-	currentMigrations = append(currentMigrations, "035.go", "035_test.go", "036.go", "036_test.go", "037.go", "037_test.go", "038.go", "038_test.go", "039.go", "039_test.go", "040.go", "040_test.go", "041.go", "041_test.go", "042.go", "042_test.go", "043.go", "043_test.go", "044.go", "044_test.go", "045.go", "045_test.go", "046.go", "046_test.go")
+	currentMigrations = append(currentMigrations, "035.go", "035_test.go", "036.go", "036_test.go", "037.go", "037_test.go", "038.go", "038_test.go", "039.go", "039_test.go", "040.go", "040_test.go", "041.go", "041_test.go", "042.go", "042_test.go", "043.go", "043_test.go", "044.go", "044_test.go", "045.go", "045_test.go", "046.go", "046_test.go", "047.go", "047_test.go")
 	sort.Strings(currentMigrations)
 	for _, check := range []struct {
 		name string

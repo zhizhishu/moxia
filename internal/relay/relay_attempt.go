@@ -271,6 +271,10 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// ====== 失败 ======
 	// 第三道钟: 这次失败若是"整次请求预算到点"造成的取消, 换成具名错误, 让日志/指标/调用端
 	// 错误都指向真实原因; 调用端自己的取消照旧保留原有归因。
+	if errors.Is(fwdErr, errRescuePlanRevoked) {
+		ra.endAttemptSpan(span, dbmodel.AttemptSkipped, 0, errRescuePlanRevoked.strategy)
+		return attemptResult{Err: errRescuePlanRevoked, Fatal: true}
+	}
 	fwdErr = ra.classifyTotalTimeout(fwdErr)
 	recordStatusCode := attemptStatusCode(statusCode, fwdErr)
 	committed := ra.wroteMeaningfulDownstream
@@ -284,7 +288,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	notePolicyReplayDenial(ra.relayRequest, fwdErr, recordStatusCode, ra.channel.ID)
 	op.ChannelKeyRecordUse(ra.usedKey, recordStatusCode, usedAt, 0)
 	applyErrorDecisionEffects(decision, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey, ra.channel.DisableCircuitBreaker)
-	ra.endAttemptSpan(span, dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr))
+	ra.endAttemptSpan(span, dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr, attemptAuditSecrets(ra.channel, ra.usedKey.ChannelKey)...))
 
 	// Built-in channel-health counting keeps the existing status whitelist. Operator
 	// rules may explicitly upgrade a normally non-channel failure (for example a
@@ -298,7 +302,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 			log.Infof("cleared sticky route for api key %d model %s after channel %s failure", ra.apiKeyID, ra.requestModel, ra.channel.Name)
 		}
 	} else {
-		log.Infof("skip circuit breaker failure count for channel %s model %s: %v", ra.channel.Name, runtimeModel, fwdErr)
+		log.Infof("skip circuit breaker failure count for channel %s model %s: %v", ra.channel.Name, runtimeModel, loggedFailureMessage(fwdErr, attemptAuditSecrets(ra.channel, ra.usedKey.ChannelKey)))
 	}
 
 	ra.metrics.ParamOverride = paramOverrideValue(ra.channel.ParamOverride)
@@ -327,6 +331,9 @@ func (ra *relayAttempt) attempt() attemptResult {
 		RetryDirection: decision.Retry,
 		Fatal:          isDeterministicClientRejection(fwdErr) || decision.Category == errorjudge.CategoryContentPolicy || decision.Category == errorjudge.CategoryClientError,
 		RetryAfter:     upstreamRetryAfter(fwdErr),
+		// A03：本轮是否拿到「额度永久耗尽」的明确判定（不是普通 429）。
+		// 只用于本请求内不再重打这把 Key，不改 CandidateRotation 的换 Key/换渠道语义。
+		KeyQuotaExhausted: isExhaustedQuotaWithoutRetryWindow(upstreamErrorOf(fwdErr)),
 	}
 }
 

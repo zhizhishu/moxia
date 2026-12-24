@@ -9,6 +9,9 @@ import type { InterventionSnapshot } from '@/api/endpoints/intervention';
 
 // 自动救援（干预）行的单一实现：整页形态（LiveTab 的滚动视口里）与嵌入形态（可折叠面板的
 // max-h 视口里）共用这一份字段与操作代码，两种布局不各写一份，权限/中止/指定重试行为也不会分叉。
+//
+// A01：候选渠道由调用方按「服务端给的 allowed_channels」算好传进来（档外渠道一个都不列），
+// 档内目标模型也只读展示——操作员不能再自填一个模型名把请求带出原方案。
 
 export type InterventionDraft = {
     channelID: string;
@@ -16,16 +19,19 @@ export type InterventionDraft = {
     modelName: string;
 };
 
-/** 只用到 id / name / keys：完整 Channel 对象也照样能传进来（结构化子类型）。 */
-export type InterventionChannel = {
+/** 一条可选的救援候选：渠道 + 该渠道在这一档里的目标模型 + 可选的 Key 列表。 */
+export type InterventionCandidate = {
     id: number;
     name: string;
-    keys?: { id: number; remark?: string; enabled: boolean }[];
+    /** 已解析的首发线上模型；不能从输入框覆盖。 */
+    modelName: string;
+    keys: { id: number; remark?: string }[];
 };
 
 export interface LiveInterventionRowOptions {
     draft: InterventionDraft;
-    channels: InterventionChannel[];
+    /** 只含本行允许的候选（A01）；空数组表示原方案此刻什么都不许。 */
+    candidates: InterventionCandidate[];
     /** 这条救援正在被中止。 */
     stopping: boolean;
     /** 这条救援正在被「指定渠道重试」。 */
@@ -37,17 +43,21 @@ export interface LiveInterventionRowOptions {
 }
 
 export function renderLiveInterventionRow(intervention: InterventionSnapshot, options: LiveInterventionRowOptions) {
-    const { draft, channels, stopping, retrying, t, onDraftChange, onRetry, onAbort } = options;
-    const selectedChannel = channels.find((channel) => channel.id === Number(draft.channelID));
-    const enabledKeys = selectedChannel?.keys?.filter((key) => key.enabled) ?? [];
+    const { draft, candidates, stopping, retrying, t, onDraftChange, onRetry, onAbort } = options;
+    const pairValue = (candidate: InterventionCandidate) => JSON.stringify([candidate.id, candidate.modelName]);
+    const selectedCandidate = candidates.find((candidate) => candidate.id === Number(draft.channelID) && candidate.modelName === draft.modelName);
+    const enabledKeys = selectedCandidate?.keys ?? [];
     const channelSelectOptions: SearchableSelectOption[] = [
         { value: '', label: t('channel') },
-        ...channels.map((channel) => ({ value: String(channel.id), label: channel.name })),
+        ...candidates.map((candidate) => ({ value: pairValue(candidate), label: `${candidate.name} · ${candidate.modelName}` })),
     ];
     const keySelectOptions: SearchableSelectOption[] = [
         { value: '', label: t('key') },
         ...enabledKeys.map((key) => ({ value: String(key.id), label: key.remark || `Key #${key.id}` })),
     ];
+    // 档内救援必须有渠道 + Key 才能提交（后端要按这对组合重核后再发上游）。
+    const canRetry = enabledKeys.some((key) => key.id === Number(draft.keyID)) && !retrying;
+    const modelValue = selectedCandidate?.modelName || intervention.request_model;
 
     return (
         <div key={intervention.id} className="flex min-w-0 max-w-full items-start gap-2 rounded-xl border border-amber-500/35 bg-background dark:bg-muted p-1">
@@ -94,42 +104,49 @@ export function renderLiveInterventionRow(intervention: InterventionSnapshot, op
                         <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
                             {t('override')}
                         </summary>
-                        <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
-                            <SearchableSelect
-                                ariaLabel={t('channel')}
-                                value={draft.channelID}
-                                onValueChange={(value) => onDraftChange({ channelID: value, keyID: '' })}
-                                options={channelSelectOptions}
-                                placeholder={t('channel')}
-                                className="h-8 max-sm:min-h-11 min-w-0"
-                            />
-                            <SearchableSelect
-                                ariaLabel={t('key')}
-                                value={draft.keyID}
-                                onValueChange={(value) => onDraftChange({ keyID: value })}
-                                options={keySelectOptions}
-                                placeholder={t('key')}
-                                disabled={!selectedChannel}
-                                className="h-8 max-sm:min-h-11 min-w-0"
-                            />
-                            <input
-                                aria-label={t('model')}
-                                value={draft.modelName}
-                                onChange={(event) => onDraftChange({ modelName: event.target.value })}
-                                placeholder={intervention.request_model}
-                                className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs"
-                            />
-                            <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-8"
-                                onClick={onRetry}
-                                disabled={retrying}
-                            >
-                                <RotateCw className="size-3.5" />
-                                {t('retry')}
-                            </Button>
-                        </div>
+                        {candidates.length === 0 ? (
+                            <p className="break-words pt-1 text-destructive">{t('noAllowedChannel')}</p>
+                        ) : (
+                            <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                                <SearchableSelect
+                                    ariaLabel={t('channel')}
+                                    value={selectedCandidate ? pairValue(selectedCandidate) : ''}
+                                    onValueChange={(value) => {
+                                        const next = candidates.find((candidate) => pairValue(candidate) === value);
+                                        onDraftChange({ channelID: next ? String(next.id) : '', keyID: '', modelName: next?.modelName ?? '' });
+                                    }}
+                                    options={channelSelectOptions}
+                                    placeholder={t('channel')}
+                                    className="h-8 max-sm:min-h-11 min-w-0"
+                                />
+                                <SearchableSelect
+                                    ariaLabel={t('key')}
+                                    value={draft.keyID}
+                                    onValueChange={(value) => onDraftChange({ keyID: value })}
+                                    options={keySelectOptions}
+                                    placeholder={t('key')}
+                                    disabled={!selectedCandidate}
+                                    className="h-8 max-sm:min-h-11 min-w-0"
+                                />
+                                <span
+                                    aria-label={t('model')}
+                                    className="flex h-8 min-w-0 items-center truncate rounded-md border border-input bg-muted px-2 font-mono text-xs text-muted-foreground"
+                                    title={modelValue}
+                                >
+                                    {modelValue}
+                                </span>
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-8"
+                                    onClick={onRetry}
+                                    disabled={!canRetry}
+                                >
+                                    <RotateCw className="size-3.5" />
+                                    {t('retry')}
+                                </Button>
+                            </div>
+                        )}
                     </details>
                 </div>
             </details>

@@ -280,7 +280,10 @@ func TestPlanBEndToEnd(t *testing.T) {
 	stopSearch()
 	pool.SetMaxOpenConns(16)
 	var ndjson bytes.Buffer
-	must(RelayLogStreamExportNDJSON(ctx, &ndjson, nil, nil, 7, nil, false))
+	admin := model.User{Username: "plan-b-export-admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	must(db.GetDB().WithContext(ctx).Create(&admin).Error)
+	viewer := RelayLogExportViewer{ActorUserID: admin.ID, IsAdmin: true}
+	must(RelayLogStreamExportNDJSON(ctx, &ndjson, nil, nil, 7, nil, false, viewer))
 	if bytes.Contains(ndjson.Bytes(), []byte(RelayLogBodySentinelPrefix)) {
 		t.Fatal("manifest in NDJSON")
 	}

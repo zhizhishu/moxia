@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 )
 
@@ -153,49 +154,156 @@ func TestBatchImageStatusCASStripsStatusInUpdates(t *testing.T) {
 	}
 }
 
-// 结算权：只有第一个抢到的人能结算，后来者拿到 false。
+// 结算权：只有第一个抢到的人能结算，后来者拿到 false，且钱只退一次。
 //
 // 这一条是整条钱路径的地基。三个写者（推进器、客户端取消、过期清扫）都可能
 // 同时到终态；抢不到权却继续退款的实现会**重复退款**。
-func TestBatchImageClaimSettleIsSingleWinner(t *testing.T) {
+func TestBatchImageSettleBillingIsSingleWinner(t *testing.T) {
 	ctx := setupQuotaTest(t)
-	job := newBatchImageTestJob(t, ctx, model.BatchImageJobStatusCompleted, 1, 1)
+	user := newQuotaTestUser(t, ctx, 100)
+	job := newBatchImageTestJob(t, ctx, model.BatchImageJobStatusCompleted, 1, user.ID)
+	// 提交时实扣 2.0（冻结在 metadata 里），全部失败时全额退。
+	seedBatchImageBillingFreeze(t, ctx, job, 2.0, "2")
 
-	first, err := BatchImageClaimSettle(ctx, job.ID)
+	first, err := BatchImageSettleBilling(ctx, job.ID, user.ID)
 	if err != nil {
-		t.Fatalf("first claim: %v", err)
+		t.Fatalf("first settle: %v", err)
 	}
 	if !first {
-		t.Fatal("first claim lost; nobody could ever settle this job")
+		t.Fatal("first settle lost; nobody could ever settle this job")
 	}
-
-	second, err := BatchImageClaimSettle(ctx, job.ID)
+	second, err := BatchImageSettleBilling(ctx, job.ID, user.ID)
 	if err != nil {
-		t.Fatalf("second claim: %v", err)
+		t.Fatalf("second settle: %v", err)
 	}
 	if second {
-		t.Fatal("second claim won; two writers would both refund")
+		t.Fatal("second settle won; two writers would both refund")
+	}
+	if balance := settleTestBalance(t, ctx, user.ID); balance != 102 {
+		t.Fatalf("balance = %v, want 102 (one 2.0 refund, not two)", balance)
 	}
 }
 
-// 还权之后必须能重新抢到 —— 否则"数不出条目数就还权重试"这条补偿路径是死的。
-func TestBatchImageRestoreSettleClaimAllowsRetry(t *testing.T) {
+// 事务内失败必须整笔回滚：settled_at 仍为 0，行仍可重试，钱没动。
+//
+// 这里用「归属对不上」这个真实防御分支当错误注入点：它在抢权之后、动钱之前失败。
+// 旧的三段式实现在这一步会留下 settled_at 非零、金额为 0 的行，
+// 而补账判据又与“已全退”同形——于是要么终身不退，要么反复退。
+func TestBatchImageSettleBillingRollsBackOnFailure(t *testing.T) {
 	ctx := setupQuotaTest(t)
-	job := newBatchImageTestJob(t, ctx, model.BatchImageJobStatusCompleted, 1, 1)
+	owner := newQuotaTestUser(t, ctx, 100)
+	job := newBatchImageTestJob(t, ctx, model.BatchImageJobStatusFailed, 1, owner.ID)
+	seedBatchImageBillingFreeze(t, ctx, job, 3.0, "3")
 
-	if claimed, err := BatchImageClaimSettle(ctx, job.ID); err != nil || !claimed {
-		t.Fatalf("claim: claimed=%v err=%v", claimed, err)
+	// 调用方报的归属与库里不一致：事务回滚，且**不能**把行卡在“已结算”。
+	if _, err := BatchImageSettleBilling(ctx, job.ID, owner.ID+1); err == nil {
+		t.Fatal("settle with a mismatched owner must fail instead of moving someone else's money")
 	}
-	if err := BatchImageRestoreSettleClaim(ctx, job.ID); err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-	claimed, err := BatchImageClaimSettle(ctx, job.ID)
+	stored, err := BatchImageGetByBatchID(ctx, job.BatchID)
 	if err != nil {
-		t.Fatalf("reclaim: %v", err)
+		t.Fatalf("reload job: %v", err)
 	}
-	if !claimed {
-		t.Fatal("could not reclaim after restoring the claim; the retry compensation is dead")
+	if stored.SettledAt != 0 {
+		t.Fatalf("settled_at = %d, want 0 after a rolled-back transaction", stored.SettledAt)
 	}
+	unsettled, err := BatchImageListUnsettledTerminal(ctx, 10)
+	if err != nil {
+		t.Fatalf("list unsettled: %v", err)
+	}
+	if !settleTestContains(unsettled, job.BatchID) {
+		t.Fatal("a rolled-back settlement must stay visible as unsettled")
+	}
+	if balance := settleTestBalance(t, ctx, owner.ID); balance != 100 {
+		t.Fatalf("balance = %v, want 100 (a rolled-back settle must not move money)", balance)
+	}
+
+	// 重试（这次归属对得上）：恰好退一次，再来一次是空操作。
+	if ok, err := BatchImageSettleBilling(ctx, job.ID, owner.ID); err != nil || !ok {
+		t.Fatalf("retry settle: ok=%v err=%v", ok, err)
+	}
+	if balance := settleTestBalance(t, ctx, owner.ID); balance != 103 {
+		t.Fatalf("balance = %v, want 103 (exactly one refund)", balance)
+	}
+	if ok, err := BatchImageSettleBilling(ctx, job.ID, owner.ID); err != nil || ok {
+		t.Fatalf("third settle: ok=%v err=%v, want (false, nil)", ok, err)
+	}
+	if balance := settleTestBalance(t, ctx, owner.ID); balance != 103 {
+		t.Fatalf("balance = %v, want 103 (a settled job must never refund twice)", balance)
+	}
+}
+
+// 退款目标用户已被删时结算仍能收口：不能因为没人可收就让补账每轮撞同一条毒行。
+func TestBatchImageSettleBillingClosesWhenOwnerIsGone(t *testing.T) {
+	ctx := setupQuotaTest(t)
+	job := newBatchImageTestJob(t, ctx, model.BatchImageJobStatusFailed, 1, 4242)
+	seedBatchImageBillingFreeze(t, ctx, job, 3.0, "3")
+	if ok, err := BatchImageSettleBilling(ctx, job.ID, 0); err != nil || !ok {
+		t.Fatalf("settle: ok=%v err=%v, want the job to close", ok, err)
+	}
+	unsettled, err := BatchImageListUnsettledTerminal(ctx, 10)
+	if err != nil {
+		t.Fatalf("list unsettled: %v", err)
+	}
+	if settleTestContains(unsettled, job.BatchID) {
+		t.Fatal("a job whose owner is gone must not stay in the reconcile queue forever")
+	}
+}
+
+// 补账判据必须再也看不到“已全额退款”的行，否则 worker 每轮都会重退一次。
+func TestBatchImageUnsettledPredicateSkipsFullyRefunded(t *testing.T) {
+	ctx := setupQuotaTest(t)
+	user := newQuotaTestUser(t, ctx, 100)
+	job := newBatchImageTestJob(t, ctx, model.BatchImageJobStatusFailed, 1, user.ID)
+	seedBatchImageBillingFreeze(t, ctx, job, 2.0, "2")
+	if ok, err := BatchImageSettleBilling(ctx, job.ID, user.ID); err != nil || !ok {
+		t.Fatalf("settle: ok=%v err=%v", ok, err)
+	}
+	unsettled, err := BatchImageListUnsettledTerminal(ctx, 10)
+	if err != nil {
+		t.Fatalf("list unsettled: %v", err)
+	}
+	if settleTestContains(unsettled, job.BatchID) {
+		t.Fatal("a fully refunded job (charged=0, hold>0) must not look pending again")
+	}
+}
+
+// seedBatchImageBillingFreeze 给一条任务行补上「提交时实扣了多少、落哪个桶」。
+//
+// 用结构体 Updates 而不是 map Updates：metadata 走 gorm 的 json serializer，
+// map 形式会绕过 serializer 把 Go map 直接塞给驱动。
+func seedBatchImageBillingFreeze(t *testing.T, ctx context.Context, job model.BatchImageJob, hold float64, actual string) {
+	t.Helper()
+	if err := db.GetDB().WithContext(ctx).Model(&model.BatchImageJob{}).Where("id = ?", job.ID).
+		Updates(&model.BatchImageJob{
+			HoldAmount: hold,
+			Metadata: map[string]string{
+				BatchImageBillingBucketKey: UserBillingBucketBalance,
+				BatchImageBillingActualKey: actual,
+			},
+		}).Error; err != nil {
+		t.Fatalf("seed billing freeze: %v", err)
+	}
+}
+
+func settleTestContains(jobs []model.BatchImageJob, batchID string) bool {
+	for _, job := range jobs {
+		if job.BatchID == batchID {
+			return true
+		}
+	}
+	return false
+}
+
+func settleTestBalance(t *testing.T, ctx context.Context, userID int) float64 {
+	t.Helper()
+	if _, err := UserRefreshMonthlyWindow(userID, ctx); err != nil {
+		t.Fatalf("refresh monthly window: %v", err)
+	}
+	user, err := UserGet(userID)
+	if err != nil {
+		t.Fatalf("get user: %v", err)
+	}
+	return user.Balance
 }
 
 // 幂等键：同 owner 同 key 查得到；不同 owner 查不到；没写过时返回 (nil, nil)。
@@ -272,9 +380,10 @@ func TestBatchImageItemIndexResultIsOneShot(t *testing.T) {
 	}
 
 	applied, err := BatchImageItemIndexResult(ctx, stored[0].ID, map[string]any{
-		"status":      model.BatchImageItemStatusSuccess,
-		"mime_type":   "image/png",
-		"image_count": 1,
+		"status":         model.BatchImageItemStatusSuccess,
+		"mime_type":      "image/png",
+		"image_count":    1,
+		"billable_units": 1,
 	})
 	if err != nil || !applied {
 		t.Fatalf("first index: applied=%v err=%v", applied, err)
@@ -448,7 +557,8 @@ func TestBatchImageItemIndexResultCannotResurrectCancelledItem(t *testing.T) {
 	}
 
 	ok, err := BatchImageItemIndexResult(ctx, items[0].ID, map[string]any{
-		"status": model.BatchImageItemStatusSuccess,
+		"status":         model.BatchImageItemStatusSuccess,
+		"billable_units": 1,
 	})
 	if err != nil {
 		t.Fatalf("index result: %v", err)
@@ -469,7 +579,8 @@ func TestBatchImageItemIndexResultCannotResurrectCancelledItem(t *testing.T) {
 		t.Fatalf("create pending items: %v", err)
 	}
 	ok, err = BatchImageItemIndexResult(ctx, pendingItems[0].ID, map[string]any{
-		"status": model.BatchImageItemStatusSuccess,
+		"status":         model.BatchImageItemStatusSuccess,
+		"billable_units": 1,
 	})
 	if err != nil {
 		t.Fatalf("index pending: %v", err)

@@ -88,34 +88,36 @@ func (e *upstreamError) Body() string {
 }
 
 // DetailedMessage is for admin-only audit; clients use the separate redacted projection.
-func (e *upstreamError) DetailedMessage() string {
+// exactSecrets 是本次 attempt 实际用过的渠道凭据原文（attemptSecretValues）：上游原文回显
+// 到诊断文本时必须先精确替换掉它们（B01）。不传 = 只做形状兜底。
+func (e *upstreamError) DetailedMessage(exactSecrets ...string) string {
 	if e == nil {
 		return ""
 	}
-	detail := upstreamBodySummary(e.body)
+	detail := upstreamBodySummary(e.body, exactSecrets...)
 	if detail == "" {
 		return e.message
 	}
 	return e.message + " upstream said: " + detail
 }
 
-// auditErrorMessage returns the message to persist in the admin audit log /
-// channel attempt for a failed relay. Upstream errors get their real upstream
-// reason folded in (admin-only); other errors return their plain message.
-func auditErrorMessage(err error) string {
+// auditErrorMessage 返回落管理员审计/渠道 attempt 的失败说明。上游错误折入真实上游原因，
+// 其余错误用自身文案；exactSecrets 只应包含**渠道自己的**上游凭据（key / base URL / host）,
+// 用户请求内容里的密钥不属于这里的输入，也不允许在这里被改动。
+func auditErrorMessage(err error, exactSecrets ...string) string {
 	if err == nil {
 		return ""
 	}
 	var upErr *upstreamError
 	if errors.As(err, &upErr) && upErr != nil {
-		return upErr.DetailedMessage()
+		return upErr.DetailedMessage(exactSecrets...)
 	}
-	return err.Error()
+	return adminSafeUpstreamText(err.Error(), exactSecrets...)
 }
 
 // A 429 or 5xx confirms an HTTP response, not whether the upstream ran the request.
-func attemptAuditMessage(upstreamResponded bool, status int, err error) string {
-	msg := auditErrorMessage(err)
+func attemptAuditMessage(upstreamResponded bool, status int, err error, exactSecrets ...string) string {
+	msg := auditErrorMessage(err, exactSecrets...)
 	if !upstreamResponded {
 		return msg
 	}
@@ -378,23 +380,21 @@ func errSafeMessage(err error) string {
 	}
 	// pack-1128：本地一律原样（用户 11-28 拍板）；回下游的打码在唯一出口
 	// clientSafeUpstreamMessage 统一做（pack-1128 审查 P5：拆除恒等打码机件）。
+	// 上游响应/传输错误派生的是另一条路：attempts.msg / 调试详情走 auditErrorMessage /
+	// adminSafeUpstreamText，只遮蔽渠道凭据（B01）。
 	return err.Error()
 }
 
-// clientSafeUpstreamText 是返回下游客户端的报错文本专用打码（pack-1128 监工纠偏）：
-// 上游报错/传输错误里可能带平台自己的上游 key（URL ?key=…、sk-… 等），回下游前必须
-// 打码，否则等于把平台密钥发给终端用户。仅准用于客户端响应路径；落库/审计/管理端
-// 一律原样保留（用户 11-28 拍板），不得使用本函数。
+// clientSafeUpstreamText 是返回下游客户端报错文本专用的形状打码：上游报错/传输错误里可能带
+// 平台自己的上游 key（URL ?key=…、sk-… 等），回下游前必须打码，否则等于把密钥发给终端用户。
 func clientSafeUpstreamText(s string) string {
 	return xredact.Secrets(xredact.URLSecrets(s))
 }
 
-// clientSafeUpstreamMessage 是所有返回下游客户端报错文本的唯一出口（Hark 00:3x 决策，
-// 参考 new-api relaykit/types/error.go 的 MaskSensitiveInfo 与 claude-code-hub
-// client-error-message.ts）：先做精确替换——本次 attempt 实际用的渠道 key 与渠道
-// base URL/host 原文换成 [已省略]（硬保证，不靠猜格式）；再跑 xredact 兜住
-// AIza/sk-/Bearer/?key= 等形状。日志/attempts/审计/管理端一律不经过这里，保持原样。
-func clientSafeUpstreamMessage(msg string, exactSecrets ...string) string {
+// upstreamTextWithExactSecrets 是 clientSafeUpstreamMessage / adminSafeUpstreamText 的
+// 共同实现：先做精确替换——本次 attempt 实际用的渠道 key 与渠道 base URL/host 原文换成
+// [已省略]（硬保证，不靠猜格式）；再跑 xredact 兜住 AIza/sk-/Bearer/AKIA/?key= 等形状。
+func upstreamTextWithExactSecrets(msg string, exactSecrets ...string) string {
 	if msg == "" {
 		return msg
 	}
@@ -406,6 +406,12 @@ func clientSafeUpstreamMessage(msg string, exactSecrets ...string) string {
 		out = strings.ReplaceAll(out, secret, "[已省略]")
 	}
 	return clientSafeUpstreamText(out)
+}
+
+// clientSafeUpstreamMessage 是所有返回下游客户端报错文本的唯一出口（Hark 00:3x 决策，
+// 参考 new-api relaykit/types/error.go 的 MaskSensitiveInfo 与 claude-code-hub client-error-message.ts）。
+func clientSafeUpstreamMessage(msg string, exactSecrets ...string) string {
+	return upstreamTextWithExactSecrets(msg, exactSecrets...)
 }
 
 // attemptSecretValues 收集一次尝试实际使用的敏感原文：渠道 key 本体、渠道各 base URL
@@ -537,9 +543,10 @@ func extractUpstreamErrorMessage(body []byte) string {
 
 // upstreamBodySummary turns a raw upstream error body into a short, secret-free,
 // single-line reason fit for the admin audit log. Prefers the parsed message,
-// falls back to a trimmed raw snippet, redacts secrets, collapses whitespace and
-// caps length (by rune so multibyte text is never cut mid-character).
-func upstreamBodySummary(body string) string {
+// falls back to a trimmed raw snippet, redacts the channel's own credentials
+// (exact values + credential shapes), collapses whitespace and caps length (by
+// rune so multibyte text is never cut mid-character).
+func upstreamBodySummary(body string, exactSecrets ...string) string {
 	trimmed := strings.TrimSpace(body)
 	if trimmed == "" {
 		return ""
@@ -548,7 +555,8 @@ func upstreamBodySummary(body string) string {
 	if msg == "" {
 		msg = trimmed
 	}
-	msg = strings.Join(strings.Fields(msg), " ")
+	// B01：只对**上游侧**文本做凭据遮蔽；用户请求体/提示词不经过这里。
+	msg = strings.Join(strings.Fields(adminSafeUpstreamText(msg, exactSecrets...)), " ")
 	const maxRunes = 400
 	if r := []rune(msg); len(r) > maxRunes {
 		msg = string(r[:maxRunes]) + "…"

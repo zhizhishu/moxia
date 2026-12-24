@@ -1,11 +1,14 @@
 package op
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"sync"
 	"time"
 
+	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 )
 
@@ -14,54 +17,38 @@ var relayLogSubscribers = make(map[chan model.RelayLog]struct{})
 var relayLogSubscribersLock sync.RWMutex
 
 type relayLogStreamTokenScope struct {
-	UserID        int
-	APIKeyID      int
-	Endpoint      string
-	RequestSource string
-	Provider      string
-	Model         string
-	Severity      string
-	Search        string
-	RetriedOnly   bool
-	HideModelTest bool
-	// UpstreamModelMismatch 三态筛选: nil=不筛, true/false=只要上游回显不一致/一致的行。
-	UpstreamModelMismatch *bool
-	IsAdmin               bool
-	StartTime             int
-	EndTime               int
-	HasTimeRange          bool
-	createdAt             time.Time
+	model.RelayLogScope
+	ActorUserID  int // authenticated issuer, never taken from a query filter
+	IsAdmin      bool
+	StartTime    int
+	EndTime      int
+	HasTimeRange bool
+	createdAt    time.Time
 }
 
 var relayLogStreamTokens = make(map[string]relayLogStreamTokenScope)
 
 var relayLogStreamTokensLock sync.RWMutex
 
-func RelayLogStreamTokenCreate(scope model.RelayLogScope, isAdmin bool) (string, error) {
-	return RelayLogStreamTokenCreateWithTimeRange(scope, isAdmin, nil, nil)
+func RelayLogStreamTokenCreate(actorUserID int, scope model.RelayLogScope, isAdmin bool) (string, error) {
+	return RelayLogStreamTokenCreateWithTimeRange(actorUserID, scope, isAdmin, nil, nil)
 }
 
-func RelayLogStreamTokenCreateWithTimeRange(scope model.RelayLogScope, isAdmin bool, startTime, endTime *int) (string, error) {
+func RelayLogStreamTokenCreateWithTimeRange(actorUserID int, scope model.RelayLogScope, isAdmin bool, startTime, endTime *int) (string, error) {
+	if actorUserID <= 0 {
+		return "", fmt.Errorf("missing stream actor")
+	}
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {
 		return "", err
 	}
 	token := hex.EncodeToString(bytes)
+	if scope.UpstreamModelMismatch != nil {
+		value := *scope.UpstreamModelMismatch
+		scope.UpstreamModelMismatch = &value
+	}
 	tokenScope := relayLogStreamTokenScope{
-		UserID:        scope.UserID,
-		APIKeyID:      scope.APIKeyID,
-		Endpoint:      scope.Endpoint,
-		RequestSource: scope.RequestSource,
-		Provider:      scope.Provider,
-		Model:         scope.Model,
-		Severity:      scope.Severity,
-		Search:        scope.Search,
-		RetriedOnly:   scope.RetriedOnly,
-		HideModelTest: scope.HideModelTest,
-
-		UpstreamModelMismatch: scope.UpstreamModelMismatch,
-		IsAdmin:               isAdmin,
-		createdAt:             time.Now(),
+		RelayLogScope: scope, ActorUserID: actorUserID, IsAdmin: isAdmin, createdAt: time.Now(),
 	}
 	if startTime != nil && endTime != nil {
 		tokenScope.StartTime = *startTime
@@ -76,6 +63,22 @@ func RelayLogStreamTokenCreateWithTimeRange(scope model.RelayLogScope, isAdmin b
 	return token, nil
 }
 
+// MetadataFilter explicitly lists predicates that live state and route records
+// can evaluate. Any unrepresented (including newly added) filter fails closed.
+func (s relayLogStreamTokenScope) MetadataFilter() (model.RelayLogScope, bool) {
+	f := model.RelayLogScope{
+		UserID: s.UserID, APIKeyID: s.APIKeyID, Endpoint: s.Endpoint, Model: s.Model,
+		Provider: s.Provider, HideModelTest: s.HideModelTest,
+	}
+	issued := s.RelayLogScope
+	issued.Redact, issued.UserProjection = false, false // set by the current viewer, not request filters
+	return f, !s.HasTimeRange && f == issued && f.UserID >= 0 && f.APIKeyID >= 0
+}
+
+// RelayLogStreamTokenVerify 只读查看票，不核销、不判龄。
+//
+// Deprecated: 仅供测试/诊断；建立 SSE 连接一律用 RelayLogStreamTokenConsume，
+// 否则又回到「先验证再核销」的非原子老路。
 func RelayLogStreamTokenVerify(token string) (relayLogStreamTokenScope, bool) {
 	relayLogStreamTokensLock.RLock()
 	scope, ok := relayLogStreamTokens[token]
@@ -83,6 +86,59 @@ func RelayLogStreamTokenVerify(token string) (relayLogStreamTokenScope, bool) {
 	return scope, ok
 }
 
+// RelayLogStreamTokenMaxAge 是一次性票的寿命上限。
+//
+// 票的唯一用途是「拿到它之后立刻建立一条 SSE 连接」（签票→建连实际是毫秒级）。
+// 30 秒足够跨一次页面跳转与一次连接重试，又短到即使票被写进日志/历史也不足以被重放。
+const RelayLogStreamTokenMaxAge = 30 * time.Second
+
+// RelayLogStreamTokenConsume 在**同一把写锁**内完成「取出 + 年龄校验 + 删除核销」。
+//
+// 【为什么必须原子】旧的 Verify→Revoke 是两次独立临界区：两个并发消费者都能通过
+// verify，同一张票能建两条流；routing_trace 更是只 verify 从不 revoke，票可无限复用。
+// 这里先 delete 再判龄：票一律当场销毁（过期票也不例外），但只有「存在且未过期」
+// 的那一次返回 true——恰好一个赢家。
+func RelayLogStreamTokenConsume(token string, maxAge time.Duration) (relayLogStreamTokenScope, bool) {
+	if token == "" {
+		return relayLogStreamTokenScope{}, false
+	}
+	relayLogStreamTokensLock.Lock()
+	defer relayLogStreamTokensLock.Unlock()
+	scope, ok := relayLogStreamTokens[token]
+	if !ok {
+		return relayLogStreamTokenScope{}, false
+	}
+	delete(relayLogStreamTokens, token)
+	if maxAge > 0 && time.Since(scope.createdAt) > maxAge {
+		return relayLogStreamTokenScope{}, false
+	}
+	return scope, true
+}
+
+// RelayLogStreamViewerState 读一次用户的**权威**角色与启用状态（直读主库，绕过内存缓存）。
+//
+// 【为什么不读 userCache】缓存只在本进程的写路径上刷新：多副本部署时别的实例把
+// 管理员降级/停用，本进程的缓存不会变。实时连接一开可能几小时，撤权必须落到权威行。
+// 【成本】一条主键查询；SSE 写循环使用带短期限的请求上下文，对每次交付重新核权。
+func RelayLogStreamViewerState(ctx context.Context, userID int) (isAdmin bool, active bool, err error) {
+	if userID <= 0 || db.GetDB() == nil {
+		return false, false, fmt.Errorf("invalid user id: %d", userID)
+	}
+	var row struct {
+		Role   model.UserRole
+		Status model.UserStatus
+	}
+	if err := db.GetDB().WithContext(ctx).Model(&model.User{}).
+		Select("role", "status").Where("id = ?", userID).Take(&row).Error; err != nil {
+		return false, false, err
+	}
+	return row.Role == model.UserRoleAdmin, row.Status == model.UserStatusActive, nil
+}
+
+// RelayLogStreamTokenRevoke 删掉一张票（幂等）。
+//
+// 新代码用 Consume（取出即核销）；保留这个出口是为了让“验证”与“销毁”分离的
+// 测试替身仍能工作，也作为任何未消费实现的第二道保险。
 func RelayLogStreamTokenRevoke(token string) {
 	relayLogStreamTokensLock.Lock()
 	delete(relayLogStreamTokens, token)

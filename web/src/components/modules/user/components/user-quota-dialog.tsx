@@ -5,9 +5,12 @@ import { Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from '@/components/common/Toast';
-import { useAdjustUserBalance, type User } from '@/api/endpoints/user';
+import { useAdjustUserBalance, useUserBalanceLog, type User } from '@/api/endpoints/user';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { computeBalancePreview, formatUSD, type BalanceMode } from '../lib/balance-preview';
+import { nowUnix } from '../lib/format';
+import { useRelTime } from './shared';
 import { HelpTip, Seg, btn, btnPrimary, chip, input, label } from './ui-bits';
 
 const QUICK = [5, 10, 50, 100];
@@ -110,5 +113,68 @@ export function UserQuotaDialog({ user, open, onOpenChange }: { user: User | nul
                 </DialogFooter>
             </DialogContent>
         </Dialog>
+    );
+}
+
+const LEDGER_FILTERS = ['all', 'charge', 'refund', 'add', 'subtract', 'set'] as const;
+type LedgerFilter = typeof LEDGER_FILTERS[number];
+const isLedgerMode = (mode: string): mode is Exclude<LedgerFilter, 'all'> =>
+    mode !== 'all' && LEDGER_FILTERS.some((item) => item === mode);
+
+const ledgerUSD = new Intl.NumberFormat('en-US', {
+    style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6, signDisplay: 'exceptZero',
+});
+
+const RECENT_LIMIT = 50;
+const PAGE_SIZE = 5;
+
+// The API returns the newest records for this user. Filter the whole loaded window before slicing for display.
+export function UserBalanceHistory({ userId }: { userId: number }) {
+    const t = useTranslations('user.drawer.ledger');
+    const rel = useRelTime();
+    const [filter, setFilter] = useState<LedgerFilter>('all');
+    const [visible, setVisible] = useState(PAGE_SIZE);
+    const { data: rows, isError } = useUserBalanceLog(userId, RECENT_LIMIT);
+    if (isError || !rows) {
+        return <p role="status" className="mt-4 text-xs text-muted-foreground">{t(isError ? 'unavailable' : 'loading')}</p>;
+    }
+    if (!rows.length) return <p className="mt-4 text-xs text-muted-foreground">{t('empty')}</p>;
+    const matches = filter === 'all' ? rows : rows.filter((row) => row.mode === filter);
+    const now = nowUnix();
+    return (
+        <div className="mt-4 min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h5 className="text-xs font-medium">{t('recent', { n: rows.length })}</h5>
+                <Select value={filter} onValueChange={(value) => {
+                    if (value === 'all' || isLedgerMode(value)) { setFilter(value); setVisible(PAGE_SIZE); }
+                }}>
+                    <SelectTrigger size="sm" aria-label={t('filter')} className="max-md:min-h-11"><SelectValue /></SelectTrigger>
+                    <SelectContent align="end">{LEDGER_FILTERS.map((key) => (
+                        <SelectItem key={key} value={key} className="max-md:min-h-11">{t(key)}</SelectItem>
+                    ))}</SelectContent>
+                </Select>
+            </div>
+            {!matches.length && <p role="status" className="text-xs text-muted-foreground">{t('noMatch')}</p>}
+            <ul data-balance-history className="min-w-0 space-y-4 text-xs">
+                {matches.slice(0, visible).map((row) => {
+                    const delta = Number.isFinite(row.delta) ? ledgerUSD.format(row.delta) : '—';
+                    const actor = row.mode !== 'charge' && row.mode !== 'refund' ? row.actor_name : '';
+                    return (
+                        <li key={row.id} className="min-w-0 space-y-1">
+                            <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
+                                <span className="min-w-0 wrap-anywhere font-medium">{isLedgerMode(row.mode)
+                                    ? t(row.mode) : row.mode ? t('unknownMode', { mode: row.mode }) : t('unknown')}</span>
+                                <bdi className={cn('font-medium tabular-nums', delta.startsWith('-') ? 'text-destructive' : delta.startsWith('+') && 'text-primary')}>{delta}</bdi>
+                            </div>
+                            <p className="min-w-0 wrap-anywhere text-muted-foreground">{actor ? `${actor} · ` : ''}{rel(row.created_at, now)}</p>
+                            {row.reason && <p className="min-w-0 wrap-anywhere text-muted-foreground">{row.reason}</p>}
+                            {row.task_id && <p className="min-w-0 wrap-anywhere">{t('task')}: <bdi dir="ltr" className="font-mono">{row.task_id}</bdi></p>}
+                            {row.receipt_id && <p className="min-w-0 wrap-anywhere">{t('receipt')}: <bdi dir="ltr" className="font-mono">{row.receipt_id}</bdi></p>}
+                        </li>
+                    );
+                })}
+            </ul>
+            {matches.length > visible && <button type="button" className={cn(btn, 'max-md:min-h-11')} onClick={() => setVisible((n) => n + PAGE_SIZE)}>{t('more')}</button>}
+        </div>
     );
 }

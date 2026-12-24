@@ -15,10 +15,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // Action is the operator's decision for a held request.
@@ -57,6 +59,34 @@ type Resolution struct {
 	ChannelID int    `json:"channel_id"`
 	KeyID     int    `json:"key_id"`
 	ModelName string `json:"model_name"`
+	// ModelFromPlan 表示 ModelName 取自「原方案档内的上游模型」而不是请求模型：
+	// 这种名字已经是线上名，不能再走一次 model_mapping（与档内选路的 UpstreamResolved 同义）。
+	// 只由服务端在重核档内候选后置位，HTTP 请求体里没有这个字段。
+	ModelFromPlan bool `json:"-"`
+}
+
+// AllowedChannel is the credential-free presentation of a validated first-route pair.
+type AllowedChannel = op.InterventionChannel
+
+// MatchCandidate accepts a wire model only from a concrete authorized pair. A
+// model-less request is unambiguous only when this channel has one remaining pair.
+func MatchCandidate(options []AllowedChannel, channelID, keyID int, wire string) (string, bool) {
+	wire = strings.TrimSpace(wire)
+	match := ""
+	for _, candidate := range options {
+		if candidate.ChannelID != channelID || (wire != "" && wire != candidate.ModelName) {
+			continue
+		}
+		for _, key := range candidate.Keys {
+			if key.ID == keyID && keyID > 0 {
+				if match != "" && match != candidate.ModelName {
+					return "", false
+				}
+				match = candidate.ModelName
+			}
+		}
+	}
+	return match, match != ""
 }
 
 // Pending is one held request awaiting an operator decision or automatic retry.
@@ -72,6 +102,10 @@ type Pending struct {
 	Status       string
 	RescueRound  int
 	NextRetryAt  *time.Time
+
+	// 原请求的方案身份（A01/A02）：注册后不再改动，决议与发送前都用**当前**授权
+	// 重新核对，绝不信任前端提交或这份快照里的渠道/模型。
+	Origin op.InterventionOrigin
 
 	resolve chan Resolution
 
@@ -93,6 +127,16 @@ type Snapshot struct {
 	Status       string                 `json:"status"`
 	RescueRound  int                    `json:"rescue_round"`
 	NextRetryAt  *time.Time             `json:"next_retry_at,omitempty"`
+
+	// 原请求的方案身份（A01）：PlanMembersOnly=true 表示这次请求的发源档是 Key 显式持有
+	// 的档，人工救援只能在这份 AllowedChannels 里选；nil = 当前什么都没许（fail-closed）。
+	UserID          int              `json:"user_id,omitempty"`
+	APIKeyID        int              `json:"api_key_id,omitempty"`
+	OriginPlanID    int              `json:"origin_plan_id,omitempty"`
+	PlanMembersOnly bool             `json:"plan_members_only,omitempty"`
+	AllowedChannels []AllowedChannel `json:"allowed_channels"`
+	ScopeError      error            `json:"-"`
+	origin          op.InterventionOrigin
 }
 
 var registry = struct {
@@ -199,6 +243,7 @@ func Register(p *Pending) (string, error) {
 	// waiter times out and stops reading.
 	p.resolve = make(chan Resolution, 1)
 	p.Attempts = cloneAttempts(p.Attempts)
+	p.Origin.Pairs = append([]op.InterventionPair(nil), p.Origin.Pairs...)
 
 	registry.Lock()
 	defer registry.Unlock()
@@ -315,13 +360,18 @@ func remove(id string) {
 }
 
 // List returns every currently held request, newest last.
-func List() []Snapshot {
+func List() []Snapshot { return ListContext(context.Background()) }
+
+func ListContext(ctx context.Context) []Snapshot {
 	registry.RLock()
-	defer registry.RUnlock()
 
 	out := make([]Snapshot, 0, len(registry.pending))
 	for _, p := range registry.pending {
 		out = append(out, p.snapshot())
+	}
+	registry.RUnlock()
+	for i := range out {
+		out[i].refresh(ctx)
 	}
 	sort.Slice(out, func(leftIndex, rightIndex int) bool {
 		if out[leftIndex].CreatedAt.Equal(out[rightIndex].CreatedAt) {
@@ -333,15 +383,23 @@ func List() []Snapshot {
 }
 
 // Get returns one held request.
-func Get(id string) (Snapshot, bool) {
+func Get(id string) (Snapshot, bool) { return GetContext(context.Background(), id) }
+
+func GetContext(ctx context.Context, id string) (Snapshot, bool) {
 	registry.RLock()
-	defer registry.RUnlock()
 
 	p, ok := registry.pending[id]
+	registry.RUnlock()
 	if !ok {
 		return Snapshot{}, false
 	}
-	return p.snapshot(), true
+	s := p.snapshot()
+	s.refresh(ctx)
+	return s, true
+}
+
+func (s *Snapshot) refresh(ctx context.Context) {
+	s.AllowedChannels, s.ScopeError = op.InterventionCandidates(ctx, s.origin)
 }
 
 func (p *Pending) snapshot() Snapshot {
@@ -355,16 +413,21 @@ func (p *Pending) snapshot() Snapshot {
 	}
 
 	return Snapshot{
-		ID:           p.ID,
-		LogID:        p.LogID,
-		RequestModel: p.RequestModel,
-		Endpoint:     p.Endpoint,
-		Attempts:     cloneAttempts(p.Attempts),
-		LastError:    p.LastError,
-		CreatedAt:    p.CreatedAt,
-		WaitingFor:   time.Since(p.CreatedAt).Truncate(time.Second).String(),
-		Status:       p.Status,
-		RescueRound:  p.RescueRound,
-		NextRetryAt:  nextRetry,
+		ID:              p.ID,
+		LogID:           p.LogID,
+		RequestModel:    p.RequestModel,
+		Endpoint:        p.Endpoint,
+		Attempts:        cloneAttempts(p.Attempts),
+		LastError:       p.LastError,
+		CreatedAt:       p.CreatedAt,
+		WaitingFor:      time.Since(p.CreatedAt).Truncate(time.Second).String(),
+		Status:          p.Status,
+		RescueRound:     p.RescueRound,
+		NextRetryAt:     nextRetry,
+		UserID:          p.Origin.UserID,
+		APIKeyID:        p.Origin.APIKeyID,
+		OriginPlanID:    p.Origin.PlanID,
+		PlanMembersOnly: p.Origin.Explicit,
+		origin:          p.Origin,
 	}
 }

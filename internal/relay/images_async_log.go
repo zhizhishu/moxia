@@ -103,7 +103,7 @@ func NewImageTaskLog(task model.ImageTask) *ImageTaskLog {
 }
 
 // debugBegin 在执行器发往上游之前调用；调试模式关着时返回 nil（后续调用全部空操作）。
-func (l *ImageTaskLog) debugBegin(channel *model.Channel) *debugCall {
+func (l *ImageTaskLog) debugBegin(channel *model.Channel, channelKey string) *debugCall {
 	if l == nil || l.metrics == nil || l.metrics.debug == nil {
 		return nil
 	}
@@ -111,7 +111,7 @@ func (l *ImageTaskLog) debugBegin(channel *model.Channel) *debugCall {
 	if channel != nil {
 		id, name = channel.ID, channel.Name
 	}
-	return l.metrics.debug.begin(id, name, l.keyID)
+	return l.metrics.debug.begin(id, name, l.keyID, attemptAuditSecrets(channel, channelKey), debugChannelHeaderSecrets(channel, channelKey))
 }
 
 // bodyLog 返回出站请求体快照的存放处；nil 接收者返回 nil（采集函数据此跳过）。

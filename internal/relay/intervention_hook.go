@@ -170,6 +170,9 @@ func rescueStopError(rescueCtx, clientCtx context.Context, rescueFired *atomic.B
 // singleChannelGroup packages an operator-selected channel and model into a single-item Group.
 func singleChannelGroup(resolution intervention.Resolution, requestModel string) model.Group {
 	modelName := resolution.ModelName
+	// 档内目标模型已经是线上名（同 selectRouteGroup 的 UpstreamResolved）：
+	// 再走一次 model_mapping 会把上游名当客户端名二次映射。
+	resolved := resolution.ModelFromPlan && modelName != ""
 	if modelName == "" {
 		modelName = requestModel
 	}
@@ -179,11 +182,12 @@ func singleChannelGroup(resolution intervention.Resolution, requestModel string)
 		Mode: 0,
 		Items: []model.GroupItem{
 			{
-				ChannelID:     resolution.ChannelID,
-				ModelName:     modelName,
-				Priority:      1,
-				Weight:        1,
-				RoutingWeight: 1,
+				ChannelID:        resolution.ChannelID,
+				ModelName:        modelName,
+				UpstreamResolved: resolved,
+				Priority:         1,
+				Weight:           1,
+				RoutingWeight:    1,
 			},
 		},
 	}

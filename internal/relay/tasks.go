@@ -362,12 +362,12 @@ func fetchMidjourneyStatus(c *gin.Context, ctx context.Context, view *TaskView, 
 	metrics.ActualModel = entry.model
 	// 调试模式：挂记录器（只读观察，关着时 ctx 原样）。
 	ctx = metrics.enableDebugCapture(ctx, c.Request.Header)
-	metrics.debug.target(channel, entry.channelKeyID)
+	metrics.targetUpstream(channel, entry.channelKeyID, key)
 	started := time.Now()
 	// c 传 nil：不把 /v1/tasks 的查询参数（kind= 之类）带到上游。
 	_, body, _, err := midjourneyForward(ctx, nil, http.MethodGet, "/mj/task/"+url.PathEscape(view.TaskID)+"/fetch", nil, channel, key)
 	if err != nil {
-		metrics.Save(ctx, false, err, midjourneySingleAttempt(channel, entry.channelKeyID, entry.model, false, started, auditErrorMessage(err), 1))
+		metrics.Save(ctx, false, err, midjourneySingleAttempt(channel, entry.channelKeyID, entry.model, false, started, auditErrorMessage(err, attemptAuditSecrets(channel, key)...), 1))
 		return
 	}
 	metrics.ResponseContent = "midjourney task fetch (unified /v1/tasks)"
@@ -673,12 +673,12 @@ func fillMidjourneyStatuses(c *gin.Context, ctx context.Context, page []TaskView
 			ids = append(ids, page[i].TaskID)
 		}
 		body, _ := json.Marshal(map[string]any{"ids": ids})
-		metrics.debug.target(channel, k.keyID)
+		metrics.targetUpstream(channel, k.keyID, key)
 		_, respBody, _, err := midjourneyForward(ctx, nil, http.MethodPost, "/mj/task/list-by-condition", body, channel, key)
 		if err != nil {
 			lastErr = err
-			attempts = append(attempts, midjourneySingleAttempt(channel, k.keyID, "", false, started, auditErrorMessage(err), len(attempts)+1)...)
-			log.Warnf("unified task list: midjourney list-by-condition on channel %d failed: %v", channel.ID, err)
+			attempts = append(attempts, midjourneySingleAttempt(channel, k.keyID, "", false, started, auditErrorMessage(err, attemptAuditSecrets(channel, key)...), len(attempts)+1)...)
+			log.Warnf("unified task list: midjourney list-by-condition on channel %d failed: %v", channel.ID, loggedFailureMessage(err, metrics.failureSecrets))
 			continue
 		}
 		attempts = append(attempts, midjourneySingleAttempt(channel, k.keyID, "", true, started, "", len(attempts)+1)...)

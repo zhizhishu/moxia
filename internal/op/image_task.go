@@ -360,10 +360,6 @@ func imageTaskSettleTerminal(ctx context.Context, task model.ImageTask, updates 
 	mu := lockUser(task.OwnerUserID)
 	mu.Lock()
 	defer mu.Unlock()
-	user, err := UserGet(task.OwnerUserID)
-	if err != nil {
-		return false, err
-	}
 	var updatedUser *model.User
 	err = db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&model.ImageTask{}).
@@ -376,7 +372,7 @@ func imageTaskSettleTerminal(ctx context.Context, task model.ImageTask, updates 
 			return nil
 		}
 		advanced = true
-		next, billErr := userQuotaApplyBillTx(tx, user, delta, userQuotaNow())
+		next, billErr := userQuotaApplyBillTx(tx, task.OwnerUserID, delta, userQuotaNow())
 		if billErr != nil {
 			return billErr
 		}
@@ -388,7 +384,7 @@ func imageTaskSettleTerminal(ctx context.Context, task model.ImageTask, updates 
 		return false, err
 	}
 	if updatedUser != nil {
-		userCache.Set(updatedUser.ID, *updatedUser)
+		userCacheMergeMoney(*updatedUser)
 	}
 	return advanced, nil
 }

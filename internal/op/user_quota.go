@@ -11,7 +11,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var userQuotaNow = time.Now
@@ -199,13 +198,6 @@ func UserQuotaAdmit(ctx context.Context, input UserQuotaAdmission, persist func(
 	mu := lockUser(input.UserID)
 	mu.Lock()
 	defer mu.Unlock()
-	user, err := UserGet(input.UserID)
-	if err != nil {
-		return nil, err
-	}
-	if user.IsAdmin() {
-		return nil, nil
-	}
 	var receipt *model.UserQuotaReceipt
 	var updatedUser *model.User
 	err = db.WriteTx(ctx, func(tx *gorm.DB) error {
@@ -219,6 +211,10 @@ func UserQuotaAdmit(ctx context.Context, input UserQuotaAdmission, persist func(
 		}
 		if !p.Enabled {
 			return nil
+		}
+		user, err := batchWalletUser(tx, input.UserID)
+		if err != nil || user.IsAdmin() {
+			return err
 		}
 		if !IsModelSupported(p.AllowedModels, input.RequestModel) {
 			return ErrUserQuotaModel
@@ -237,35 +233,9 @@ func UserQuotaAdmit(ctx context.Context, input UserQuotaAdmission, persist func(
 			return lookup
 		}
 		now := userQuotaNow()
-		windows, err := userQuotaWindows(p, now)
+		windows, reserve, err := prepareQuotaWindows(tx, input, p, now)
 		if err != nil {
 			return err
-		}
-		reserve := 0.0
-		if !input.KnownCost {
-			reserve = userQuotaReserveDefault
-		}
-		for i := range windows {
-			w := &windows[i]
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(w).Error; err != nil {
-				return err
-			}
-			if err := tx.First(w, "user_id = ? AND period = ? AND start_at = ?", input.UserID, w.Period, w.StartAt).Error; err != nil {
-				return err
-			}
-			cap, count := userQuotaLimits(p, w.Period)
-			if count > 0 && input.Units > count-w.Accepted {
-				return fmt.Errorf("%w: %s requests", ErrUserQuotaExceeded, w.Period)
-			}
-			if cap > 0 {
-				available := cap - w.CostUsed - w.CostReserved
-				if available <= userQuotaEpsilon || input.InitialCost > available+userQuotaEpsilon {
-					return fmt.Errorf("%w: %s cost", ErrUserQuotaExceeded, w.Period)
-				}
-				if !input.KnownCost && reserve > available {
-					reserve = available
-				}
-			}
 		}
 		if input.RequireBalance && input.InitialCost > userQuotaAvailable(user, now)+userQuotaEpsilon {
 			return fmt.Errorf("%w: insufficient balance for precharge", ErrUserQuotaExceeded)
@@ -273,37 +243,20 @@ func UserQuotaAdmit(ctx context.Context, input UserQuotaAdmission, persist func(
 		// The old daily-card/balance algorithm remains authoritative. Do not
 		// call its public locking wrapper while already holding lockUser.
 		if input.InitialCost > 0 {
-			next, err := userQuotaApplyBillTx(tx, user, input.InitialCost, now)
+			next, err := userQuotaApplyBillTx(tx, user.ID, input.InitialCost, now)
 			if err != nil {
 				return err
 			}
 			updatedUser = &next
 		}
-		r := model.UserQuotaReceipt{
-			SourceKey: input.SourceKey, SourceKind: input.SourceKind, UserID: input.UserID,
-			RequestModel: input.RequestModel, PolicyRevision: p.Revision,
-			AcceptedAt: now.Unix(), Units: input.Units, Cost: input.InitialCost,
-			Reserved: reserve, Outcome: "accepted",
-			FiveHourStart: windows[0].StartAt, WeekStart: windows[1].StartAt, MonthStart: windows[2].StartAt,
-		}
+		r := newQuotaReceipt(input, p, now, windows, reserve)
 		if persist != nil {
 			if err := persist(tx); err != nil {
 				return err
 			}
 		}
-		if err := tx.Create(&r).Error; err != nil {
+		if err := commitQuotaAdmission(tx, r, windows); err != nil {
 			return err
-		}
-		for _, w := range windows {
-			if err := tx.Model(&model.UserQuotaWindow{}).
-				Where("user_id = ? AND period = ? AND start_at = ?", w.UserID, w.Period, w.StartAt).
-				Updates(map[string]any{
-					"cost_used":     w.CostUsed + r.Cost,
-					"cost_reserved": w.CostReserved + r.Reserved,
-					"accepted":      w.Accepted + r.Units,
-				}).Error; err != nil {
-				return err
-			}
 		}
 		receipt = &r
 		return nil
@@ -312,7 +265,7 @@ func UserQuotaAdmit(ctx context.Context, input UserQuotaAdmission, persist func(
 		return nil, err
 	}
 	if updatedUser != nil {
-		userCache.Set(updatedUser.ID, *updatedUser)
+		userCacheMergeMoney(*updatedUser)
 	}
 	return receipt, nil
 }
@@ -346,10 +299,6 @@ func UserQuotaSettle(ctx context.Context, sourceKey string, userID int, targetCo
 	mu := lockUser(userID)
 	mu.Lock()
 	defer mu.Unlock()
-	user, err := UserGet(userID)
-	if err != nil {
-		return true, err
-	}
 	var updatedUser *model.User
 	err = db.WriteTx(ctx, func(tx *gorm.DB) error {
 		updatedUser = nil
@@ -376,39 +325,26 @@ func UserQuotaSettle(ctx context.Context, sourceKey string, userID int, targetCo
 		}
 		delta := targetCost - receipt.Cost
 		if delta != 0 {
-			next, err := userQuotaApplyBillTx(tx, user, delta, userQuotaNow())
+			next, err := userQuotaApplyBillTx(tx, userID, delta, userQuotaNow())
 			if err != nil {
 				return err
 			}
 			updatedUser = &next
 		}
-		for period, start := range userQuotaReceiptStarts(receipt) {
-			var w model.UserQuotaWindow
-			if err := tx.First(&w, "user_id = ? AND period = ? AND start_at = ?", userID, period, start).Error; err != nil {
-				return err
-			}
-			if err := tx.Model(&model.UserQuotaWindow{}).Where("user_id = ? AND period = ? AND start_at = ?", userID, period, start).
-				Updates(map[string]any{
-					"cost_used":       maxFloat(w.CostUsed+delta, 0),
-					"cost_reserved":   maxFloat(w.CostReserved-receipt.Reserved, 0),
-					"failed_accepted": w.FailedAccepted + failedUnits,
-				}).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Model(&model.UserQuotaReceipt{}).Where("source_key = ?", sourceKey).Updates(map[string]any{
-			"cost": targetCost, "reserved": 0, "failed_units": failedUnits,
-			"outcome": outcome, "settled_at": userQuotaNow().Unix(),
-		}).Error
+		return closeQuotaWindows(tx, receipt, targetCost, failedUnits, outcome)
 	})
 	if err == nil && updatedUser != nil {
-		userCache.Set(updatedUser.ID, *updatedUser)
+		userCacheMergeMoney(*updatedUser)
 	}
 	return true, err
 }
 
 // Do not write absolute cached money while an uncommitted relative debit is pending.
-func userQuotaApplyBillTx(tx *gorm.DB, user model.User, delta float64, now time.Time) (model.User, error) {
+func userQuotaApplyBillTx(tx *gorm.DB, uid int, delta float64, now time.Time) (model.User, error) {
+	user, err := batchWalletUser(tx, uid)
+	if err != nil {
+		return user, err
+	}
 	if delta == 0 || user.IsAdmin() {
 		return user, nil
 	}
@@ -436,7 +372,7 @@ func userQuotaApplyBillTx(tx *gorm.DB, user model.User, delta float64, now time.
 	if err := tx.Model(&model.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
 		return user, err
 	}
-	return user, nil
+	return batchWalletUser(tx, uid)
 }
 
 func UserQuotaStatusGet(ctx context.Context, userID int) (model.UserQuotaStatus, error) {

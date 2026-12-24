@@ -126,7 +126,10 @@ export interface UserBalanceLog {
     user_id: number;
     actor_id: number;
     actor_name: string;
-    mode: UserBalanceMode;
+    // Read path is open to system and future modes; the adjustment mutation stays admin-only.
+    mode: string;
+    task_id?: string;
+    receipt_id?: string;
     delta: number;
     balance_before: number;
     balance_after: number;

@@ -206,6 +206,7 @@ runIterator:
 
 		for _, usedKey := range availableKeys {
 			attemptSecrets = append(attemptSecrets, attemptSecretValues(channel, usedKey.ChannelKey)...)
+			metrics.failureSecrets = attemptAuditSecrets(channel, usedKey.ChannelKey)
 			if !channel.DisableCircuitBreaker && iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
 				continue
 			}
@@ -255,7 +256,7 @@ runIterator:
 				usedAt := time.Now().Unix()
 				recordStatusCode := attemptStatusCode(statusCode, dialErr)
 				op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
-				span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(dialErr))
+				span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(dialErr, attemptAuditSecrets(channel, usedKey.ChannelKey)...))
 				breakerCounted := shouldRecordBreakerFailure(recordStatusCode, dialErr)
 				if !channel.DisableCircuitBreaker && breakerCounted {
 					retryAfter, _ := retryAfterFromError(dialErr)

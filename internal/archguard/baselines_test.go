@@ -28,7 +28,6 @@ var legacyImportExceptions = []importEdge{
 
 var legacySizeCaps = []sizeCap{
 	{"internal/batchimage/gemini.go", 728},
-	{"internal/batchimage/service.go", 634},
 	{"internal/batchimage/vertex.go", 1036},
 	{"internal/batchimage/worker.go", 733},
 	{"internal/migration/newapi/migration.go", 1225},
@@ -38,7 +37,7 @@ var legacySizeCaps = []sizeCap{
 	{"internal/modeltest/probe_conditions.go", 789},
 	{"internal/modeltest/relay_sender.go", 944},
 	{"internal/modelverify/behavior/score.go", 700},
-	{"internal/op/batch_image.go", 661},
+	{"internal/op/batch_image.go", 588},
 	{"internal/op/email.go", 657},
 	{"internal/op/model_audit_queue.go", 809},
 	{"internal/op/stats.go", 568},

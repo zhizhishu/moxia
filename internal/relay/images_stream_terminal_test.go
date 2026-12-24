@@ -10,9 +10,9 @@ import (
 	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/price"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/zhizhishu/moxia/internal/utils/log"
-	"github.com/zhizhishu/moxia/internal/price"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -202,7 +202,7 @@ func TestImagesCommittedFailureEndsWithSafeFrame(t *testing.T) {
 }
 
 // 用例 4：上游错误事件只把 clientSafeUpstreamMessage 打码后的安全文案发给客户端，
-// 内部日志保留原始诊断（含渠道 key 与上游地址原文）。
+// 管理员日志保留诊断文本，但遮蔽渠道自己的上游凭据。
 func TestImagesUpstreamErrorEventIsRedactedForTheClient(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
@@ -213,7 +213,7 @@ func TestImagesUpstreamErrorEventIsRedactedForTheClient(t *testing.T) {
 	setIdleSetting(t, dbmodel.SettingKeyRelayStreamDataTimeoutSec, "30")
 	setIdleSetting(t, dbmodel.SettingKeyRelayStreamKeepaliveSec, "0")
 
-	// 内部记录（日志）要能抓到同一条原始诊断。
+	// 捕获管理员日志，验证同一条诊断的保留与遮蔽。
 	core, recorded := observer.New(zapcore.DebugLevel)
 	previousLogger := log.Logger
 	log.Logger = zap.New(core).Sugar()
@@ -254,7 +254,7 @@ func TestImagesUpstreamErrorEventIsRedactedForTheClient(t *testing.T) {
 		t.Fatalf("the error event is the upstream's answer: it must be dispatched exactly once, got %d", got)
 	}
 
-	// 内部记录：原始诊断（渠道 key、上游地址原文）留在日志里，供排障。
+	// 占位符必须出现在渠道 key 的位置；其它位置的占位符不能让测试误过。
 	var found bool
 	for _, entry := range recorded.All() {
 		message := entry.Message
@@ -262,12 +262,15 @@ func TestImagesUpstreamErrorEventIsRedactedForTheClient(t *testing.T) {
 			continue
 		}
 		found = true
-		if !strings.Contains(message, upstreamKey) {
-			t.Fatalf("the internal log must keep the raw diagnostic (missing the channel key): %s", message)
+		if strings.Contains(message, upstreamKey) {
+			t.Fatal("the internal log must not contain the channel key")
+		}
+		if !strings.Contains(message, "upstream rejected the key [已省略] for ") {
+			t.Fatalf("the internal log must preserve the diagnostic with the channel key masked in place: %s", message)
 		}
 	}
 	if !found {
-		t.Fatal("the internal log must record the upstream error event (raw diagnostic is the only copy)")
+		t.Fatal("the internal log must record the upstream error event")
 	}
 }
 

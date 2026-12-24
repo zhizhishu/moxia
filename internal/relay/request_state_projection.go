@@ -14,7 +14,7 @@ func (s *RequestState) markFailedProjected(err error) {
 // markFailedProjectedAs 是 markFailedProjected 的可覆盖版本：收尾路径已经算过**真正
 // 下发给客户端的**那一份投影（例如渠道限流闸门是 429 而不是统一 503），优先采用它，
 // 保证实时页与 wire 上的状态/码完全同口径。
-func (s *RequestState) markFailedProjectedAs(err error, publicStatus int, publicCode string) {
+func (s *RequestState) markFailedProjectedAs(err error, publicStatus int, publicCode string, secrets ...string) {
 	if err == nil {
 		if publicStatus <= 0 {
 			s.markFailed("")
@@ -29,7 +29,7 @@ func (s *RequestState) markFailedProjectedAs(err error, publicStatus int, public
 	if publicStatus <= 0 {
 		publicStatus, _, publicCode, _ = classifyClientError(err, clientErrorScope{})
 	}
-	s.markFailedWithProjection(err.Error(), rawStatus, rawCode, publicStatus, publicCode)
+	s.markFailedWithProjection(loggedFailureMessage(err, secrets), rawStatus, rawCode, publicStatus, publicCode)
 }
 
 // markFailedWithProjection 是终态写入的唯一实现（markFailed 的零值投影也走它）。

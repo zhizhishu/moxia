@@ -111,6 +111,48 @@ func TestUnifiedHTTPErrorProjectionBoundaries(t *testing.T) {
 	}
 }
 
+func TestHTTPValidationDetailUsesCredentialShapeBeforeAuditRedaction(t *testing.T) {
+	setupRelayErrorDB(t)
+	const prefix = "width must be even; sample "
+	const masked = prefix + "[redacted]"
+	const fallback = "upstream rejected this request as invalid"
+	for _, mode := range []string{dbmodel.UpstreamErrorBodyModeUnified, "redacted_upstream"} {
+		setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorBodyMode, mode)
+		for _, status := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity} {
+			for _, tc := range []struct{ name, message, want, audit string }{
+				{"credential", prefix + "sk-example-not-a-key", fallback, masked},
+				{"cloud access key shape", prefix + "AKIA0000000000000000", fallback, masked},
+				{"temporary cloud access key shape", prefix + "ASIA0000000000000000", fallback, masked},
+				{"JWT shape", prefix + "eyJmaWN0aW9uYWwifQ.c2FtcGxl.signature", fallback, masked},
+				{"long hex shape", prefix + "0123456789abcdef0123456789abcdef", fallback, masked},
+				{"credential query", prefix + "mode?sig=example-only&size=2", fallback, prefix + "mode?sig=***&size=2"},
+				{"literal placeholder", masked, masked, masked},
+				{"short hex parameter", prefix + "0123456789abcdef", prefix + "0123456789abcdef", prefix + "0123456789abcdef"},
+				{"ordinary parameter with whitespace", "  width  must be even ", "width must be even", "width must be even"},
+			} {
+				t.Run(fmt.Sprintf("%s/%d/%s", mode, status, tc.name), func(t *testing.T) {
+					body, err := json.Marshal(gin.H{"error": gin.H{"type": "invalid_request_error", "code": "invalid_value", "message": tc.message}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					up := newUpstreamError(status, body)
+					got, typ, code, msg := relayErrorResponseFor(up, clientErrorScope{})
+					if got != status || typ != "invalid_request_error" || code != "invalid_value" || msg != tc.want {
+						t.Fatalf("public = (%d, %q, %q, %q), want (%d, invalid_request_error, invalid_value, %q)", got, typ, code, msg, status, tc.want)
+					}
+					// The synthetic credential shapes can have identical audit
+					// text to a literal placeholder, without being equivalent
+					// public validation details.
+					audit := auditErrorMessage(up)
+					if !strings.Contains(audit, tc.audit) || (tc.want == fallback && strings.Contains(audit, tc.message)) {
+						t.Fatal("audit must retain the diagnostic with the credential removed")
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestUnifiedGenericRequestTypeWithCapacityEvidence(t *testing.T) {
 	setupRelayErrorDB(t)
 	setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorBodyMode, dbmodel.UpstreamErrorBodyModeUnified)
@@ -224,7 +266,9 @@ func TestClientErrorLeakCorpus(t *testing.T) {
 		"private-route error: quota", "dial tcp 192.0.2.1:443: timeout",
 		"read tcp [2001:db8::1]:23: connection refused",
 		"bad endpoint https://example.invalid/v1", "lookup pool.example.invalid",
-		"unauthorized " + key, "bad key sk-X", "Bearer abcd",
+		// B01：带凭据形状的上游原文在管理员证据里会被遮蔽，所以这里用不含密钥的形状
+		// （带 key 的审计断言在 admin_redaction_b01_test.go 里单独钉）。
+		"unauthorized upstream key", "bad key sk-X", "Bearer abcd",
 		"OpenAI request failed", "Anthropic over limit", "Claude not available",
 		"GPT-5 unavailable", "Gemini error", "Google request", "Vertex backend",
 		"Bedrock transport", "Azure deployment", "DeepSeek quota", "Qwen pool",

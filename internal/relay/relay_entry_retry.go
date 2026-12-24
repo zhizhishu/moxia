@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"errors"
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
@@ -32,7 +33,7 @@ func (h *relayHandlerPhases) runRescueRetry(finalErr error, lastErrStr string) b
 		}
 		// 档内专用（显式持有档）：档外一个候选都不许进，下一轮打谁只能看档内成员
 		// （见 plan_rescue_pacing.go）。它只报「谁可发/最早何时恢复」，节奏仍由调度器定。
-		if h.routeResult.PlanMembersOnly {
+		if h.originRoute.PlanMembersOnly {
 			pacing := planRescueNext(h.c.Request.Context(), h.routeResult.Group, h.requestEndpoint, h.internalRequest, h.allAttempts)
 			input.PlanMembersOnly = true
 			input.PlanRetryable = pacing.retry
@@ -72,6 +73,9 @@ func (h *relayHandlerPhases) runRescueRetry(finalErr error, lastErrStr string) b
 			break
 		}
 
+		if !(isPreempted && resolution.Action == intervention.ActionAbort) && !h.dispatchPrincipalCurrent() {
+			return false
+		}
 		if isPreempted {
 			if resolution.Action == intervention.ActionAbort {
 				// ActionAbort has already canceled the in-flight upstream attempt via
@@ -79,8 +83,18 @@ func (h *relayHandlerPhases) runRescueRetry(finalErr error, lastErrStr string) b
 				// surface the terminal failure below. Nothing more to wait for.
 				break
 			}
-			h.req.interventionKeyID = resolution.KeyID
-			interventionGroup := singleChannelGroup(resolution, h.requestModel)
+			// A01/A02 发送前闸门：决议时已经校验过一次，但「决议后、发包前」管理员可能
+			// 撤权/改档，所以用**当前**授权再算一遍；不合法就按统一错误终止救援，
+			// 绝不用前端传来的渠道/模型直接发上游。
+			verified, verifyErr := h.verifyManualRescue(resolution)
+			if verifyErr != nil {
+				h.lastErr = verifyErr
+				h.fatalClientErr = verifyErr
+				log.Infof("manual rescue rejected id=%s model=%s channel=%d: %v", h.pendingInterventionID, h.requestModel, resolution.ChannelID, verifyErr)
+				break
+			}
+			h.req.interventionKeyID = verified.KeyID
+			interventionGroup := singleChannelGroup(verified, h.requestModel)
 			interventionGroup = enrichGroupForSmartRouting(h.c.Request.Context(), interventionGroup, h.preferStreamRouting)
 			interventionIter := balancer.NewIteratorWithSession(interventionGroup, h.apiKeyID, h.requestModel, "", false)
 			interventionIter.SeedCount(len(h.allAttempts)) // pack-1128 D: 接力迭代器序号连续
@@ -112,9 +126,23 @@ func (h *relayHandlerPhases) runRescueRetry(finalErr error, lastErrStr string) b
 			break
 		}
 
-		// Machine-first automatic rescue retry: select fresh route group
-		freshRouteResult, freshStatus, _, freshErr := selectRouteGroup(h.c, h.apiKeyID, h.requestModel, h.anthropicAliases...)
-		if freshErr != nil || freshStatus != 0 {
+		// Machine-first automatic rescue retry: select fresh route group.
+		// 重选带上请求起始的方案身份（A02）：显式持有的档先复核「仍持有」再在档内重算，
+		// 撤权/降档直接作为终止条件，不把请求降级成全站候选。
+		freshRouteResult, freshStatus, _, freshErr := selectRouteGroupScoped(h.c, h.apiKeyID, h.requestModel, h.originRoute, h.anthropicAliases...)
+		if freshErr != nil {
+			if errors.Is(freshErr, errRescuePlanRevoked) {
+				h.lastErr = errRescuePlanRevoked
+				h.fatalClientErr = errRescuePlanRevoked
+				log.Infof("automatic rescue stopped: origin access plan revoked model=%s rounds=%d", h.requestModel, h.rescueScheduler.rounds)
+				break
+			}
+			continue
+		}
+		if freshStatus != 0 {
+			if !h.hasCurrentDispatchTarget() {
+				return false
+			}
 			continue
 		}
 		freshGroup := enrichGroupForSmartRouting(h.c.Request.Context(), freshRouteResult.Group, h.preferStreamRouting)

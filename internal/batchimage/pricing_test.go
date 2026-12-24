@@ -301,7 +301,7 @@ func TestUserQuotaBatchKeepsFrozenScaledPriceAndZeroOnSettle(t *testing.T) {
 		t.Fatalf("seed legacy snapshot: %v", err)
 	}
 	if err := db.GetDB().WithContext(ctx).Model(&model.BatchImageItem{}).
-		Where("batch_id = ?", job.BatchID).Update("status", model.BatchImageItemStatusSuccess).Error; err != nil {
+		Where("batch_id = ?", job.BatchID).Updates(map[string]any{"status": model.BatchImageItemStatusSuccess, "billable_units": 1}).Error; err != nil {
 		t.Fatalf("mark item success: %v", err)
 	}
 

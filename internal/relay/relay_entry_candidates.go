@@ -112,6 +112,9 @@ attemptChannels:
 			}
 			availableKeys = selectedKeys
 		}
+		// A03：本请求内已判「额度永久耗尽」的 Key 不再重打（自动救援重复选中也算）。
+		// 换别的 Key / 别的渠道照旧——这里只排除这一把。
+		availableKeys = h.metrics.dropBurnedKeys(availableKeys)
 		if len(availableKeys) == 0 {
 			// On the final candidate channel there is no peer left to spill over to, so a
 			// hot-path throttle that held back a briefly-cooling key would black the route
@@ -122,9 +125,18 @@ attemptChannels:
 			// (A DisableCircuitBreaker channel already took every enabled key above, so it
 			// only lands here with genuinely no usable key — nothing left to fall back to.)
 			if h.req.interventionKeyID == 0 && !channel.DisableCircuitBreaker && h.iter.Index() == h.iter.Len()-1 {
-				availableKeys = channel.GetAvailableChannelKeysLastResort()
+				// 最后一跳回落同样不许把刚判死的 Key 放回候选。
+				availableKeys = h.metrics.dropBurnedKeys(channel.GetAvailableChannelKeysLastResort())
 			}
 			if len(availableKeys) == 0 {
+				if h.req.interventionKeyID > 0 && h.metrics.keyBurned(h.req.interventionKeyID) {
+					// 操作员指定的正是本请求已判永久耗尽的 Key：不静默改打别的 Key/渠道，
+					// 也不偷偷重打它——按统一错误收尾，让人看到真实原因（A03）。
+					h.lastErr = errManualRescueKeyQuotaExhausted
+					h.fatalClientErr = h.lastErr
+					log.Infof("manual rescue key %d exhausted for model %s; stopping rescue", h.req.interventionKeyID, h.requestModel)
+					break attemptChannels
+				}
 				h.iter.Skip(channel.ID, 0, channel.Name, "no available key")
 				continue
 			}
@@ -200,6 +212,7 @@ attemptChannels:
 			}
 			for _, contender := range contenders {
 				h.attemptSecrets = append(h.attemptSecrets, attemptSecretValues(contender.channel, contender.key.ChannelKey)...)
+				h.metrics.failureSecrets = append(h.metrics.failureSecrets, attemptAuditSecrets(contender.channel, contender.key.ChannelKey)...)
 				h.attemptTerms = appendAttemptTerms(h.attemptTerms, contender.channel, h.requestModel, contender.internalRequest.Model)
 				if contender.channel.DisableCircuitBreaker {
 					h.sawNoBreakerChannel = true
@@ -229,6 +242,9 @@ attemptChannels:
 			endAttempt := h.beginControlledAttempt()
 			result, _ := runGroupRace(h.req, contenders, h.requestEndpoint, h.group.FirstTokenTimeOut)
 			endAttempt()
+			if h.stopDeniedDispatch(result) {
+				break attemptChannels
+			}
 			// 真正发出过上游请求才计一轮救援（竞速被闸门全拒 = 零发送）。
 			if !result.Skipped {
 				h.noteRescueDispatch()
@@ -257,8 +273,8 @@ attemptChannels:
 				h.operatorRescueRequested = true
 				h.lastErr = errRunningRequestRescue
 				rescueMs := time.Since(raceStartedAt).Milliseconds()
-				h.requestState.finishRound(h.lastErr.Error(), rescueMs)
-				h.recordRoutingTryEnd("error", result.StatusCode, h.lastErr.Error(), rescueMs, int(result.RetryAfter.Seconds()))
+				h.requestState.finishRound(loggedFailureMessage(h.lastErr, h.metrics.failureSecrets), rescueMs)
+				h.recordRoutingTryEnd("error", result.StatusCode, loggedFailureMessage(h.lastErr, h.metrics.failureSecrets), rescueMs, int(result.RetryAfter.Seconds()))
 				break attemptChannels
 			}
 			terminal := terminalCandidateResult(result)
@@ -275,8 +291,8 @@ attemptChannels:
 				h.requestState.finishRound("", raceLatency)
 				h.recordRoutingTryEnd("success", result.StatusCode, "", raceLatency, 0)
 			} else if result.Err != nil {
-				h.requestState.finishRound(result.Err.Error(), raceLatency)
-				h.recordRoutingTryEnd("error", result.StatusCode, result.Err.Error(), raceLatency, int(result.RetryAfter.Seconds()))
+				h.requestState.finishRound(loggedFailureMessage(result.Err, h.metrics.failureSecrets), raceLatency)
+				h.recordRoutingTryEnd("error", result.StatusCode, loggedFailureMessage(result.Err, h.metrics.failureSecrets), raceLatency, int(result.RetryAfter.Seconds()))
 			} else {
 				h.requestState.finishRound("unknown error", raceLatency)
 				h.recordRoutingTryEnd("error", result.StatusCode, "unknown error", raceLatency, int(result.RetryAfter.Seconds()))
@@ -375,14 +391,22 @@ attemptChannels:
 				firstTokenTimeOutSec: h.group.FirstTokenTimeOut,
 			}
 			h.attemptSecrets = append(h.attemptSecrets, attemptSecretValues(channel, usedKey.ChannelKey)...)
+			h.metrics.failureSecrets = append(h.metrics.failureSecrets, attemptAuditSecrets(channel, usedKey.ChannelKey)...)
 			h.attemptTerms = appendAttemptTerms(h.attemptTerms, channel, h.requestModel, item.ModelName)
 
 			endAttempt := h.beginControlledAttempt()
 			result := ra.attempt()
 			endAttempt()
+			if h.stopDeniedDispatch(result) {
+				break attemptChannels
+			}
 			// 真正发出过上游请求才计一轮救援（被闸门拒/本地准入拦下 = 零发送）。
 			if !result.Skipped {
 				h.noteRescueDispatch()
+			}
+			// A03：本发把 Key 打到「额度永久耗尽」按渠道熔断档位记账（direct 不记），本请求内跳过它。
+			if result.KeyQuotaExhausted {
+				h.metrics.burnKey(channel, usedKey.ID)
 			}
 			// 渠道级硬限流闸门拒绝：不是失败，是「此刻发不出去」。
 			// 不进入任何失败分支：不 pin 救援窗口、不释放救援死线、不计 lastErr、
@@ -403,8 +427,8 @@ attemptChannels:
 				h.operatorRescueRequested = true
 				h.lastErr = errRunningRequestRescue
 				rescueMs := time.Since(attemptStartTime).Milliseconds()
-				h.requestState.finishRound(h.lastErr.Error(), rescueMs)
-				h.recordRoutingTryEnd("error", result.StatusCode, h.lastErr.Error(), rescueMs, int(result.RetryAfter.Seconds()))
+				h.requestState.finishRound(loggedFailureMessage(h.lastErr, h.metrics.failureSecrets), rescueMs)
+				h.recordRoutingTryEnd("error", result.StatusCode, loggedFailureMessage(h.lastErr, h.metrics.failureSecrets), rescueMs, int(result.RetryAfter.Seconds()))
 				break attemptChannels
 			}
 			terminal := terminalCandidateResult(result)
@@ -426,8 +450,8 @@ attemptChannels:
 				h.requestState.finishRound("", attemptLatency)
 				h.recordRoutingTryEnd("success", result.StatusCode, "", attemptLatency, 0)
 			} else if result.Err != nil {
-				h.requestState.finishRound(result.Err.Error(), attemptLatency)
-				h.recordRoutingTryEnd("error", result.StatusCode, result.Err.Error(), attemptLatency, int(result.RetryAfter.Seconds()))
+				h.requestState.finishRound(loggedFailureMessage(result.Err, h.metrics.failureSecrets), attemptLatency)
+				h.recordRoutingTryEnd("error", result.StatusCode, loggedFailureMessage(result.Err, h.metrics.failureSecrets), attemptLatency, int(result.RetryAfter.Seconds()))
 			} else {
 				h.requestState.finishRound("unknown error", attemptLatency)
 				h.recordRoutingTryEnd("error", result.StatusCode, "unknown error", attemptLatency, int(result.RetryAfter.Seconds()))

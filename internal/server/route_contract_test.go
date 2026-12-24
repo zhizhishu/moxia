@@ -549,19 +549,17 @@ func TestRouteContractAllRegistrationSourcesAndAuthAttachment(t *testing.T) {
  return nil`, false)
 	for _, spec := range []struct{ filename, name, guard string }{
 		{"log.go", "streamLog", `token := c.Query("token")
- tokenScope, ok := op.RelayLogStreamTokenVerify(token)
+ tokenScope, ok := op.RelayLogStreamTokenConsume(token, op.RelayLogStreamTokenMaxAge)
  if token == "" || !ok {
   resp.Error(c, http.StatusUnauthorized, "invalid stream token")
   return
- }
- op.RelayLogStreamTokenRevoke(token)`},
+ }`},
 		{"log_stream.go", "LogStreamSSE", `token := c.Query("token")
- tokenScope, ok := op.RelayLogStreamTokenVerify(token)
+ tokenScope, ok := op.RelayLogStreamTokenConsume(token, op.RelayLogStreamTokenMaxAge)
  if token == "" || !ok {
   c.JSON(http.StatusUnauthorized, gin.H{"code": http.StatusUnauthorized, "message": "invalid stream token"})
   return
- }
- op.RelayLogStreamTokenRevoke(token)`},
+ }`},
 	} {
 		_, file := routeContractParse(t, filepath.Join("handlers", spec.filename))
 		fn := routeContractFunction(t, file, spec.name)

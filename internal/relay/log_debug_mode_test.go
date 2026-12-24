@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -427,10 +428,13 @@ func TestLogDebugModeOutboundIsByteIdentical(t *testing.T) {
 			}
 			if sc.failFirst {
 				rawFail, _ := json.Marshal(info)
-				for _, secret := range []string{"should-not-be-stored", debugTestErrSecret} {
-					if !strings.Contains(string(rawFail), secret) {
-						t.Fatalf("pack-1128: debug_info must preserve upstream-side %q verbatim", secret)
-					}
+				// B01：上游响应体/响应头里的渠道凭据与凭据形状在落库前就被遮蔽。
+				if strings.Contains(string(rawFail), debugTestErrSecret) {
+					t.Fatalf("B01: debug_info must not keep the upstream-echoed credential")
+				}
+				// A session cookie issued by the upstream is itself a credential.
+				if strings.Contains(string(rawFail), "should-not-be-stored") {
+					t.Fatalf("debug_info must not retain upstream session cookies")
 				}
 				first := info.Calls[0]
 				if first.Status != http.StatusServiceUnavailable || first.ChannelName != "debug-bad" {
@@ -447,16 +451,9 @@ func TestLogDebugModeOutboundIsByteIdentical(t *testing.T) {
 				t.Fatalf("timing breakdown missing: %+v", info.Timing)
 			}
 
-			// pack-1128（用户 11-28 拍板）：调试捕获原样落库，凭据不再隐藏。
-			raw, _ := json.Marshal(info)
-			// pack-1128（用户 11-28 拍板）：捕获内容原样——任何角落都不得再出现「[已隐藏]」，
-			//  outbound 凭据原文必须在（inbound 头在超总量上限时会被容量裁剪整段丢掉，属既有
-			//  容量行为，不作硬断言）。
-			if strings.Contains(string(raw), dbmodel.RelayLogDebugHeaderHiddenTag) {
-				t.Fatalf("pack-1128: debug_info must not hide any header value: %s", raw)
-			}
-			if !strings.Contains(string(raw), debugTestChannelKey) {
-				t.Fatalf("pack-1128: debug_info must preserve outbound key verbatim")
+			raw, err := json.Marshal(info)
+			if err != nil || strings.Contains(string(raw), debugTestChannelKey) {
+				t.Fatal("serialized diagnostics must not contain the outbound channel credential")
 			}
 			if !sc.asyncImage {
 				found := false
@@ -472,13 +469,15 @@ func TestLogDebugModeOutboundIsByteIdentical(t *testing.T) {
 			for _, call := range info.Calls {
 				callAuth := false
 				for _, h := range call.RequestHeaders {
-					credHeader := strings.EqualFold(h.Name, "Authorization") || strings.EqualFold(h.Name, "x-api-key") || strings.EqualFold(h.Name, "mj-api-secret")
-					if credHeader && h.Value != "" && h.Value != dbmodel.RelayLogDebugHeaderHiddenTag {
+					if debugCredentialHeader(h.Name) {
+						if h.Value != dbmodel.RelayLogDebugHeaderHiddenTag {
+							t.Fatalf("outbound credential header %s was not fully masked", h.Name)
+						}
 						callAuth = true
 					}
 				}
 				if !callAuth {
-					t.Fatalf("pack-1128: outbound credential header must be stored verbatim: %+v", call.RequestHeaders)
+					t.Fatalf("outbound attempt missing its masked authentication header")
 				}
 			}
 			if len(raw) > dbmodel.RelayLogDebugMaxTotalBytes {
@@ -493,7 +492,7 @@ func TestLogDebugModeOutboundIsByteIdentical(t *testing.T) {
 	}
 }
 
-func TestDebugHeaderSecretsAreFullyHidden(t *testing.T) {
+func TestInboundDebugHeadersKeepAuthorizedCopy(t *testing.T) {
 	h := http.Header{}
 	h.Set("Authorization", "Bearer sk-abc")
 	h.Set("Proxy-Authorization", "Basic xyz")
@@ -567,5 +566,52 @@ func TestDebugCaptureOffByDefault(t *testing.T) {
 	}
 	if m.buildDebugInfo(0) != nil {
 		t.Fatal("no debug info may be built when debug mode is off")
+	}
+}
+
+func TestOutboundHeaderCaptureMasksBeforeTruncation(t *testing.T) {
+	const configured = "fixture-configured-only"
+	const selected = "fixture-attempt-only"
+	proxy := "http://user:fixture-proxy-only@invalid.example"
+	channel := &dbmodel.Channel{
+		Keys:         []dbmodel.ChannelKey{{ChannelKey: configured}},
+		CustomHeader: []dbmodel.CustomHeader{{HeaderKey: "X-Provider-Token", HeaderValue: "Bearer fixture-custom"}},
+		ChannelProxy: &proxy,
+	}
+	h := http.Header{
+		"aUtHoRiZaTiOn":       {"Bearer fixture-wire-only"},
+		"pRoXy-Authorization": {"Basic fixture-proxy-wire"},
+		"x-api-key":           {"fixture-one", "fixture-two"},
+		"x-GoOg-ApI-kEy":      {"fixture-google"},
+		"MJ-API-SECRET":       {"fixture-mj"},
+		"X-Boundary":          {strings.Repeat("x", dbmodel.RelayLogDebugMaxHeaderValue-2) + configured},
+		"X-Embedded":          {"tag " + selected + " tag"},
+		"X-Custom-Copy":       {"prefix:fixture-custom"},
+		"X-Proxy-Copy":        {"tag:fixture-proxy-only"},
+		"X-Auth-Copy":         {"tag:fixture-wire-only"},
+		"X-Multi-Copy":        {"tag:fixture-two"},
+		"Anthropic-Version":   {"2023-06-01"},
+	}
+	original := h.Clone()
+	d := &debugRecorder{start: time.Now()}
+	d.target(channel, 1, selected)
+	call := d.beginTarget()
+	req := &http.Request{Header: h}
+	call.end(req, nil, nil)
+	info := d.build(time.Second, time.Time{})
+	if info == nil || len(info.Calls) != 1 || len(info.Calls[0].RequestHeaders) != len(h) {
+		t.Fatal("missing persisted header observations")
+	}
+	for _, header := range info.Calls[0].RequestHeaders {
+		if header.Name == "Anthropic-Version" {
+			if header.Value != "2023-06-01" {
+				t.Fatal("ordinary header changed")
+			}
+		} else if header.Value != dbmodel.RelayLogDebugHeaderHiddenTag {
+			t.Errorf("%s must be entirely masked before byte truncation", header.Name)
+		}
+	}
+	if !reflect.DeepEqual(original, h) {
+		t.Fatal("debug capture changed live request headers")
 	}
 }

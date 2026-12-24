@@ -567,15 +567,21 @@ func TestUpstreamErrorDetailedMessageSurfacesRealReason(t *testing.T) {
 	}
 }
 
-// pack-1128：本地/管理端原样保留上游文本（含上游回显的凭据形状），不打码。
-func TestUpstreamErrorDetailPreservesUpstreamText(t *testing.T) {
-	upErr := newUpstreamError(http.StatusUnauthorized, []byte(`{"error":{"message":"bad key sk-live-sensitive-1234 rejected"}}`))
+// B01（取代 pack-1128 的「管理端一律原样」）：管理员诊断保留上游真实原因，
+// 但渠道凭据与凭据形状在落库前就被遮蔽；纯文字部分一个字不少。
+func TestUpstreamErrorDetailMasksCredentialShapes(t *testing.T) {
+	const upstreamKey = "sk-live-sensitive-1234"
+	upErr := newUpstreamError(http.StatusUnauthorized, []byte(`{"error":{"message":"bad key `+upstreamKey+` rejected"}}`))
 	detailed := upErr.DetailedMessage()
-	if !strings.Contains(detailed, "sk-live-sensitive") {
-		t.Fatalf("pack-1128: admin detail must preserve upstream text verbatim, got %q", detailed)
+	if strings.Contains(detailed, upstreamKey) {
+		t.Fatalf("B01: admin detail must mask sk- shaped credentials, got %q", detailed)
 	}
-	if strings.Contains(detailed, "[redacted]") {
-		t.Fatalf("pack-1128: no redaction marker may appear, got %q", detailed)
+	if !strings.Contains(detailed, "bad key") || !strings.Contains(detailed, "rejected") {
+		t.Fatalf("B01: plain upstream text must survive masking, got %q", detailed)
+	}
+	// 传了本次 attempt 的渠道 key 时用精确占位符（不依赖形状猜测）。
+	if exact := upErr.DetailedMessage(upstreamKey); !strings.Contains(exact, "[已省略]") {
+		t.Fatalf("B01: exact channel key must be replaced with the marker, got %q", exact)
 	}
 }
 

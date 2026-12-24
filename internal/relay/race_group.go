@@ -211,6 +211,11 @@ func raceKeysForChannel(
 		}
 		base = filtered
 	}
+	// Peers obtain their own key list; it must obey the same request-local
+	// permanent refusal as the current candidate, regardless of breaker mode.
+	if req != nil {
+		base = req.metrics.dropBurnedKeys(base)
+	}
 	if len(base) == 0 {
 		return nil
 	}

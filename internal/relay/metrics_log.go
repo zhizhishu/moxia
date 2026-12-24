@@ -213,7 +213,7 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 				break
 			}
 		}
-		relayLog.Error = errSafeMessage(err)
+		relayLog.Error = loggedFailureMessage(err, m.failureSecrets)
 		if status, code, strategy, ok := relayErrorDetails(err); ok {
 			relayLog.ErrorStatus = status
 			relayLog.ErrorCode = code

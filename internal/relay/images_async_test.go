@@ -220,16 +220,17 @@ func TestImageTaskRunUpstreamReportsUpstreamFailure(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"error":{"message":"rate limited, key sk-live-abcdef0123456789"}}`))
+		_, _ = w.Write([]byte(`{"error":{"message":"rate limited, key sk-live-abcdef0123456789 / unit-key / opaque-subscription-fixture"}}`))
 	}))
 	t.Cleanup(upstream.Close)
 
 	channel := &model.Channel{
-		ID:       10,
-		Name:     "image-async-unit-fail-channel",
-		Type:     outbound.OutboundTypeOpenAIChat,
-		Enabled:  true,
-		BaseUrls: []model.BaseUrl{{URL: upstream.URL}},
+		ID:           10,
+		Name:         "image-async-unit-fail-channel",
+		Type:         outbound.OutboundTypeOpenAIChat,
+		Enabled:      true,
+		BaseUrls:     []model.BaseUrl{{URL: upstream.URL}},
+		CustomHeader: []model.CustomHeader{{HeaderKey: "X-Subscription", HeaderValue: "opaque-subscription-fixture"}},
 	}
 
 	statusCode, _, failReason, err := ImageTaskRunUpstream(
@@ -244,7 +245,11 @@ func TestImageTaskRunUpstreamReportsUpstreamFailure(t *testing.T) {
 	if failReason == "" || !strings.Contains(failReason, "429") {
 		t.Fatalf("failReason = %q, want it to mention the status", failReason)
 	}
-	if !strings.Contains(failReason, "sk-live-abcdef0123456789") {
-		t.Fatalf("pack-1128: failReason must preserve upstream text verbatim: %q", failReason)
+	// B01：上游回显的凭据形状在进 error_message 前就被遮蔽（这是给前端看的摘要）。
+	if strings.Contains(failReason, "sk-live-abcdef0123456789") || strings.Contains(failReason, "unit-key") || strings.Contains(failReason, "opaque-subscription-fixture") {
+		t.Fatalf("B01: failReason must mask the upstream credential: %q", failReason)
+	}
+	if !strings.Contains(failReason, "rate limited") {
+		t.Fatalf("B01: plain upstream text must survive masking: %q", failReason)
 	}
 }

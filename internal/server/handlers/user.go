@@ -384,6 +384,20 @@ func listUserBalanceLog(c *gin.Context) {
 		return
 	}
 	limit, _ := strconv.Atoi(c.Query("limit"))
+	if c.Query("view") == "refund_owed" {
+		before, parseErr := strconv.ParseInt(firstNonEmpty(c.Query("before"), "0"), 10, 64)
+		if parseErr != nil || before < 0 {
+			resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
+			return
+		}
+		page, readErr := op.AdminRefundOwedList(c.Request.Context(), id, before, 20)
+		if readErr != nil {
+			resp.Error(c, http.StatusInternalServerError, "cannot load outstanding refunds")
+			return
+		}
+		resp.Success(c, page)
+		return
+	}
 	logs, err := op.UserBalanceLogList(id, limit, c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())

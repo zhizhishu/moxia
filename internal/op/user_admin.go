@@ -16,7 +16,7 @@ import (
 // 这一组是用户页（管理员）用到的写操作：部分更新、原子加减余额、余额流水、批量、单人用量。
 //
 // 共同的规矩：
-//   - 改同一个用户的余额 / 月卡字段一律在 lockUser 里做，并且从锁内读到的最新缓存出发，
+//   - 改同一个用户的余额 / 月卡字段一律在 lockUser 里做，并且在事务中读取数据库用户行，
 //     与 UserRecordUsage 的扣费串行，不会把扣费写回成扣费前的旧值。
 //   - 管理员不扣费、有月卡先扣月卡这两条只在 UserCanRelay / UserRecordUsage 里，这里不碰。
 //   - 最后一个启用的管理员不能被降级或停用（ensureAdminKeepsAccess）。
@@ -176,15 +176,19 @@ func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (mo
 	if adminAccessLocked {
 		userAdminAccessMu.Unlock()
 	}
-	mu.Unlock()
 	if err != nil {
+		mu.Unlock()
 		return model.User{}, err
 	}
 	if selection != nil {
 		// 主档列刚在事务里写过：持锁的缓存副本同步一下，别让缓存里留旧主档。
 		user.DefaultAccessPlanID = selection.Master
 	}
+	if cached, ok := userCache.Get(user.ID); ok && cached.LastRelayAt > user.LastRelayAt {
+		user.LastRelayIP, user.LastRelayAt = cached.LastRelayIP, cached.LastRelayAt
+	}
 	userCache.Set(user.ID, user)
+	mu.Unlock()
 	if oldUsername != user.Username {
 		userNameIDMap.Del(normalizeUsername(oldUsername))
 	}

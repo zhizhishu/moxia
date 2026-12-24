@@ -5,7 +5,7 @@ import { CalendarDays, Check, Loader2, Trash2, Wallet } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from '@/components/common/Toast';
 import {
-    useCreateUser, usePatchUser, useResetUserPassword, useUserBalanceLog,
+    useCreateUser, usePatchUser, useResetUserPassword,
     type PatchUserRequest, type User, type UserRole, type UserStatus, type UserUsageRange,
 } from '@/api/endpoints/user';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
@@ -19,7 +19,9 @@ import { computeBalancePreview, formatUSD } from '../lib/balance-preview';
 import { dateToEndOfDayUnix, daysLeft, extendExpire, nowUnix, unixToDateInput } from '../lib/format';
 import { cardState, userPlanIDs } from '../lib/user-filters';
 import { PlanPicker } from './plan-picker';
-import { planLabel, useRelTime } from './shared';
+import { planLabel } from './shared';
+import { UserBalanceHistory } from './user-quota-dialog';
+import { UserRefundOwed } from './user-refund-owed';
 import { UserAPIKeys } from './user-api-keys';
 import { UserDrawerHead } from './user-drawer-head';
 import { UserUsageTab } from './user-usage-tab';
@@ -431,9 +433,6 @@ function CardStatusPill({ limit, expireAt, used, role, now }: { limit: number; e
 
 function BalanceSection({ user, onBalance }: { user: User; onBalance: () => void }) {
     const t = useTranslations('user.drawer');
-    const rel = useRelTime();
-    const { data: logs = [] } = useUserBalanceLog(user.id, 5);
-    const now = nowUnix();
     return (
         <section className={panel}>
             <div className="flex items-center gap-2">
@@ -446,20 +445,8 @@ function BalanceSection({ user, onBalance }: { user: User; onBalance: () => void
                 </div>
             </div>
             <div className="mt-2 text-xl font-semibold tabular-nums"><NumberTicker value={formatUSD(user.balance)} /></div>
-            {logs.length > 0 && (
-                <div className="mt-3 grid min-w-0 grid-rows-[1fr] animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none"><div className="-m-1 min-h-0 overflow-hidden border-t border-hairline p-1 pt-2">
-                    <div className="mb-1 text-[11px] text-muted-foreground">{t('history')}</div>
-                    <ul data-balance-history className="space-y-1 text-xs">
-                        {logs.map((l) => (
-                            <li key={l.id} className="flex items-center gap-2">
-                                <span className={cn('w-16 shrink-0 font-medium tabular-nums', l.delta >= 0 ? 'text-primary' : 'text-destructive')}>{l.delta >= 0 ? '+' : ''}{formatUSD(l.delta)}</span>
-                                <span className="min-w-0 flex-1 truncate text-muted-foreground" title={l.reason}>{l.reason || t(`mode.${l.mode}`)}</span>
-                                <span className="shrink-0 text-muted-foreground">{l.actor_name || '—'} · {rel(l.created_at, now)}</span>
-                            </li>
-                        ))}
-                    </ul>
-                </div></div>
-            )}
+            <UserRefundOwed userId={user.id} />
+            <UserBalanceHistory userId={user.id} />
         </section>
     );
 }

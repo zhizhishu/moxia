@@ -2,17 +2,54 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync/atomic"
 	"time"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/redact"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // raceWaveGlobalCap is the maximum contenders launched in one race wave.
 const raceWaveGlobalCap = 5
+
+// The wave stop is a dispatch fence, not the lifetime of an admitted response.
+type raceDispatchKey struct{}
+
+type raceDispatchPermit struct {
+	wave   context.Context
+	ticket *balancer.GateAdmission
+}
+
+var errRaceDispatchStopped = errors.New("race wave closed before dispatch")
+
+func withRaceDispatchPermit(parent, wave context.Context, ticket *balancer.GateAdmission) context.Context {
+	return context.WithValue(parent, raceDispatchKey{}, raceDispatchPermit{wave: wave, ticket: ticket})
+}
+
+// Called at the wire handoff after local preparation and authorization. The
+// synchronous wave check is the admission point: a prior stop wins; a later
+// stop doesn't cancel an already-admitted transfer. No lock spans network I/O.
+func admitRaceDispatch(req *http.Request) error {
+	if req == nil {
+		return nil
+	}
+	permit, racing := req.Context().Value(raceDispatchKey{}).(raceDispatchPermit)
+	if !racing {
+		return nil
+	}
+	if permit.wave.Err() != nil {
+		return errRaceDispatchStopped
+	}
+	if err := req.Context().Err(); err != nil {
+		return err
+	}
+	permit.ticket.Seal()
+	return nil
+}
 
 // raceContender is one (channel, key) participant in a race wave. Its internalRequest is
 // the flat per-channel template (Model set to the item's name, prompt overrides already

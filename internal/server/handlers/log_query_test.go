@@ -22,6 +22,8 @@ type logSourceRecorder struct {
 	cancel context.CancelFunc
 }
 
+func (r logSourceRecorder) SetWriteDeadline(time.Time) error { return nil }
+
 func (r logSourceRecorder) Flush() {
 	r.ResponseRecorder.Flush()
 	if strings.Contains(r.Body.String(), "data: ") {
@@ -43,6 +45,9 @@ func TestLogRequestSourceHandlers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := op.RelayLogClear(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GetDB().Create(&model.User{ID: 7, Username: "stream-filter-user", Role: model.UserRoleUser, Status: model.UserStatusActive}).Error; err != nil {
 		t.Fatal(err)
 	}
 	source := "mcp"

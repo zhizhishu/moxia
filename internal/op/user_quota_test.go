@@ -362,22 +362,22 @@ func TestUserQuotaBatchCreatesAllItemsAndCountsEachInput(t *testing.T) {
 	ctx := setupUserTest(t)
 	user := quotaTestUser(t, ctx)
 	quotaTestPolicy(t, ctx, user.ID, 20, 2)
-	job := model.BatchImageJob{BatchID: "imgbatch_quota", Status: model.BatchImageJobStatusQueued, Provider: model.BatchImageProviderGeminiAPI, OwnerUserID: user.ID, RequestModel: "m", ItemCount: 2, HoldAmount: 4}
+	job := model.BatchImageJob{BatchID: "imgbatch_quota", Status: model.BatchImageJobStatusQueued, Provider: model.BatchImageProviderGeminiAPI, OwnerUserID: user.ID, RequestModel: "m", ItemCount: 2, HoldAmount: 4, UnitPriceSnapshot: 2}
 	items := []model.BatchImageItem{
-		{BatchID: job.BatchID, CustomID: "a", Status: model.BatchImageItemStatusSuccess},
+		{BatchID: job.BatchID, CustomID: "a", Status: model.BatchImageItemStatusSuccess, BillableUnits: new(1)},
 		{BatchID: job.BatchID, CustomID: "b", Status: model.BatchImageItemStatusFailed},
 	}
-	if handled, err := UserQuotaBatchCreate(ctx, &job, items); err != nil || !handled {
-		t.Fatalf("create: %v %v", handled, err)
+	if err := BatchImageCreateFunded(ctx, &job, items); err != nil {
+		t.Fatalf("create: %v", err)
 	}
 	job.Status = model.BatchImageJobStatusCompleted
 	if err := db.GetDB().Model(&job).Update("status", job.Status).Error; err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		handled, changed, err := UserQuotaBatchSettle(ctx, &job, 2, 1, 1, 0)
-		if err != nil || !handled || changed != (i == 0) {
-			t.Fatalf("settle %d: %v %v %v", i, handled, changed, err)
+		changed, err := BatchImageSettleBilling(ctx, job.ID, job.OwnerUserID)
+		if err != nil || changed != (i == 0) {
+			t.Fatalf("settle %d: %v %v", i, changed, err)
 		}
 	}
 	state, _ := UserQuotaStatusGet(ctx, user.ID)

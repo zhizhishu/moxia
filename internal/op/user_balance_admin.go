@@ -55,10 +55,12 @@ func UserBalanceAdjust(req model.UserBalanceAdjustRequest, actorID int, ctx cont
 		Reason:    trimBalanceReason(req.Reason),
 	}
 	err = db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var before float64
-		if err := tx.Model(&model.User{}).Where("id = ?", user.ID).Pluck("balance", &before).Error; err != nil {
+		current, err := batchWalletUser(tx, user.ID)
+		if err != nil {
 			return err
 		}
+		user = current
+		before := current.Balance
 		switch mode {
 		case model.UserBalanceModeSet:
 			if err := tx.Model(&model.User{}).Where("id = ?", user.ID).Update("balance", amount).Error; err != nil {

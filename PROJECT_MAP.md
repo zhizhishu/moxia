@@ -62,7 +62,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
 - [key](web/src/components/modules/key/index.tsx) (24 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
 - [live-routing](web/src/components/modules/live-routing/index.tsx) (13 files): `routing/index`, `routing/types`, `user`
-- [log](web/src/components/modules/log/index.tsx) (47 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`,
+- [log](web/src/components/modules/log/index.tsx) (47 files): `apikey`, `intervention`, `log`, `log-severity`,
   `log/hooks/request-state-feed`, `media-task`, `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports
@@ -81,7 +81,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [toolbar](web/src/components/modules/toolbar/index.tsx) (4 files): no direct endpoint imports
 - [usage](web/src/components/modules/usage.tsx) (1 files): `usage-report`, `user`
 - [usage-mobile-cards](web/src/components/modules/usage-mobile-cards.tsx) (1 files): no direct endpoint imports
-- [user](web/src/components/modules/user/index.tsx) (29 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`
+- [user](web/src/components/modules/user/index.tsx) (30 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`
 
 ## Endpoint buckets / 前端 API
 
@@ -200,11 +200,11 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `POST /variations`
 - [intervention](internal/server/handlers/intervention.go#L17) `/api/v1/intervention` [Auth, AdminOnly]
   `GET /:id`; `GET /list`; `POST /:id/abort`; `POST /:id/retry`
-- [log](internal/server/handlers/log.go#L26) `/api/v1/log` [Auth]
+- [log](internal/server/handlers/log.go#L29) `/api/v1/log` [Auth]
   `GET /:id`; `GET /count`; `GET /export`; `GET /list`; `GET /model-facets`; `GET /state-snapshot`; `GET /stream-token`
-- [log](internal/server/handlers/log.go#L57) `/api/v1/log` [public]
+- [log](internal/server/handlers/log.go#L60) `/api/v1/log` [public]
   `GET /stream`; `GET /stream-state`
-- [log](internal/server/handlers/log.go#L68) `/api/v1/log` [Auth, AdminOnly]
+- [log](internal/server/handlers/log.go#L71) `/api/v1/log` [Auth, AdminOnly]
   `DELETE /clear`; `GET /diagnostics`; `GET /health`; `GET /storage`; `POST /cleanup`
 - [log_image](internal/server/handlers/log_image.go#L18) `/api/v1/log` [Auth, AdminOnly]
   `GET /image/:hash`
@@ -280,9 +280,9 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `DELETE /decision-cache`; `DELETE /policy-blocks/:id`; `GET /cost`; `GET /records`
 - [request_control](internal/server/handlers/request_control.go#L17) `/api/v1/log/running` [Auth, AdminOnly]
   `POST /:id/abort`; `POST /:id/rescue`
-- [routing_trace](internal/server/handlers/routing_trace.go#L76) `/api/v1/routing` [Auth, AdminOnly]
+- [routing_trace](internal/server/handlers/routing_trace.go#L78) `/api/v1/routing` [Auth, AdminOnly]
   `GET /snapshot`
-- [routing_trace](internal/server/handlers/routing_trace.go#L80) `/api/v1/routing` [public]
+- [routing_trace](internal/server/handlers/routing_trace.go#L82) `/api/v1/routing` [public]
   `GET /stream`
 - [setting](internal/server/handlers/setting.go#L50) `/api/v1/setting` [Auth, AdminOnly]
   `GET /database`; `GET /export`; `GET /list`; `GET /secret`; `POST /database/compact`; `POST /import`; `POST /set`
@@ -352,16 +352,16 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
 - [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
-- [internal/db](internal/db) (94 Go files, including tests): database setup and frozen migration set.
+- [internal/db](internal/db) (96 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
-- [internal/model](internal/model) (104 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (306 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/model](internal/model) (105 Go files, including tests): persisted/domain structures and contracts.
+- [internal/op](internal/op) (328 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (547 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (558 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (9 Go files, including tests): shared cache snapshots and narrow runtime ports.

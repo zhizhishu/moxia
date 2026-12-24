@@ -51,7 +51,8 @@ type rawProtocolRelayMetrics struct {
 
 	// 调试详情记录器：只在「日志模式 = 调试」时非 nil（见 debug_capture.go）。
 	// 原样转发、视频、MJ、统一任务查询共用这一个 metrics 类型。
-	debug *debugRecorder
+	debug          *debugRecorder
+	failureSecrets []string
 }
 
 // enableDebugCapture 调试模式打开时挂上记录器，并返回带记录器的 ctx

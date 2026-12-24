@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
@@ -22,8 +20,9 @@ import (
 // 完整测完，而钱的部分只有一条路径可以走。
 //
 // 【钱的铁律】提交时预扣、终态时按**实际成功条数**结算、失败路径幂等退款。
-// 三个写者（推进器、客户端取消、过期清扫）都可能碰到同一条任务，所以每次动钱
-// 之前都必须先抢结算权（op.BatchImageClaimSettle），抢不到就不动。
+// 三个写者（推进器、客户端取消、过期清扫）都可能碰到同一条任务，所以钱只在
+// op.BatchImageSettleBilling 里动：那个事务把「抢结算权 + 退款 + 写金额」合成一步，
+// 抢不到 settled_at 的那次什么也不做（不存在"先抢权再动钱"的中间态）。
 
 // 一批任务的处理常量。
 const (
@@ -99,7 +98,7 @@ var ErrTooManyItems = errors.New("batch image job has too many items")
 var ErrTooManyActiveJobs = errors.New("too many active batch image jobs")
 
 // ErrInsufficientQuota 表示账户余额/月卡额度不够预扣。
-var ErrInsufficientQuota = errors.New("insufficient quota")
+var ErrInsufficientQuota = op.ErrBatchImageInsufficientFunds
 
 // ErrIdempotencyConflict 表示同一个幂等键配了不同的请求体。
 var ErrIdempotencyConflict = errors.New("idempotency key reused with a different request")
@@ -219,152 +218,7 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 	priced := settings
 	priced.UnitPrice = batchImageUnitPrice(ctx, input.AccessPlan, input.OwnerTokenID, input.Model, settings.UnitPrice)
 
-	if quotaJob, handled, quotaErr := s.submitWithUserQuota(ctx, input, priced, selection); handled || quotaErr != nil {
-		return quotaJob, quotaErr
-	}
-
-	// 预扣：按"全部条目都成功"占一笔额度。终态时按实际成功数结算，多退。
-	// 按上限扣（每条一张，见 batchImageOutputsPerItem）而不是预估扣；代价是提交时手上得有这笔钱。
-	holdAmount := priced.UnitPrice * float64(countOutputs(input.Items, input.Task))
-	if holdAmount > 0 {
-		// 🔴 这里**不能**用 op.UserCanRelay 的返回值当余额。
-		//
-		// UserCanRelay 是鉴权准入闸门：它按"单次请求估多少钱"（默认 0.01）在
-		// userQuotaInflight 里占一个名额，返回的是**这次允许预留多少**，不是账户余额。
-		// 拿它和 holdAmount 比大小的后果：
-		//   - 只要预扣超过 0.01，余额再充足也一律拒（功能等于全程不可用）；
-		//   - 每次被拒还漏掉一笔预留（它已经占上了，我们没配对释放）。
-		// 所以这里只查"余额够不够"这个纯事实，扣钱交给下面的 UserRecordUsage。
-		enough, err := op.UserHasBalance(input.OwnerUserID, holdAmount, ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !enough {
-			return nil, fmt.Errorf("%w: need %.4f", ErrInsufficientQuota, holdAmount)
-		}
-		// 预扣走真正的扣费动作（提交即扣），终态再按实际成功数退差额。
-		// 这样"用户提交后余额被别处花光"不会导致我们白干。
-		if err := op.UserRecordUsage(input.OwnerUserID, holdAmount, ctx); err != nil {
-			return nil, fmt.Errorf("batch image: reserve quota: %w", err)
-		}
-	}
-
-	if err := validateBuildable(input); err != nil {
-		// 构建校验失败要把刚扣的钱退回去，否则用户白丢一笔。
-		if holdAmount > 0 {
-			if refundErr := op.UserRefundUsage(input.OwnerUserID, holdAmount, ctx); refundErr != nil {
-				log.Errorf("batch image: refund hold %.4f for user %d after validation failure: %v",
-					holdAmount, input.OwnerUserID, refundErr)
-			}
-		}
-		return nil, err
-	}
-
-	// 🔴 建单与建子项之间有一个空窗：推进器若在这个窗口里读到这条任务，
-	// loadItems 会看到 0 条子项，于是按"没有条目可提交"abort + 退款；
-	// 而 HTTP 那边可能随后成功返回给客户端一个已经失败的任务。
-	//
-	// 这里不引入中转状态（那会污染状态机），而是让**取任务的查询**要求"该批次已有子项"：
-	// 空窗里的任务对推进器不可见，子项落库后自然出现（见 op.BatchImageListExecutable 的 EXISTS 子查询）。
-	now := time.Now()
-	requestJSON, err := json.Marshal(map[string]any{
-		"model":              input.Model,
-		"response_mime_type": input.ResponseMimeType,
-		"aspect_ratio":       input.AspectRatio,
-		"image_size":         input.ImageSize,
-		"task":               input.Task,
-		"provider":           selection.Provider,
-		"items":              redactItemsForStorage(input.Items),
-	})
-	if err != nil {
-		if holdAmount > 0 {
-			_ = op.UserRefundUsage(input.OwnerUserID, holdAmount, ctx)
-		}
-		return nil, fmt.Errorf("batch image: encode request: %w", err)
-	}
-
-	job := &model.BatchImageJob{
-		BatchID:           op.BatchImageNewID(),
-		Status:            model.BatchImageJobStatusQueued,
-		Model:             selection.UpstreamModel,
-		RequestModel:      input.Model,
-		ChannelID:         selection.Channel.ID,
-		ChannelKeyID:      selection.ChannelKey.ID,
-		Provider:          selection.Provider,
-		OwnerUserID:       input.OwnerUserID,
-		OwnerTokenID:      input.OwnerTokenID,
-		IdempotencyKey:    strings.TrimSpace(input.IdempotencyKey),
-		RequestHash:       s.requestHash(input),
-		ItemCount:         len(input.Items),
-		ResponseMimeType:  input.ResponseMimeType,
-		AspectRatio:       input.AspectRatio,
-		ImageSize:         input.ImageSize,
-		RequestJSON:       string(requestJSON),
-		HoldAmount:        holdAmount,
-		UnitPriceSnapshot: priced.UnitPrice,
-		ExpiresAt:         now.Add(time.Duration(settings.RetentionHours) * time.Hour).Unix(),
-		Metadata:          input.Metadata,
-	}
-	if err := op.BatchImageCreate(ctx, job); err != nil {
-		// 并发同 key：两个请求都查不到旧单，数据库唯一索引裁决掉后到的那个。
-		// 此时**不该报错**——客户端语义是"同一份请求提交两次"，正确结果是拿到同一单。
-		// 先把这单预扣的钱退掉，再回读赢家那单返回。
-		if key := strings.TrimSpace(input.IdempotencyKey); key != "" && op.IsUniqueViolation(err) {
-			if holdAmount > 0 {
-				if refundErr := op.UserRefundUsage(input.OwnerUserID, holdAmount, ctx); refundErr != nil {
-					log.Errorf("batch image: refund hold after idempotency collision: %v", refundErr)
-				}
-			}
-			existing, lookupErr := op.BatchImageGetByIdempotencyKey(ctx, input.OwnerUserID, input.OwnerTokenID, key)
-			if lookupErr != nil {
-				return nil, lookupErr
-			}
-			if existing != nil {
-				if existing.RequestHash != s.requestHash(input) {
-					return nil, ErrIdempotencyConflict
-				}
-				return existing, nil
-			}
-			return nil, err
-		}
-		if holdAmount > 0 {
-			if refundErr := op.UserRefundUsage(input.OwnerUserID, holdAmount, ctx); refundErr != nil {
-				log.Errorf("batch image: refund hold after create failure: %v", refundErr)
-			}
-		}
-		return nil, err
-	}
-
-	// 子项行：只存预览与偏移，不存完整 prompt（见 model.BatchImageItem 的注释）。
-	items := make([]model.BatchImageItem, 0, len(input.Items))
-	for index, item := range input.Items {
-		// 参考图快照：推进器只能从这里重建 JSONL，所以必须落库。
-		// 编码失败就整批失败（宁可拒单，不可生成"没有参考图"的图，那和用户要的不是一回事）。
-		referenceJSON, err := json.Marshal(item.ReferenceImages)
-		if err != nil {
-			s.failAndRefund(ctx, job, "batch_image_reference_encode_failed", err)
-			return nil, fmt.Errorf("batch image: encode reference images for %q: %w", item.CustomID, err)
-		}
-		items = append(items, model.BatchImageItem{
-			BatchID:             job.BatchID,
-			CustomID:            strings.TrimSpace(item.CustomID),
-			Status:              model.BatchImageItemStatusPending,
-			PromptPreview:       previewOf(item.Prompt),
-			Prompt:              item.Prompt,
-			ReferenceImagesJSON: string(referenceJSON),
-			RequestHash:         op.BatchImageRequestHash([]byte(item.Prompt)),
-			SourceLineNumber:    index + 1,
-			ProviderSourceObj:   "",
-			ImageCount:          requestedUnits(item, input.Task),
-		})
-	}
-	if err := op.BatchImageItemCreateBatch(ctx, items); err != nil {
-		// 子项落不进去这条任务就是废的：标失败并退款，别让它挂在 queued 上被推进器反复捡起来。
-		s.failAndRefund(ctx, job, "batch_image_item_create_failed", err)
-		return nil, err
-	}
-
-	return job, nil
+	return s.submitFunded(ctx, input, priced, selection)
 }
 
 // requestHash 算幂等指纹。
@@ -460,17 +314,14 @@ func (s *Service) settings(ctx context.Context) Settings {
 	return s.Settings(ctx).Normalize()
 }
 
-// settlementMutex 串行化**本进程内**的结算。
-//
-// 【为什么除了 CAS 还要一把锁】结算要做三件事：算成功条数、写金额、退差额。
-// 它们不是一个原子操作。跨进程靠 settled_at 的 CAS 兜底，同进程内靠这把锁
-// 保证不会出现"两个 goroutine 都抢到了权"这种本可避免的竞争。
-var settlementMutex sync.Mutex
-
 // Settle 按实际成功条数结算一条已到终态的任务。返回是否真的结算了。
 //
 // 【绝不在非终态调用】调用方必须先确认上游已经给出终态。提前结算等于按"零成功"
 // 退款，而任务其实还在跑——用户拿了退款又拿了图。
+//
+// 【幂等靠什么】不再靠"先抢权再动钱"的三段式，而是 op.BatchImageSettleBilling 的
+// 单事务：抢 settled_at、退款、写金额要么全成要么全不成。所以这里没有"数不出条目数
+// 就还权"这种补偿分支（它本身也是个会漏的窗口）。
 func (s *Service) Settle(ctx context.Context, job *model.BatchImageJob) (bool, error) {
 	if job == nil {
 		return false, fmt.Errorf("batch image: settle nil job")
@@ -479,113 +330,7 @@ func (s *Service) Settle(ctx context.Context, job *model.BatchImageJob) (bool, e
 		return false, fmt.Errorf("batch image: settle called on non-terminal status %q", job.Status)
 	}
 
-	if handled, settled, quotaErr := s.settleWithUserQuota(ctx, job); handled || quotaErr != nil {
-		return settled, quotaErr
-	}
-
-	settlementMutex.Lock()
-	defer settlementMutex.Unlock()
-
-	// 先按正常路径抢权；抢不到时再判一次"是不是被抢权写脏的残留行"。
-	//
-	// 【为什么需要第二段】抢权把 settled_at 写成非零之后、结算金额落库之前，
-	// 进程若退出，这条记录就永远"看起来已结算"而钱没退。补结算扫描
-	// （worker.reconcile）会把这种行重新交回这里，此时正常抢权必然失败，
-	// 必须走 ReclaimSettle —— 它的条件里带 charged_amount = 0，
-	// 所以绝不会覆盖真正结算过的记录、也就不会重复退款。
-	claimed, err := op.BatchImageClaimSettle(ctx, job.ID)
-	if err != nil {
-		return false, err
-	}
-	if !claimed && job.ChargedAmount == 0 && job.HoldAmount > 0 {
-		claimed, err = op.BatchImageReclaimSettle(ctx, job.ID)
-		if err != nil {
-			return false, err
-		}
-	}
-	if !claimed {
-		// 已经有人结算过了。这不是错误：三个写者撞上是设计内的。
-		return false, nil
-	}
-
-	success, failed, cancelled, err := op.BatchImageCountItems(ctx, job.BatchID)
-	if err != nil {
-		// 数不出来就别动钱，把结算权还回去让下一轮重试。
-		// 不还的话 settled_at 已经非零，这条任务永远结算不了。
-		if restoreErr := op.BatchImageRestoreSettleClaim(ctx, job.ID); restoreErr != nil {
-			log.Errorf("batch image: restore settle claim for %s after count failure: %v (original: %v)",
-				job.BatchID, restoreErr, err)
-		}
-		return false, err
-	}
-
-	// 🔴 只用**提交那一刻**冻结的单价（已含访问计划倍率），不是重新读配置/现价。
-	//
-	// 下单到结束可能隔几小时，中间调价用新价结算等于事后改价（涨价少退、跌价多退）。
-	// 快照为 0（不计费，或加列前的存量行）就按 0 收、预扣全退，绝不拿现价补一个金额。
-	unitPrice := job.UnitPriceSnapshot
-	// 退单不计费：失败与取消的条目都不该收钱。
-	charged := unitPrice * float64(settledImageUnits(job, success))
-	// 差额退给用户。holdAmount 是提交时实扣的金额。
-	refund := job.HoldAmount - charged
-	if refund < 0 {
-		// 成功数超过预扣（理论上不该发生，因为预扣按上限算）。
-		// 出现时按预扣封顶，不多扣用户的钱——宁可我们少收，不可多收。
-		refund = 0
-		charged = job.HoldAmount
-	}
-
-	if refund > 0 && job.OwnerUserID > 0 {
-		if err := op.UserRefundUsage(job.OwnerUserID, refund, ctx); err != nil {
-			// 写入与退款的一致性：钱没退成就把结算权还回去，让下一轮重试。
-			// 与 ImageTaskRefund 的做法一致（先抢权、再动钱、失败就还权）。
-			if restoreErr := op.BatchImageRestoreSettleClaim(ctx, job.ID); restoreErr != nil {
-				log.Errorf("batch image: restore settle claim for %s after refund failure: %v (original: %v)",
-					job.BatchID, restoreErr, err)
-			}
-			return false, err
-		}
-	}
-
-	if err := op.BatchImageWriteSettlement(ctx, job.ID, charged, job.HoldAmount); err != nil {
-		return false, err
-	}
-
-	// 计数是**观测数据**，不是状态跃迁，所以直接写字段。
-	//
-	// 以前这里用 StatusCAS(job.Status → job.Status) 写计数：状态机明确拒绝同状态
-	// "推进"（那不是推进，是重复写），于是每次结算的计数写入都被自己拒掉，任务行与
-	// ZIP 清单里的 success/fail/cancelled 永远是 0。用 CAS 写非状态字段属于用错工具。
-	if err := op.BatchImageWriteCounts(ctx, job.ID, success, failed, cancelled); err != nil {
-		// 计数写不进去不影响钱的正确性（金额已经落库），记一笔就够了。
-		log.Warnf("batch image: write counts for %s failed: %v", job.BatchID, err)
-	}
-	return true, nil
-}
-
-// failAndRefund 把一条任务标失败并全额退款。
-//
-// 提交路径内部用的兜底：落库失败、子项落不进去这类"任务根本没发出去"的情况。
-func (s *Service) failAndRefund(ctx context.Context, job *model.BatchImageJob, code string, cause error) {
-	if job == nil {
-		return
-	}
-	message := "batch image job failed"
-	if cause != nil {
-		message = truncateText(cause.Error(), maxPublicErrorChars)
-	}
-	if _, err := op.BatchImageStatusCAS(ctx, job.ID, model.BatchImageJobStatusQueued,
-		model.BatchImageJobStatusFailed, map[string]any{
-			"error_code":    code,
-			"error_message": message,
-			"completed_at":  time.Now().Unix(),
-		}); err != nil {
-		log.Errorf("batch image: mark job %s failed: %v", job.BatchID, err)
-	}
-	job.Status = model.BatchImageJobStatusFailed
-	if _, err := s.Settle(ctx, job); err != nil {
-		log.Errorf("batch image: settle failed job %s: %v", job.BatchID, err)
-	}
+	return op.BatchImageSettleBilling(ctx, job.ID, job.OwnerUserID)
 }
 
 // PublicError 把内部错误压成可以给客户端看的形状。

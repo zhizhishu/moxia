@@ -45,6 +45,11 @@ func exportLog(c *gin.Context) {
 	scope.HideModelTest = hideModelTestFromQuery(c)
 	scope.UpstreamModelMismatch = upstreamModelMismatchFromQuery(c)
 	scope.Search = strings.TrimSpace(c.Query("search"))
+	viewer := adminlogs.ExportViewer{ActorUserID: middleware.CurrentUserID(c), IsAdmin: isAdmin}
+	if err := viewer.Check(c.Request.Context(), &scope, true); err != nil {
+		resp.Error(c, http.StatusForbidden, "log export session revoked")
+		return
+	}
 
 	// Opt-in portable NDJSON/JSONL mode. The default (json array) behavior is
 	// unchanged. NDJSON is line-delimited so each record parses independently,
@@ -70,10 +75,9 @@ func exportLog(c *gin.Context) {
 		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 		c.Header("X-Accel-Buffering", "no")
 		c.Status(http.StatusOK)
-		if err := adminlogs.ExportNDJSON(c.Request.Context(), c.Writer, startTime, endTime, pageSize, &scope, userSummary); err != nil {
+		if err := adminlogs.ExportNDJSON(c.Request.Context(), c.Writer, startTime, endTime, pageSize, &scope, userSummary, viewer); err != nil {
 			// Headers may already be sent; a partial chunked download cannot be
 			// turned back into a JSON API error envelope.
-			_, _ = c.Writer.Write([]byte("\n"))
 			return
 		}
 		return
@@ -86,20 +90,26 @@ func exportLog(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
 
-	if err := streamRelayLogExport(c, startTime, endTime, pageSize, &scope, true); err != nil {
+	if err := streamRelayLogExport(c, startTime, endTime, pageSize, &scope, true, viewer); err != nil {
 		// Headers may already be sent. Log-side export errors cannot be turned into
 		// a normal JSON API envelope once chunked download has started.
-		_, _ = c.Writer.Write([]byte("\n"))
 		return
 	}
 }
 
-func streamRelayLogExport(c *gin.Context, startTime, endTime *int, pageSize int, scope *model.RelayLogScope, userSummary bool) error {
-	_, _ = c.Writer.Write([]byte("["))
+func streamRelayLogExport(c *gin.Context, startTime, endTime *int, pageSize int, scope *model.RelayLogScope, userSummary bool, viewer adminlogs.ExportViewer) error {
+	ctx := c.Request.Context()
+	writer := viewer.Writer(ctx, c.Writer, scope, userSummary)
+	if _, err := writer.Write([]byte("[")); err != nil {
+		return err
+	}
 	first := true
-	encoder := json.NewEncoder(c.Writer)
+	encoder := json.NewEncoder(writer)
 	for page := 1; ; page++ {
-		logs, err := adminlogs.ExportPage(c.Request.Context(), startTime, endTime, page, pageSize, scope)
+		if err := viewer.Check(ctx, scope, userSummary); err != nil {
+			return err
+		}
+		logs, err := adminlogs.ExportPage(ctx, startTime, endTime, page, pageSize, scope)
 		if err != nil {
 			return err
 		}
@@ -108,7 +118,9 @@ func streamRelayLogExport(c *gin.Context, startTime, endTime *int, pageSize int,
 		}
 		for _, relayLog := range logs {
 			if !first {
-				_, _ = c.Writer.Write([]byte(","))
+				if _, err := writer.Write([]byte(",")); err != nil {
+					return err
+				}
 			}
 			first = false
 			if userSummary {
@@ -119,12 +131,20 @@ func streamRelayLogExport(c *gin.Context, startTime, endTime *int, pageSize int,
 				return err
 			}
 		}
+		if err := viewer.Check(ctx, scope, userSummary); err != nil {
+			return err
+		}
 		c.Writer.Flush()
 		if len(logs) < pageSize {
 			break
 		}
 	}
-	_, _ = c.Writer.Write([]byte("]"))
+	if _, err := writer.Write([]byte("]")); err != nil {
+		return err
+	}
+	if err := viewer.Check(ctx, scope, userSummary); err != nil {
+		return err
+	}
 	c.Writer.Flush()
 	return nil
 }

@@ -64,7 +64,7 @@ func newIndexTotals(raw string) batchIndexTotals {
 	return t
 }
 
-func (t *batchIndexTotals) add(id, model, task string, result ParsedResult) {
+func (t *batchIndexTotals) add(id, model, task string, result ParsedResult) int {
 	t.successful++
 	units := 0
 	hasVector := false
@@ -81,14 +81,16 @@ func (t *batchIndexTotals) add(id, model, task string, result ParsedResult) {
 		}
 		units++
 	}
-	t.billable += min(units, requestedUnits(SubmitItem{OutputCount: t.limits[id]}, task))
+	units = min(units, requestedUnits(SubmitItem{OutputCount: t.limits[id]}, task))
+	t.billable += units
 	if !strings.EqualFold(strings.TrimPrefix(model, "google/"), "gemini-nano-banana-3") {
-		return
+		return units
 	}
 	if cost, ok := result.Usage.banana3BatchCost(); ok {
 		t.providerUSD += cost
 		t.withCost++
 	}
+	return units
 }
 
 func (t batchIndexTotals) snapshot(raw string) (string, error) {

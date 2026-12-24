@@ -198,6 +198,7 @@ func forwardImagesChannelTest(
 	var attemptSecrets []string
 	for _, usedKey := range keys {
 		attemptSecrets = append(attemptSecrets, attemptSecretValues(channel, usedKey.ChannelKey)...)
+		metrics.targetUpstream(channel, usedKey.ID, usedKey.ChannelKey)
 		statusCode := 0
 		var (
 			written bool

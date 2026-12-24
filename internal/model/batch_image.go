@@ -239,6 +239,15 @@ type BatchImageJob struct {
 	// 计费。HoldAmount 是提交时预扣的，ChargedAmount 是结算后实际收的。
 	// 两者都由 op.BatchImageSettle 在 SettledAt 那一跳里定死。
 	HoldAmount float64 `json:"hold_amount" gorm:"default:0"`
+	// NULL charge/settlement IDs distinguish historical rows without rewriting them.
+	QuotedHold        float64 `json:"-" gorm:"type:double precision;default:0"`
+	ActualDebit       float64 `json:"-" gorm:"type:double precision;default:0"`
+	BillingBucket     string  `json:"-" gorm:"size:16;default:''"`
+	BillingWindowEnd  int64   `json:"-" gorm:"default:0"`
+	RefundedAmount    float64 `json:"-" gorm:"type:double precision;default:0"`
+	RefundOwedAmount  float64 `json:"-" gorm:"type:double precision;default:0"`
+	ChargeReceipt     *string `json:"-" gorm:"size:96;uniqueIndex:ux_batch_charge"`
+	SettlementReceipt *string `json:"-" gorm:"size:96;uniqueIndex:ux_batch_settle"`
 	// UnitPriceSnapshot 是**提交那一刻**的单价。
 	//
 	// 🔴 结算必须用这个快照，不能用当时的配置值：
@@ -308,6 +317,9 @@ type BatchImageItem struct {
 	MimeType      string `json:"mime_type" gorm:"size:128;default:''"`
 	FileExtension string `json:"file_extension" gorm:"size:16;default:''"`
 	ImageCount    int    `json:"image_count" gorm:"default:0"`
+
+	// NULL predates per-item accounting; a stored zero is a delivered free preview.
+	BillableUnits *int `json:"-" gorm:"column:billable_units"`
 
 	IndexedAt int64 `json:"indexed_at" gorm:"default:0"`
 

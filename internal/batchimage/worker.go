@@ -208,14 +208,12 @@ func (w *Worker) expireOne(ctx context.Context, job *model.BatchImageJob) error 
 	return nil
 }
 
-// reconcile 补结算：找出"已终态但钱没结清"的任务并重跑结算。
+// reconcile 补结算：找出"已终态但还没结算"的任务并重跑结算。
 //
-// 【为什么需要它】结算的三步（抢权 / 退款 / 写金额）不是数据库事务，进程在中间
-// 退出就会留下"settled_at 非零、charged_amount 为 0、退款从未发生"的行。
-// 只靠错误分支还权挡不住崩溃，因为崩溃时没人执行那个分支。
-//
-// 这里每轮扫一小批，重跑结算；Settle 内部的 ReclaimSettle 保证幂等，
-// 已经真正结算过的行不会被二次退款。
+// 【为什么需要它】结算是一个数据库事务（扣钱在提交时已发生，退款在终态时发生），
+// 进程在事务 COMMIT 之前退出就只有"什么都没发生"这一种结果：settled_at 仍为 0，
+// 这一轮没跑到就丢了，所以要有补扫。判据是 settled_at = 0（包括零价计数配额）——
+// 不能再用 charged_amount = 0（它与"已全额退款"同形，会把退完的单每轮重退一次）。
 func (w *Worker) reconcile(ctx context.Context) {
 	jobs, err := op.BatchImageListUnsettledTerminal(ctx, workerExpiredLimit)
 	if err != nil {
@@ -496,7 +494,7 @@ func (w *Worker) indexOne(ctx context.Context, job *model.BatchImageJob, provide
 			fields["mime_type"] = result.Images[0].MimeType
 			fields["file_extension"] = ImageExtension(result.Images[0].MimeType)
 			fields["image_count"] = len(result.Images)
-			totals.add(item.CustomID, job.Model, task, result)
+			fields["billable_units"] = totals.add(item.CustomID, job.Model, task, result)
 		} else {
 			fields["status"] = model.BatchImageItemStatusFailed
 			fields["error_code"] = "no_image_returned"

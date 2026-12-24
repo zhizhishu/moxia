@@ -988,46 +988,39 @@ func TestSettleUsesUnitPriceSnapshot(t *testing.T) {
 	}
 }
 
-// 被抢权写脏的残留行必须能被补结算救回来，且已经真正结算过的行绝不能被二次退款。
-func TestReclaimSettleOnlyTouchesUnsettled(t *testing.T) {
+// 旧的“已全额退款”行不得再被当成待结算：补账谓词只能看 settled_at。
+//
+// 历史反例（r6 审计）：charged=0 且 hold>0 同时描述「已全退」与「抢权后未落金额」，
+// 旧补账任务每 10 秒把已全退的行当成欠账，写回的金额又让谓词继续命中。
+// 现在结算是一个事务，settled_at = 0 才是唯一的「待结算」，这条行一次也不该被扫到。
+func TestUnsettledScanNeverReclaimsFullyRefunded(t *testing.T) {
 	ctx := setupBatchImageServiceTest(t)
 
 	ownerID := seedBatchImageUser(t, ctx, 100)
-	dirty := seedBatchImageJob(t, ctx, 1.0, 2.0, ownerID)
-	seedBatchImageItems(t, ctx, dirty.BatchID, 1, 0)
-	// 模拟"抢权成功、退款前崩溃"：settled_at 已非零，但 charged_amount 仍是 0。
-	markSettleClaimedOnly(t, ctx, dirty.ID)
+	refunded := seedFrozenBatchJob(t, ctx, ownerID, model.BatchImageJobStatusFailed, 1.0, 2.0,
+		map[string]string{
+			op.BatchImageBillingBucketKey: op.UserBillingBucketBalance,
+			op.BatchImageBillingActualKey: "2",
+		})
+	seedBatchImageItems(t, ctx, refunded.BatchID, 0, 1)
+	service := &Service{Settings: func(context.Context) Settings { return Settings{Enabled: true} }}
+	if _, err := service.Settle(ctx, reloadBatchImageJob(t, ctx, refunded.BatchID)); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	stored := reloadBatchImageJob(t, ctx, refunded.BatchID)
+	if stored.ChargedAmount != 0 || stored.HoldAmount <= 0 || stored.SettledAt == 0 {
+		t.Fatalf("seed shape = charged %v / hold %v / settled_at %d, want the 0/hold>0/settled historical shape",
+			stored.ChargedAmount, stored.HoldAmount, stored.SettledAt)
+	}
 
 	unsettled, err := op.BatchImageListUnsettledTerminal(ctx, 50)
 	if err != nil {
 		t.Fatalf("list unsettled: %v", err)
 	}
-	found := false
 	for _, candidate := range unsettled {
-		if candidate.BatchID == dirty.BatchID {
-			found = true
+		if candidate.BatchID == refunded.BatchID {
+			t.Fatal("a fully refunded job must never show up as pending settlement again")
 		}
-	}
-	if !found {
-		t.Fatal("a job that was claimed but never charged must show up as unsettled")
-	}
-
-	// 真正结算过的行不得被夺权。
-	settledJob := seedBatchImageJob(t, ctx, 1.0, 1.0, ownerID)
-	seedBatchImageItems(t, ctx, settledJob.BatchID, 1, 0)
-	if err := op.BatchImageWriteSettlement(ctx, settledJob.ID, 1.0, 1.0); err != nil {
-		t.Fatalf("write settlement: %v", err)
-	}
-	if err := db.GetDB().WithContext(ctx).Model(&model.BatchImageJob{}).
-		Where("id = ?", settledJob.ID).Update("settled_at", time.Now().Unix()).Error; err != nil {
-		t.Fatalf("mark settled_at: %v", err)
-	}
-	reclaimed, err := op.BatchImageReclaimSettle(ctx, settledJob.ID)
-	if err != nil {
-		t.Fatalf("reclaim: %v", err)
-	}
-	if reclaimed {
-		t.Error("reclaim must refuse a job whose settlement amount was already written (double-refund risk)")
 	}
 }
 
@@ -1114,15 +1107,6 @@ func seedBatchImageItems(t *testing.T, ctx context.Context, batchID string, succ
 	}
 	if err := op.BatchImageItemCreateBatch(ctx, items); err != nil {
 		t.Fatalf("create items: %v", err)
-	}
-}
-
-// markSettleClaimedOnly 复现"抢权成功、退款前崩溃"的残留行。
-func markSettleClaimedOnly(t *testing.T, ctx context.Context, id int64) {
-	t.Helper()
-	if err := db.GetDB().WithContext(ctx).Model(&model.BatchImageJob{}).
-		Where("id = ?", id).Update("settled_at", time.Now().Unix()).Error; err != nil {
-		t.Fatalf("mark claimed: %v", err)
 	}
 }
 

@@ -3,6 +3,14 @@ import { apiClient } from '../client';
 import { logger } from '@/lib/logger';
 import type { ChannelAttempt } from './log';
 
+export type InterventionAllowedChannel = {
+    channel_id: number;
+    channel_name?: string;
+    /** 这一档给该渠道指定的上游模型名（空串 = 取请求模型）。 */
+    model_name: string;
+    keys?: { id: number; remark?: string }[];
+};
+
 export type InterventionSnapshot = {
     id: string;
     log_id: number;
@@ -15,6 +23,13 @@ export type InterventionSnapshot = {
     status?: string;
     rescue_round?: number;
     next_retry_at?: string | null;
+    // 所有在途请求都只能从服务端返回的 allowed_channels 选渠道、模型和 Key，
+    // 不再用整张渠道表当候选（档外渠道会把请求发到未授权上游）。
+    user_id?: number;
+    api_key_id?: number;
+    origin_plan_id?: number;
+    plan_members_only?: boolean;
+    allowed_channels?: InterventionAllowedChannel[] | null;
 };
 
 export type InterventionRetryRequest = {

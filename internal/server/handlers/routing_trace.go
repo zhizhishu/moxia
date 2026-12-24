@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -19,35 +17,42 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/zhizhishu/moxia/internal/server/router"
-	"github.com/zhizhishu/moxia/internal/utils/safe"
 )
 
 const (
 	routingSnapshotDefaultLimit  = 60
 	routingSnapshotMaxLimit      = 120
 	routingSnapshotColdThreshold = 30
-	routingStreamHeartbeat       = 15 * time.Second
 	// Keep hydrated trace IDs deterministic, distinct from sequential live IDs,
 	// and strictly below JS Number.MAX_SAFE_INTEGER (2^53 - 1).
 	routingHydratedIDBase uint64 = 1 << 48
 	routingHydratedIDMask uint64 = (1 << 48) - 1
 )
 
+type routingStreamTicket struct {
+	actorUserID int
+	filter      model.RelayLogScope
+	issuedAdmin bool
+	unsupported bool
+}
+
 // routingTraceDeps keeps the routing trace endpoints replaceable per call so
 // tests exercise the same handler path without package-level mutable hooks.
 type routingTraceDeps struct {
-	verifyToken func(token string) (isAdmin bool, valid bool)
-	revokeToken func(token string)
+	consume     func(string) (routingStreamTicket, bool)
+	viewerState func(context.Context, int) (bool, bool, error)
+	heartbeat   time.Duration
 	subscribe   func(ctx context.Context) <-chan relay.RoutingTrace
 	unsubscribe func(ch <-chan relay.RoutingTrace)
 	snapshot    func(userID int, limit int) relay.RoutingSnapshot
-	listLogs    func(ctx context.Context, userID int, limit int) ([]model.RelayLog, error)
+	listLogs    func(ctx context.Context, scope model.RelayLogScope, limit int) ([]model.RelayLog, error)
 }
 
 func defaultRoutingTraceDeps() routingTraceDeps {
 	return routingTraceDeps{
-		verifyToken: verifyRoutingStreamToken,
-		revokeToken: func(token string) { op.RelayLogStreamTokenRevoke(token) },
+		consume:     consumeRoutingStreamTicket,
+		viewerState: op.RelayLogStreamViewerState,
+		heartbeat:   15 * time.Second,
 		subscribe:   relay.SubscribeRoutingTrace,
 		unsubscribe: relay.UnsubscribeRoutingTrace,
 		snapshot:    relay.GetRoutingSnapshot,
@@ -55,23 +60,20 @@ func defaultRoutingTraceDeps() routingTraceDeps {
 	}
 }
 
-func listHydrationRelayLogs(ctx context.Context, userID int, limit int) ([]model.RelayLog, error) {
-	var scope *model.RelayLogScope
-	if userID > 0 {
-		scope = &model.RelayLogScope{UserID: userID}
-	}
-	return op.RelayLogList(ctx, nil, nil, 1, limit, scope)
+// Hydration always uses the complete applicable DB predicate; the stream also
+// checks each detached row before it contributes to snapshots or aggregates.
+func listHydrationRelayLogs(ctx context.Context, scope model.RelayLogScope, limit int) ([]model.RelayLog, error) {
+	return op.RelayLogList(ctx, nil, nil, 1, limit, &scope)
 }
 
-func verifyRoutingStreamToken(token string) (bool, bool) {
-	scope, ok := op.RelayLogStreamTokenVerify(token)
-	if !ok {
-		return false, false
-	}
-	return scope.IsAdmin, true
+// Consuming is atomic even for a ticket whose filters this stream cannot represent.
+func consumeRoutingStreamTicket(token string) (routingStreamTicket, bool) {
+	scope, ok := op.RelayLogStreamTokenConsume(token, op.RelayLogStreamTokenMaxAge)
+	filter, supported := scope.MetadataFilter()
+	return routingStreamTicket{scope.ActorUserID, filter, scope.IsAdmin, !supported}, ok
 }
 
-// registerRoutingTraceRoutes declares the routing trace endpoints.
+// The JSON endpoint and the ticket-authenticated stream have distinct authorization paths.
 func registerRoutingTraceRoutes() {
 	router.NewGroupRouter("/api/v1/routing").
 		Use(middleware.Auth()).
@@ -102,14 +104,26 @@ func streamRoutingSSE(c *gin.Context) {
 }
 
 func serveRoutingStream(c *gin.Context, deps routingTraceDeps) {
-	token := c.Query("token")
-	isAdmin, ok := deps.verifyToken(token)
-	if token == "" || !ok {
+	ctx := c.Request.Context()
+	ticket, ok := deps.consume(c.Query("token"))
+	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"code": http.StatusUnauthorized, "message": "invalid stream token"})
 		return
 	}
-	deps.revokeToken(token)
-	if !isAdmin {
+	authorized := func() bool {
+		if !ticket.issuedAdmin || ticket.actorUserID <= 0 {
+			return false
+		}
+		query, cancel := context.WithTimeout(ctx, streamQueryTimeout)
+		defer cancel()
+		admin, active, err := deps.viewerState(query, ticket.actorUserID)
+		return err == nil && query.Err() == nil && admin && active
+	}
+	if ticket.unsupported {
+		resp.Error(c, http.StatusForbidden, "ticket filters not supported by routing stream")
+		return
+	}
+	if !authorized() {
 		c.JSON(http.StatusForbidden, gin.H{"code": http.StatusForbidden, "message": "admin only"})
 		return
 	}
@@ -117,58 +131,55 @@ func serveRoutingStream(c *gin.Context, deps routingTraceDeps) {
 	if !ok {
 		return
 	}
-	ctx := c.Request.Context()
+	if ticket.filter.UserID > 0 {
+		if filterUserID > 0 && filterUserID != ticket.filter.UserID {
+			resp.Error(c, http.StatusForbidden, "outside ticket scope")
+			return
+		}
+		filterUserID = ticket.filter.UserID
+	}
 	traces := deps.subscribe(ctx)
 	defer deps.unsubscribe(traces)
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
-	c.Status(http.StatusOK)
-	if err := writeRoutingSSEEvent(c.Writer, "snapshot", loadRoutingSnapshot(ctx, deps, filterUserID, routingSnapshotDefaultLimit)); err != nil {
+	writeEvent := func(event string, payload any) bool {
+		data, err := json.Marshal(payload)
+		return err == nil && authorized() && writeStreamFrame(c, fmt.Sprintf("event: %s\ndata: %s\n\n", event, data))
+	}
+	query, cancel := context.WithTimeout(ctx, streamQueryTimeout)
+	snapshot := loadSignedRoutingSnapshot(query, deps, filterUserID, routingSnapshotDefaultLimit, ticket.filter)
+	expired := query.Err() != nil
+	cancel()
+	if expired || !writeEvent("snapshot", snapshot) {
 		return
 	}
-	c.Writer.Flush()
-	var writer sync.WaitGroup
-	writer.Add(1)
-	safe.SafeGo("routing-trace-sse", func() {
-		defer writer.Done()
-		heartbeat := time.NewTicker(routingStreamHeartbeat)
-		defer heartbeat.Stop()
-		for {
-			select {
-			case <-ctx.Done():
+	heartbeat := time.NewTicker(deps.heartbeat)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-heartbeat.C:
+			if !authorized() || !writeLogStreamComment(c, "heartbeat") {
 				return
-			case <-heartbeat.C:
-				if _, err := c.Writer.Write([]byte(": heartbeat\n\n")); err != nil {
+			}
+		case trace, open := <-traces:
+			if !open {
+				return
+			}
+			if (filterUserID > 0 && trace.UserID != filterUserID) || !routeMatchesTicket(trace, ticket.filter) {
+				if !authorized() {
 					return
 				}
-				c.Writer.Flush()
-			case trace, open := <-traces:
-				if !open {
-					return
-				}
-				if filterUserID > 0 && trace.UserID != filterUserID {
-					continue
-				}
-				if err := writeRoutingSSEEvent(c.Writer, "route", trace); err != nil {
-					return
-				}
-				c.Writer.Flush()
+				continue
+			}
+			if !writeEvent("route", trace) {
+				return
 			}
 		}
-	})
-	<-ctx.Done()
-	writer.Wait()
-}
-
-func writeRoutingSSEEvent(w io.Writer, event string, payload any) error {
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return err
 	}
-	_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
-	return err
 }
 
 // loadRoutingSnapshot is the single snapshot path shared by the JSON handler
@@ -178,7 +189,7 @@ func loadRoutingSnapshot(ctx context.Context, deps routingTraceDeps, userID int,
 	snap := deps.snapshot(userID, limit)
 	if len(snap.Routes) < routingSnapshotColdThreshold {
 		if deps.listLogs != nil {
-			if logs, err := deps.listLogs(ctx, userID, routingSnapshotColdThreshold); err == nil && len(logs) > 0 {
+			if logs, err := deps.listLogs(ctx, model.RelayLogScope{UserID: userID}, routingSnapshotColdThreshold); err == nil && len(logs) > 0 {
 				mergeHydratedRoutes(&snap, logs, limit)
 			}
 		}

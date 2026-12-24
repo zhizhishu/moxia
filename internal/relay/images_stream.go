@@ -26,7 +26,7 @@ var streamKeepaliveComment = []byte(":\n\n")
 func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Response, firstTokenTimeOutSec int, metrics firstTokenMetrics, options proxySSEOptions) (*imagesUsage, bool, string, error) {
 	if ct := respUp.Header.Get("Content-Type"); ct != "" && !strings.Contains(strings.ToLower(ct), "text/event-stream") {
 		b, _ := io.ReadAll(io.LimitReader(respUp.Body, imagesUpstreamErrorBodyLimit))
-		return nil, false, "", fmt.Errorf("upstream returned non-SSE content-type %q for stream request: %s", ct, upstreamBodySummary(string(b)))
+		return nil, false, "", fmt.Errorf("upstream returned non-SSE content-type %q for stream request: %s", adminSafeUpstreamText(ct, options.AuditSecrets...), upstreamBodySummary(string(b), options.AuditSecrets...))
 	}
 
 	// 设置 SSE 响应头
@@ -216,7 +216,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			return nil
 		}
 		// 原始诊断只进内部日志（按 pack-1128 口径原文保留），客户端只拿打码后的一句。
-		log.Warnf("images upstream stream error event: event=%q message=%s", eventName, upstreamBodySummary(diagnostic))
+		log.Warnf("images upstream stream error event: event=%q message=%s", adminSafeUpstreamText(eventName, options.AuditSecrets...), upstreamBodySummary(diagnostic, options.AuditSecrets...))
 		safeFrame := [][]byte{imagesSSESafeErrorLine(diagnostic, options.clientScope()), []byte("\n")}
 		if err := emitLines(safeFrame, true); err != nil {
 			return err

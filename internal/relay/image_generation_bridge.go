@@ -170,6 +170,9 @@ func (ra *relayAttempt) forwardImageGenerationViaImages(ctx context.Context, spa
 	// 字节出门口（OpenAI 图片桥）：URL/body/头与 HTTP client 都已构造成功，下面只会走到真实 Do。
 	// 票属于这次 attempt（ra.gateTicket），封口只在这里发生一次；上面任何本地构造失败（payload/
 	// URL/body/client）都不封口，收尾 Release 按 seq 退还 RPM/TPM 预占。
+	if err := ra.authorizeDispatch(req.Context()); err != nil {
+		return 0, err
+	}
 	sealGateAdmissionBeforeSend(ra.gateTicket, req)
 	debugCall := ra.debugBeginCall()
 	respUp, err := httpClient.Do(req)
@@ -251,6 +254,9 @@ func (ra *relayAttempt) forwardGeminiImageGenerationViaImages(ctx context.Contex
 	}
 	// 字节出门口（Gemini 图片桥）：同上——票是这次 attempt 的，封口紧贴真实 Do，
 	// 上面 payload/prompt/URL/body/client 任一构造失败都不封口（Release 退还预占）。
+	if err := ra.authorizeDispatch(req.Context()); err != nil {
+		return 0, err
+	}
 	sealGateAdmissionBeforeSend(ra.gateTicket, req)
 	debugCall := ra.debugBeginCall()
 	respUp, err := httpClient.Do(req)

@@ -284,7 +284,8 @@ runIterator:
 			state.startRound(channel.Name, item.ModelName)
 			span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
 			recordAttemptProxy(span, channel)
-			metrics.debug.target(channel, usedKey.ID)
+			metrics.targetUpstream(channel, usedKey.ID, usedKey.ChannelKey)
+			state.failureSecrets = metrics.failureSecrets
 
 			// 尝试一次转发
 			var (
@@ -309,7 +310,7 @@ runIterator:
 				}
 			}()
 
-			state.finishRound(errSafeMessage(fwdErr), time.Since(span.StartedAt()).Milliseconds())
+			state.finishRound(loggedFailureMessage(fwdErr, metrics.failureSecrets), time.Since(span.StartedAt()).Milliseconds())
 			state.lastErr = fwdErr
 			usedAt := time.Now().Unix()
 
@@ -357,7 +358,7 @@ runIterator:
 			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
 			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
-			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
+			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr, attemptAuditSecrets(channel, usedKey.ChannelKey)...))
 
 			// 注入心跳不算真内容提交，未提交超时仍可换候选。
 			decision := judgeFailureEvidence(fwdErr, recordStatusCode, statusCode != 0, committed)

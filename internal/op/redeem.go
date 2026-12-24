@@ -110,8 +110,8 @@ func RedeemCodeRedeem(rawCode string, userID int, ctx context.Context) (model.Us
 	defer mu.Unlock()
 	var redeemedUser model.User
 	err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var user model.User
-		if err := tx.First(&user, userID).Error; err != nil {
+		user, err := batchWalletUser(tx, userID)
+		if err != nil {
 			return fmt.Errorf("user not found: %w", err)
 		}
 		user.Normalize()

@@ -3,6 +3,7 @@ package batchimage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,33 +12,19 @@ import (
 	"github.com/zhizhishu/moxia/internal/op"
 )
 
-// Configured users create the batch, children, receipt and precharge in one
-// transaction. The unconfigured branch remains in Service.Submit unchanged.
-func (s *Service) submitWithUserQuota(ctx context.Context, input SubmitInput, settings Settings, selection *Selection) (*model.BatchImageJob, bool, error) {
-	enabled, err := op.UserQuotaEnabled(ctx, input.OwnerUserID)
-	if err != nil || !enabled {
-		return nil, false, err
-	}
+// Encode every input before opening the wallet transaction.
+func (s *Service) submitFunded(ctx context.Context, input SubmitInput, settings Settings, selection *Selection) (*model.BatchImageJob, error) {
 	if err := validateBuildable(input); err != nil {
-		return nil, true, err
+		return nil, err
 	}
 	hold := settings.UnitPrice * float64(countOutputs(input.Items, input.Task))
-	if hold > 0 {
-		enough, err := op.UserHasBalance(input.OwnerUserID, hold, ctx)
-		if err != nil {
-			return nil, true, err
-		}
-		if !enough {
-			return nil, true, fmt.Errorf("%w: need %.4f", ErrInsufficientQuota, hold)
-		}
-	}
 	requestJSON, err := json.Marshal(map[string]any{
 		"task": input.Task, "model": input.Model, "response_mime_type": input.ResponseMimeType,
 		"aspect_ratio": input.AspectRatio, "image_size": input.ImageSize,
 		"provider": selection.Provider, "items": redactItemsForStorage(input.Items),
 	})
 	if err != nil {
-		return nil, true, fmt.Errorf("batch image: encode request: %w", err)
+		return nil, fmt.Errorf("batch image: encode request: %w", err)
 	}
 	now := time.Now()
 	job := &model.BatchImageJob{
@@ -55,7 +42,7 @@ func (s *Service) submitWithUserQuota(ctx context.Context, input SubmitInput, se
 	for index, item := range input.Items {
 		referenceJSON, err := json.Marshal(item.ReferenceImages)
 		if err != nil {
-			return nil, true, fmt.Errorf("batch image: encode reference images: %w", err)
+			return nil, fmt.Errorf("batch image: encode reference images: %w", err)
 		}
 		items = append(items, model.BatchImageItem{
 			BatchID: job.BatchID, CustomID: strings.TrimSpace(item.CustomID),
@@ -65,43 +52,31 @@ func (s *Service) submitWithUserQuota(ctx context.Context, input SubmitInput, se
 			ProviderSourceObj: "", ImageCount: requestedUnits(item, input.Task),
 		})
 	}
-	handled, err := op.UserQuotaBatchCreate(ctx, job, items)
-	if err != nil && job.IdempotencyKey != "" {
-		existing, lookupErr := op.BatchImageGetByIdempotencyKey(ctx, input.OwnerUserID, input.OwnerTokenID, job.IdempotencyKey)
+	if err := op.BatchImageCreateFunded(ctx, job, items); err != nil {
+		// An ambiguous commit must never trigger another debit. Read the stable
+		// batch identity first; a concurrent idempotency winner may have another ID.
+		check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		stored, lookupErr := op.BatchImageGetForOwner(check, job.BatchID, job.OwnerUserID, job.OwnerTokenID)
 		if lookupErr != nil {
-			return nil, true, lookupErr
+			return nil, fmt.Errorf("batch %s admission could not be reconciled: %w", job.BatchID, errors.Join(err, lookupErr))
 		}
-		if existing != nil {
-			if existing.RequestHash != job.RequestHash {
-				return nil, true, ErrIdempotencyConflict
+		if stored == nil && job.IdempotencyKey != "" {
+			stored, lookupErr = op.BatchImageGetByIdempotencyKey(check, job.OwnerUserID, job.OwnerTokenID, job.IdempotencyKey)
+		}
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		if stored != nil {
+			if stored.BatchID == job.BatchID && (stored.ChargeReceipt == nil || *stored.ChargeReceipt != "batch:"+job.BatchID+":charge") {
+				return nil, err
 			}
-			return existing, true, nil
+			if stored.RequestHash != job.RequestHash {
+				return nil, ErrIdempotencyConflict
+			}
+			return stored, nil
 		}
+		return nil, err
 	}
-	if err != nil {
-		return nil, true, err
-	}
-	if !handled {
-		return nil, false, nil
-	} // disabled concurrently before admission
-	return job, true, nil
-}
-
-func (s *Service) settleWithUserQuota(ctx context.Context, job *model.BatchImageJob) (handled, settled bool, err error) {
-	exists, err := op.UserQuotaReceiptExists(ctx, "batch:"+job.BatchID, job.OwnerUserID)
-	if err != nil || !exists {
-		return false, false, err
-	}
-	success, failed, cancelled, err := op.BatchImageCountItems(ctx, job.BatchID)
-	if err != nil {
-		return true, false, err
-	}
-	// 只用提交那一刻冻结的单价（已含档位倍率），绝不回读配置现价：冻结 0
-	//（不计费 / 存量行）就按 0 收、预扣全退，不拿现价补一个金额出来。
-	unitPrice := job.UnitPriceSnapshot
-	charged := unitPrice * float64(settledImageUnits(job, success))
-	if charged > job.HoldAmount {
-		charged = job.HoldAmount
-	}
-	return op.UserQuotaBatchSettle(ctx, job, charged, success, failed, cancelled)
+	return job, nil
 }

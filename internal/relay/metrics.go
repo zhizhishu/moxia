@@ -14,8 +14,10 @@ import (
 // 就是要看到客户端发来/收到的原文，抓滥用。所以 request_content / response_content
 // 这两列（以及客户端校验、图片/原始协议/视频/异步图片等所有落库路径的客户端
 // 正文）按原文存储，只做剥离内联二进制、图片占位、长度截断（capLogColumn）。
-// 上游凭据仍照旧打码：调试捕获（debug_capture.go）里的上游 URL key / 授权头、
-// 上游错误信息（upstream_error.go）与探测/modeltest 路径的 xredact 打码不变。
+// 上游凭据仍照旧打码：调试捕获（debug_capture.go）里的上游响应体/传输错误/URL key、
+// 上游错误摘要（upstream_error.go + admin_safe_upstream.go，B01 起含 AKIA 等形状）
+// 与探测/modeltest 路径的 xredact 打码不变。客户端发来的请求体/提示词是用户内容，
+// 里面出现的密钥一律原样保留供管理员审查，不套上游凭据遮蔽。
 // 出站请求体快照（upstream_body_log.go）本来就是原样字节，与本约定一致。
 
 const metricsPersistTimeout = 30 * time.Second
@@ -152,7 +154,14 @@ type RelayMetrics struct {
 
 	// debug 只在「日志模式 = 调试」时非空（见 debug_capture.go）。竞速的 metrics
 	// 副本共享同一个指针，记录器内部自己加锁。
-	debug *debugRecorder
+	debug          *debugRecorder
+	failureSecrets []string
+
+	// burnedKeys 是本请求内已判「额度永久耗尽」的 Key 集合（A03，见 burned_keys.go）。
+	// 放在 metrics 上而不是 handler 上：竞速失败结论由 recordLoserResults 在 handler
+	// goroutine 上汇总，那里只有 parentReq.metrics；metrics 副本浅拷贝共享同一个 map，
+	// 只写方永远是 handler goroutine，不存在并发写。
+	burnedKeys map[int]struct{}
 }
 
 func NewRelayMetrics(apiKeyID int, userID int, requestIP string, requestModel string, req *transformerModel.InternalLLMRequest) *RelayMetrics {

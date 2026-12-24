@@ -39,6 +39,11 @@ func TestRelayLogUserProjectionSummary(t *testing.T) {
 func TestRelayLogUserProjectionPaths(t *testing.T) {
 	ctx := setupRelayLogTest(t)
 	testDB := db.GetDB()
+	admin := model.User{Username: "projection-export-admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	if err := testDB.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	viewer := RelayLogExportViewer{ActorUserID: admin.ID, IsAdmin: true}
 	if err := SettingSetString(model.SettingKeyRelayLogKeepEnabled, "true"); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +187,7 @@ func TestRelayLogUserProjectionPaths(t *testing.T) {
 			for _, userProjection := range []bool{false, true} {
 				var out bytes.Buffer
 				scope := model.RelayLogScope{UserID: 1, Model: "A", UserProjection: userProjection}
-				if err := RelayLogStreamExportNDJSON(ctx, &out, nil, nil, 10, &scope, true); err != nil {
+				if err := RelayLogStreamExportNDJSON(ctx, &out, nil, nil, 10, &scope, true, viewer); err != nil {
 					t.Fatal(err)
 				}
 				lines := strings.Split(strings.TrimSpace(out.String()), "\n")

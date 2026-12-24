@@ -1367,12 +1367,16 @@ func TestUpstreamErrorSummarySanitizesHTML(t *testing.T) {
 func TestRunRedactsSecretsFromUpstreamErrorSummary(t *testing.T) {
 	ctx := setupModelTestDB(t)
 
+	// 同一个不带密钥形状的合成值既作为渠道凭据，又被上游错误在两个位置回显。
+	const channelKey = "mx11-modeltest-fixture-value"
+	const reason = "fixture rejected the model: "
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+channelKey {
+			t.Error("upstream did not receive the configured fixture credential")
+		}
 		w.Header().Set("Content-Type", "application/json")
-		// 上游错误 message 里可能回声 key 形状的串。本测试钉住：检测明细（管理端）
-		// 原样照抄上游 message，不做客户端出口那套打码。
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":{"type":"invalid_request_error","code":"invalid_api_key","message":"Authorization: Bearer sk-leaked-provider and x-api-key: sk-second-leaked"}}`))
+		_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","code":"invalid_api_key","message":"`+reason+`Authorization: Bearer `+channelKey+` and x-api-key: `+channelKey+`"}}`)
 	}))
 	t.Cleanup(upstream.Close)
 
@@ -1384,7 +1388,7 @@ func TestRunRedactsSecretsFromUpstreamErrorSummary(t *testing.T) {
 		BaseUrls: []dbmodel.BaseUrl{{
 			URL: upstream.URL,
 		}},
-		Keys: []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "sk-provider-request"}},
+		Keys: []dbmodel.ChannelKey{{Enabled: true, ChannelKey: channelKey}},
 	}
 	if err := op.ChannelCreate(&channel, ctx); err != nil {
 		t.Fatalf("create channel: %v", err)
@@ -1401,16 +1405,24 @@ func TestRunRedactsSecretsFromUpstreamErrorSummary(t *testing.T) {
 		t.Fatalf("unexpected response: %#v", response)
 	}
 	result := response.Results[0]
-	combined := result.Error
-	if len(result.Attempts) > 0 {
-		combined += " " + result.Attempts[0].Msg
+	const wantDetail = reason + "Authorization: Bearer [已省略] and x-api-key: [已省略]"
+	if !strings.Contains(result.Error, wantDetail) || strings.Contains(result.Error, channelKey) {
+		t.Errorf("admin error must preserve the diagnostic with both credentials masked: %q", result.Error)
 	}
-	// Hark 11-28 11:48（覆盖 pack-1128 时「runner 读客户端线必须打码」的前提）：
-	// 检测页/失败明细是管理端盘面，按既定打码口径（落库/审计/管理端一律原样）
-	// 显示上游原始 message——管理员必须能看出「上游额度用尽」这类真实原因。
-	// 下游客户端出口的打码不变，由 relay/client_redact_pack1128_test.go 双向钉住。
-	if !strings.Contains(combined, "sk-leaked-provider") {
-		t.Fatalf("admin-facing test detail must carry the upstream message verbatim, got %#v", result)
+	foundFailed := false
+	for _, attempt := range result.Attempts {
+		if strings.Contains(attempt.Msg, channelKey) {
+			t.Error("admin attempt contains the plaintext fixture credential")
+		}
+		if attempt.Status == dbmodel.AttemptFailed {
+			foundFailed = true
+			if !strings.Contains(attempt.Msg, wantDetail) {
+				t.Errorf("failed attempt must preserve the diagnostic with both credentials masked: %q", attempt.Msg)
+			}
+		}
+	}
+	if !foundFailed {
+		t.Error("missing failed attempt for the upstream rejection")
 	}
 }
 

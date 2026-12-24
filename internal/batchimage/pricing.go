@@ -116,18 +116,6 @@ func validateOutputUnits(items []SubmitItem, tasks ...string) error {
 	return nil
 }
 
-// Derived during indexing, never from caller metadata. Legacy rows retain
-// their original one-unit-per-success contract.
-func settledImageUnits(job *model.BatchImageJob, success int) int {
-	var snapshot struct {
-		Billable *int `json:"indexed_billable_images"`
-	}
-	if json.Unmarshal([]byte(job.RequestJSON), &snapshot) == nil && snapshot.Billable != nil && *snapshot.Billable >= 0 {
-		return *snapshot.Billable
-	}
-	return success
-}
-
 func jobTask(job *model.BatchImageJob) string {
 	var snapshot struct {
 		Task string `json:"task"`

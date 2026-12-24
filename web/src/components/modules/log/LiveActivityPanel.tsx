@@ -13,12 +13,11 @@
 import { renderLiveStateRow } from './live-state-row';
 import { renderLiveFinishedRow } from './live-finished-row';
 import { partitionLiveStates, isFinishedState } from '../../../api/endpoints/log/hooks/request-state-feed';
-import { renderLiveInterventionRow, type InterventionChannel, type InterventionDraft } from './live-intervention-row';
+import { renderLiveInterventionRow, type InterventionCandidate, type InterventionDraft } from './live-intervention-row';
 import { LIVE_VIRTUAL_THRESHOLD, LiveVirtualRows } from './live-virtual-rows';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { type RequestState } from '@/api/endpoints/log';
 import { useAbortIntervention, useAbortRunningRequest, useRescueRunningRequest, useInterventionList, useRetryIntervention, type InterventionSnapshot } from '@/api/endpoints/intervention';
-import { useChannelList } from '@/api/endpoints/channel';
 // 与 model-audit/Queue.tsx 同一写法：相对路径直达共享辅助，测试可原样加载真模块。
 import { getApiErrorMessage } from '../../../api/error-message';
 import { useTranslations } from 'next-intl';
@@ -85,7 +84,6 @@ export function LiveActivityPanel({
     // 不在这里新造键：面板只负责把真实名字（或 #ID 回退）交给行渲染。
     const tLog = useTranslations('log');
     const { data: interventions = [], isSuccess } = useInterventionList({ enabled: isAdmin && enabled });
-    const { data: channelRows = [] } = useChannelList({ enabled: isAdmin && enabled && interventions.length > 0 });
     const retryIntervention = useRetryIntervention();
     const abortIntervention = useAbortIntervention();
     const abortRunningRequest = useAbortRunningRequest();
@@ -150,10 +148,11 @@ export function LiveActivityPanel({
         };
     }, [fullPage, scrollElement]);
 
-    const enabledChannels = useMemo<InterventionChannel[]>(
-        () => channelRows.map((row) => row.raw).filter((channel) => channel.enabled),
-        [channelRows]
-    );
+    const candidatesFor = (item: InterventionSnapshot): InterventionCandidate[] =>
+        (item.allowed_channels ?? []).map((entry) => ({
+            id: entry.channel_id, name: entry.channel_name || `ch#${entry.channel_id}`,
+            modelName: entry.model_name, keys: entry.keys ?? [],
+        }));
     const activeInterventions = useMemo(() => {
         if (!isAdmin || !enabled) return [];
         return interventions.filter(
@@ -190,13 +189,18 @@ export function LiveActivityPanel({
             return;
         }
         const keyID = Number(draft?.keyID);
+        const option = candidatesFor(intervention).find((entry) => entry.id === channelID && entry.modelName === draft?.modelName);
+        if (!option || !option.keys.some((key) => key.id === keyID)) {
+            toast.error(t('noAllowedChannel'));
+            return;
+        }
         retryIntervention.mutate(
             {
                 id: intervention.id,
                 request: {
                     channel_id: channelID,
-                    key_id: Number.isFinite(keyID) && keyID > 0 ? keyID : undefined,
-                    model_name: draft?.modelName.trim() || undefined,
+                    key_id: keyID,
+                    model_name: option.modelName,
                 },
             },
             {
@@ -251,7 +255,7 @@ export function LiveActivityPanel({
     const renderStateRow = (state: RequestState, onToggle?: (event: SyntheticEvent<HTMLDetailsElement>) => void) => renderLiveStateRow(state, { abortingIDs, rescuingIDs, isAdmin, t, tLog, onToggle, abortRunning, rescueRunning });
     const renderInterventionRow = (intervention: InterventionSnapshot) => renderLiveInterventionRow(intervention, {
         draft: drafts[intervention.id] ?? EMPTY_DRAFT,
-        channels: enabledChannels,
+        candidates: candidatesFor(intervention),
         stopping: abortIntervention.isPending && abortIntervention.variables === intervention.id,
         retrying: retryIntervention.isPending && retryIntervention.variables?.id === intervention.id,
         t,

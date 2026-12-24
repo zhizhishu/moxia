@@ -12,7 +12,7 @@ import (
 func (h *relayHandlerPhases) runFallbackRequeue() bool {
 	// 所有通道都失败
 	h.allAttempts = append(h.allAttempts, h.iter.Attempts()...)
-	if !h.rescueExpired && !h.operatorRescueRequested && h.fatalClientErr == nil && shouldReturnToOriginalGroup(h.routeResult, h.triedReturnGroup) {
+	if !h.rescueExpired && !h.operatorRescueRequested && h.fatalClientErr == nil && shouldReturnToOriginalPool(h.originRoute, h.routeResult, h.triedReturnGroup) {
 		h.triedReturnGroup = true
 		fallbackGroup, err := op.GroupGetEnabledMap(h.requestModel, h.c.Request.Context())
 		if err != nil {
@@ -61,6 +61,9 @@ func (h *relayHandlerPhases) runFallbackRequeue() bool {
 		if balancer.ChannelGateWaitAnyOpen(h.originalRequest.Context(), h.gateSkippedChannels, balancer.ChannelGateQueueBudget(h.gateSkippedChannels), func() bool {
 			return h.originalRequest.Context().Err() != nil
 		}) {
+			if !h.dispatchPrincipalCurrent() {
+				return false
+			}
 			requeueSticky := routeStickyEnabled(h.group.Mode, h.clientSession.Source)
 			h.iter = balancer.NewIteratorWithSession(h.group, h.apiKeyID, h.requestModel, h.clientSessionKey, requeueSticky)
 			h.iter.SeedCount(len(h.allAttempts)) // pack-1128 D: 接力迭代器序号连续

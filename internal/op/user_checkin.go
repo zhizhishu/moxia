@@ -86,8 +86,8 @@ func UserCheckInAt(userID int, now time.Time, ctx context.Context) (model.UserCh
 			return err
 		}
 
-		var user model.User
-		if err := tx.First(&user, userID).Error; err != nil {
+		user, err := batchWalletUser(tx, userID)
+		if err != nil {
 			return err
 		}
 		user.Normalize()

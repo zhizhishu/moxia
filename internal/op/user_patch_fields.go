@@ -13,7 +13,7 @@ import (
 func userPatchLocked(tx *gorm.DB, req model.UserPatchRequest, actorID int, ctx context.Context) (model.User, string, error) {
 	// userAdminAccessMu 由外层 UserPatch 在事务前就位（见那里的注）：这里不能再拿，
 	// Go 的 sync.Mutex 不可重入，再拿就是死锁。
-	user, err := UserGet(req.ID)
+	user, err := batchWalletUser(tx, req.ID)
 	if err != nil {
 		return model.User{}, "", err
 	}

@@ -30,6 +30,7 @@ type proxySSEOptions struct {
 	// ClientSafeSecrets 是本次尝试实际用到的敏感原文（渠道 key、base URL 原文与 host），
 	// 供 clientSafeUpstreamMessage 做精确替换。
 	ClientSafeSecrets []string
+	AuditSecrets      []string
 	RequestModel      string
 	Terms             []string
 }

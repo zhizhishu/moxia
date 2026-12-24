@@ -20,19 +20,19 @@ func UserApplyBalance(userID int, amount float64, ctx context.Context) (model.Us
 	mu := lockUser(userID)
 	mu.Lock()
 	defer mu.Unlock()
-	user, err := UserGet(userID)
+	var user model.User
+	err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		if err := tx.Model(&model.User{}).Where("id = ?", userID).Update("balance", gorm.Expr("balance + ?", amount)).Error; err != nil {
+			return err
+		}
+		var err error
+		user, err = batchWalletUser(tx, userID)
+		return err
+	})
 	if err != nil {
-		return model.User{}, err
-	}
-	conn := db.GetDB().WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID)
-	if err := conn.Update("balance", gorm.Expr("balance + ?", amount)).Error; err != nil {
 		return model.User{}, fmt.Errorf("failed to apply balance: %w", err)
 	}
-	if err := db.GetDB().WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID).Pluck("balance", &user.Balance).Error; err != nil {
-		return model.User{}, fmt.Errorf("failed to apply balance: %w", err)
-	}
-	userCache.Set(user.ID, user)
-	return user, nil
+	return userCacheMergeMoney(user), nil
 }
 
 // userCacheMergeMoney 把库里刚写好的余额 / 月卡字段合进缓存里的最新用户对象。
@@ -66,16 +66,27 @@ func UserRefreshMonthlyWindow(userID int, ctx context.Context) (model.User, erro
 	if user.MonthlyResetAt > now.Unix() && user.MonthlyResetAt <= nextResetAt {
 		return user, nil
 	}
-	user.MonthlyUsed = 0
-	user.MonthlyResetAt = nextResetAt
-	if err := db.GetDB().WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID).Updates(map[string]any{
-		"monthly_used":     user.MonthlyUsed,
-		"monthly_reset_at": user.MonthlyResetAt,
-	}).Error; err != nil {
+	err = db.WriteTx(ctx, func(tx *gorm.DB) error {
+		var err error
+		user, err = batchWalletUser(tx, userID)
+		if err != nil {
+			return err
+		}
+		return rollWalletWindow(tx, &user, now)
+	})
+	if err != nil {
 		return model.User{}, err
 	}
-	userCache.Set(user.ID, user)
-	return user, nil
+	return userBillingLimitCached(userCacheMergeMoney(user)), nil
+}
+
+func rollWalletWindow(tx *gorm.DB, user *model.User, now time.Time) error {
+	next := nextMonthlyReset(now).Unix()
+	if user.MonthlyLimit <= 0 || user.MonthlyExpireAt <= now.Unix() || (user.MonthlyResetAt > now.Unix() && user.MonthlyResetAt <= next) {
+		return nil
+	}
+	user.MonthlyResetAt, user.MonthlyUsed = next, 0
+	return tx.Model(user).Updates(map[string]any{"monthly_reset_at": next, "monthly_used": 0}).Error
 }
 
 func userMonthlyActive(user model.User) bool {

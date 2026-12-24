@@ -75,6 +75,11 @@ func recordLoserResults(
 		// A canceled loser (another racer already won) is NOT a real upstream failure: no
 		// key use, no breaker, no stats — only the raced_out audit span, which is also
 		// excluded from total_attempts (see retryAttemptCount: a race loss is not a retry).
+		if res.err == errRescuePlanRevoked {
+			span.End(dbmodel.AttemptSkipped, 0, errRescuePlanRevoked.strategy)
+			lastErr = res.err
+			continue
+		}
 		if res.canceled {
 			span.End(dbmodel.AttemptFailed, res.statusCode, dbmodel.AttemptMsgRacedOut)
 			continue
@@ -99,7 +104,10 @@ func recordLoserResults(
 			}
 		}
 		op.ChannelKeyRecordUse(res.key, recStatus, usedAt, 0)
-		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(res.err), res.duration)
+		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(res.err, attemptAuditSecrets(res.channel, res.key.ChannelKey)...), res.duration)
+		// A03：这一路 racer 拿到「额度永久耗尽」按它自己渠道的熔断档位记账（direct 不记）。
+		// 只聚合这一波的真实结局：被赢得取消的输家（canceled）不算失败。
+		parentReq.metrics.burnKeyIfQuotaExhausted(res.channel, res.key.ID, res.err)
 
 		breakerCounted := shouldRecordBreakerFailure(recStatus, res.err)
 		if breakerCounted {

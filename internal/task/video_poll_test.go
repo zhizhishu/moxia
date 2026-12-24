@@ -808,3 +808,18 @@ func TestVideoTaskPollStartIsNeverAutoStarted(t *testing.T) {
 		t.Error("internal/task/init.go must call VideoTaskPollStart() from Init; production wiring is missing")
 	}
 }
+
+func TestMX10VideoTaskFailureReasonsMaskBeforeCap(t *testing.T) {
+	const selected = "opaque-video-fixture"
+	channel := &model.Channel{CustomHeader: []model.CustomHeader{{HeaderKey: "X-Subscription", HeaderValue: "opaque-extra-fixture"}}}
+	result, err := parseVideoTaskPollBody([]byte(`{"status":"failed","error_message":"denied opaque-video-fixture opaque-extra-fixture"}`), channel, selected)
+	if err != nil || !strings.Contains(result.failReason, "denied") || strings.Contains(result.failReason, "opaque-") {
+		t.Fatal("video failure reason lost its meaning or retained upstream credentials")
+	}
+	prefix := `{"status":"novel","message":"`
+	body := prefix + strings.Repeat("x", videoTaskPollSnippetLimit-len(prefix)-4) + selected + `"}`
+	result, err = parseVideoTaskPollBody([]byte(body), channel, selected)
+	if err != nil || !strings.Contains(result.snippet, "novel") || strings.Contains(result.snippet, "opaq") {
+		t.Fatal("unknown-status snippet was truncated before masking")
+	}
+}

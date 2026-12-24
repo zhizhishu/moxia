@@ -13,6 +13,8 @@ type imagesRequestState struct {
 	*RequestState
 	success bool
 	lastErr error
+	// Immutable credentials for the last attempted upstream, never serialized.
+	failureSecrets []string
 }
 
 func startImagesRequestState(c *gin.Context, model, endpoint string, userID, apiKeyID int, cancel context.CancelFunc) *imagesRequestState {
@@ -30,7 +32,7 @@ func (s *imagesRequestState) finish(ctx context.Context) {
 	case ctx.Err() != nil:
 		s.markCanceled()
 	case s.lastErr != nil:
-		s.markFailed(errSafeMessage(s.lastErr))
+		s.markFailed(loggedFailureMessage(s.lastErr, s.failureSecrets))
 	default:
 		s.markFailed("request ended without a successful upstream response")
 	}

@@ -193,9 +193,42 @@ func UserRelayRemaining(userID int, ctx context.Context) (float64, bool, error) 
 	return user.Balance - inflight, false, nil
 }
 
+// UserBillingBucket 标记一笔扣费落在哪个资金桶。
+const (
+	// UserBillingBucketBalance 是余额桶（没有生效中的月卡）。
+	UserBillingBucketBalance = "balance"
+	// UserBillingBucketMonthly 是月卡桶（monthly_used，按日窗口累计）。
+	UserBillingBucketMonthly = "monthly"
+)
+
+// UserBillingCharge 是一次扣费的**实际结果**：落在哪个桶、实扣多少、月卡窗口身份。
+//
+// 【为什么要把实扣额交回去】UserRecordUsage 把余额截在 0（maxFloat(...,0)），
+// 所以「请求扣 5.0」不等于「实际扣了 5.0」。异步任务提交时扣、终态时退，
+// 退款上限必须按实扣而不是按应扣，否则退款额 > 实扣额就是凭空造钱。
+// WindowStart 是扣款那一刻的 monthly_reset_at：窗口滚过之后不能再往那个窗口退。
+type UserBillingCharge struct {
+	Amount      float64
+	Bucket      string
+	WindowStart int64
+}
+
+// Zero 报告这笔扣费是否什么都没扣（零金额 / 管理员不记账 / 余额已被截到 0）。
+func (c UserBillingCharge) Zero() bool { return c.Amount <= 0 }
+
+// UserRecordUsage 扣一笔费用，只回报成功与否（绝大多数调用方只需要这个）。
 func UserRecordUsage(userID int, cost float64, ctx context.Context) error {
+	_, err := UserRecordUsageDetailed(userID, cost, ctx)
+	return err
+}
+
+// UserRecordUsageDetailed 与 UserRecordUsage 是同一套扣费逻辑，额外回报实扣结果。
+//
+// 预扣型业务（批量生图）必须拿到实扣额与桶并冻结下来，终态才能原桶、原额退回。
+func UserRecordUsageDetailed(userID int, cost float64, ctx context.Context) (UserBillingCharge, error) {
+	var charge UserBillingCharge
 	if cost <= 0 {
-		return nil
+		return charge, nil
 	}
 	// Serialise this user's read-modify-write so concurrent completions cannot lose a
 	// deduction (see userLocks). Held across the DB write on purpose — the read and the
@@ -205,15 +238,32 @@ func UserRecordUsage(userID int, cost float64, ctx context.Context) error {
 	defer mu.Unlock()
 	user, err := UserGet(userID)
 	if err != nil {
-		return err
-	}
-	if user.IsAdmin() {
-		return nil
+		return charge, err
 	}
 	if err := userBillingReviewError(user.ID); err != nil {
-		return err
+		return charge, err
 	}
 	p := userBillingPendingFor(user.ID)
+	if p == (userBillingDelta{}) {
+		fresh, paid, bodyDone, writeErr := chargeCurrentWallet(ctx, userID, cost)
+		if writeErr == nil {
+			userCacheMergeMoney(fresh)
+			return paid, nil
+		}
+		if bodyDone {
+			// The write may be committed. Quarantine instead of retrying it.
+			userBillingSetPending(userID, userBillingDelta{review: true})
+			return paid, nil // quarantined outcome must not invite a second debit
+		}
+		// Preserve the queued-debit contract on a pre-commit store failure.
+		// The flusher only applies relative deltas, never cached endpoints.
+		if fresh.ID != 0 {
+			user = fresh
+		}
+	}
+	if user.IsAdmin() {
+		return charge, nil
+	}
 	if userMonthlyActive(user) {
 		now := time.Now()
 		next := nextMonthlyReset(now).Unix()
@@ -230,10 +280,15 @@ func UserRecordUsage(userID int, cost float64, ctx context.Context) error {
 		p.monthly += cost
 		user.MonthlyUsed += cost
 		p.floor = user.MonthlyUsed
+		// 月卡桶不截零：记账额就是实扣额，窗口身份随扣费一起交回去。
+		charge = UserBillingCharge{Amount: cost, Bucket: UserBillingBucketMonthly, WindowStart: p.resetAt}
 	} else {
-		user.Balance = maxFloat(user.Balance-cost, 0)
+		before := user.Balance
+		user.Balance = maxFloat(before-cost, 0)
 		p.debit += cost
 		p.ceiling = user.Balance
+		// 余额桶会截零：实扣 = 扣前的余额 - 扣后的余额（>= 0）。
+		charge = UserBillingCharge{Amount: roundBalance(maxFloat(before-user.Balance, 0)), Bucket: UserBillingBucketBalance}
 	}
 	userCache.Set(user.ID, user)
 	userBillingSetPending(user.ID, p)
@@ -242,7 +297,7 @@ func UserRecordUsage(userID int, cost float64, ctx context.Context) error {
 	if err := userBillingPersistLocked(ctx, user.ID, p); err != nil {
 		log.Warnf("user billing debit retained for user %d: %v", user.ID, err)
 	}
-	return nil
+	return charge, nil
 }
 
 // UserRefundUsage 是 UserRecordUsage 的反向操作：把一笔已经扣掉的费用退回。
@@ -267,26 +322,27 @@ func UserRefundUsage(userID int, cost float64, ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if user.IsAdmin() {
-		return nil
-	}
 	// Preserve debit/refund order, especially when either operation clamps at zero.
 	if p := userBillingPendingFor(user.ID); p != (userBillingDelta{}) {
 		if err := userBillingPersistLocked(ctx, user.ID, p); err != nil {
 			return err
 		}
 	}
-	user, err = UserRefreshMonthlyWindow(user.ID, ctx)
-	if err != nil {
-		return err
-	}
-	column, expr := "balance", gorm.Expr("balance + ?", cost)
-	if userMonthlyActive(user) {
-		column, expr = "monthly_used", gorm.Expr("CASE WHEN monthly_used >= ? THEN monthly_used - ? ELSE 0 END", cost, cost)
-	}
 	var fresh model.User
 	if err := db.WriteExec(ctx, func(conn *gorm.DB) error {
 		return conn.Transaction(func(tx *gorm.DB) error {
+			current, err := batchWalletUser(tx, userID)
+			if err != nil || current.IsAdmin() {
+				fresh = current
+				return err
+			}
+			if err := rollWalletWindow(tx, &current, time.Now()); err != nil {
+				return err
+			}
+			column, expr := "balance", gorm.Expr("balance + ?", cost)
+			if userMonthlyActive(current) {
+				column, expr = "monthly_used", gorm.Expr("CASE WHEN monthly_used >= ? THEN monthly_used - ? ELSE 0 END", cost, cost)
+			}
 			q := tx.Model(&model.User{}).Where("id = ?", user.ID)
 			if err := q.Update(column, expr).Error; err != nil {
 				return err
@@ -298,5 +354,47 @@ func UserRefundUsage(userID int, cost float64, ctx context.Context) error {
 	}
 	fresh.Balance = roundBalance(fresh.Balance)
 	userCacheMergeMoney(fresh)
+	return nil
+}
+
+// UserRefundFrozenUsage 按**扣款那一刻冻结**的桶与窗口退回一笔钱。
+//
+// 与 UserRefundUsage 的差别只有一条：桶不在退款时重新判断。扣款与退款之间用户
+// 可能买了月卡、月卡到期、或跨过日切窗口；重新判断就会把余额扣的钱退到月卡、
+// 或把月卡扣的钱退到余额（前者凭空多出可用余额，后者让用户白丢钱）。
+//
+// 月卡窗口已经滚过时无法再把额度写回那个窗口：退回余额兜底并记一条 warn 审计，
+// 不静默丢弃这笔退款。退款金额由调用方保证不超过实扣额。
+func UserRefundFrozenUsage(ctx context.Context, userID int, amount float64, charge UserBillingCharge) error {
+	if amount <= 0 || userID <= 0 || charge.Bucket == "" {
+		return nil
+	}
+	mu := lockUser(userID)
+	mu.Lock()
+	defer mu.Unlock()
+	// 与扣费同一把锁、同一顺序：先冲掉内存里未落库的扣款，再退。
+	if p := userBillingPendingFor(userID); p != (userBillingDelta{}) {
+		if err := userBillingPersistLocked(ctx, userID, p); err != nil {
+			return fmt.Errorf("failed to flush pending debit before refund: %w", err)
+		}
+	}
+	var fresh *model.User
+	var fellBack bool
+	if err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		fellBack = false
+		var err error
+		fresh, fellBack, err = userRefundFrozenTx(tx, userID, amount, charge)
+		return err
+	}); err != nil {
+		return fmt.Errorf("failed to refund usage: %w", err)
+	}
+	if fresh != nil {
+		fresh.Balance = roundBalance(fresh.Balance)
+		userCacheMergeMoney(*fresh)
+	}
+	if fellBack {
+		log.Warnf("user %d refunded %.6f to balance: the charged monthly window %d is gone",
+			userID, amount, charge.WindowStart)
+	}
 	return nil
 }

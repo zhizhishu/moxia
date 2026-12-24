@@ -236,19 +236,19 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 		internalTestChannel, anthropicAliases, preferStreamRouting, routeResult, originalRequest,
 		base, rescueLease, requestEndpoint, requestAudit, promptRules,
 	)
+	h.installDispatchGuard()
 	h.adminCanceled = adminCanceled
 	h.initRoutingTrace()
 	defer h.finishRoutingTraceOnExit()
-	// The attempt context is disposable; the client/rescue deadline remains its parent.
 	h.beginControlledAttempt = func() func() {
 		parent := h.c.Request
 		attemptCtx, cancel := context.WithCancel(parent.Context())
-		// R10: an attempt started BEFORE the intervention hold exists (a pre-hold candidate
+		h.bindDispatchAttempt(cancel)
+		// An attempt started BEFORE the intervention hold exists (a pre-hold candidate
 		// on a later key) would otherwise be a plain WithCancel child of the client context
 		// with no server-side clock — the rescue deadline timer is not armed yet and cannot
 		// cancel it, and the sweep guard only runs between attempts. Pre-hold attempts are
-		// therefore bounded by a stoppable cancel timer at recoveryStartedAt+autoRescueCap
-		// so the ONE automatic-recovery window holds for the whole request. Attempts inside
+		// bounded by a stoppable timer at recoveryStartedAt+autoRescueCap. Attempts inside
 		// the hold already sit under interventionCtx (its timer fires at the deadline, and
 		// armRescueDeadline re-arms it tighten-only on every hold re-entry); the pre-hold
 		// cancel timer is stopped by releaseRescueDeadline, so a recovered delivery that
@@ -315,7 +315,7 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 		} else if h.lastErr != nil || h.metrics.publicErrorStatus > 0 {
 			// 收尾路径已经把 wire 上真正下发的公开投影钉住了（例如整轮被渠道闸门拒 = 429、
 			// 管理员取消 = 503）：即使 h.lastErr 为空，实时终态也只能读这份同一投影（B10）。
-			h.requestState.markFailedProjectedAs(h.lastErr, h.metrics.publicErrorStatus, h.metrics.publicErrorCode)
+			h.requestState.markFailedProjectedAs(h.lastErr, h.metrics.publicErrorStatus, h.metrics.publicErrorCode, h.metrics.failureSecrets...)
 		} else {
 			h.requestState.markFailed("request ended without a successful upstream response")
 		}
@@ -464,6 +464,10 @@ runIterator:
 				LastError:    lastErrStr,
 				Status:       intervention.StatusAutoRetrying,
 				RescueRound:  h.interventionRounds,
+
+				// 原方案身份（A01/A02）：决议与发送前都用当前授权重核。
+				Origin: h.manualOrigin,
+
 				// An operator abort cancels the in-flight upstream attempt right away
 				// (Resolve invokes this outside registry locks) instead of waiting for it
 				// to return. It is idempotent: context.CancelFunc is safe to call more than

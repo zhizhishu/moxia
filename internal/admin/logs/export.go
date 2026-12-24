@@ -8,8 +8,10 @@ import (
 	"github.com/zhizhishu/moxia/internal/op"
 )
 
-func ExportNDJSON(ctx context.Context, w io.Writer, startTime, endTime *int, pageSize int, scope *model.RelayLogScope, userSummary bool) error {
-	return op.RelayLogStreamExportNDJSON(ctx, w, startTime, endTime, pageSize, scope, userSummary)
+type ExportViewer = op.RelayLogExportViewer
+
+func ExportNDJSON(ctx context.Context, w io.Writer, startTime, endTime *int, pageSize int, scope *model.RelayLogScope, userSummary bool, viewer ExportViewer) error {
+	return op.RelayLogStreamExportNDJSON(ctx, w, startTime, endTime, pageSize, scope, userSummary, viewer)
 }
 
 // ExportPage retains the existing export query, including caller-owned scope.

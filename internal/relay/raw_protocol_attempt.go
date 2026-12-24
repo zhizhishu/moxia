@@ -246,6 +246,7 @@ func rawProtocolAttemptWithGate(
 			// clientSafeUpstreamMessage 打码后的一句，原文只进内部日志。
 			RedactUpstreamErrorEvents: true,
 			ClientSafeSecrets:         attemptSecretValues(channel, channelKey),
+			AuditSecrets:              attemptAuditSecrets(channel, channelKey),
 			RequestModel:              requestModel,
 			Terms:                     appendAttemptTerms(nil, channel, requestModel, actualModel),
 		})

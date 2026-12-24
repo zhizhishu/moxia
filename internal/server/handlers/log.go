@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,7 +20,9 @@ import (
 	"gorm.io/gorm"
 )
 
-const relayLogStreamHeartbeatInterval = 15 * time.Second
+// relayLogStreamHeartbeatInterval 是历史日志流的存活心跳；var 仅为测试可压低（同 userQuotaReserveDefault 先例）。
+var relayLogStreamHeartbeatInterval = 15 * time.Second
+
 const relayLogStreamReplayLimit = 200
 
 func registerLogRoutes() {
@@ -315,7 +318,7 @@ func getStreamToken(c *gin.Context) {
 	scope.HideModelTest = hideModelTestFromQuery(c)
 	scope.UpstreamModelMismatch = upstreamModelMismatchFromQuery(c)
 	scope.Search = strings.TrimSpace(c.Query("search"))
-	token, err := op.RelayLogStreamTokenCreateWithTimeRange(scope, middleware.CurrentUserIsAdmin(c), startTime, endTime)
+	token, err := op.RelayLogStreamTokenCreateWithTimeRange(middleware.CurrentUserID(c), scope, middleware.CurrentUserIsAdmin(c), startTime, endTime)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -325,13 +328,18 @@ func getStreamToken(c *gin.Context) {
 
 func streamLog(c *gin.Context) {
 	token := c.Query("token")
-	tokenScope, ok := op.RelayLogStreamTokenVerify(token)
+	// 一次原子消费：验证 + 保质期 + 核销在同一把锁内完成（重放/并发只能成功一次）。
+	tokenScope, ok := op.RelayLogStreamTokenConsume(token, op.RelayLogStreamTokenMaxAge)
 	if token == "" || !ok {
 		resp.Error(c, http.StatusUnauthorized, "invalid stream token")
 		return
 	}
-
-	op.RelayLogStreamTokenRevoke(token)
+	ctx := c.Request.Context()
+	viewer := newLiveStreamViewer(tokenScope.ActorUserID, tokenScope.IsAdmin)
+	if alive, _ := viewer.observe(ctx); !alive || (tokenScope.IsAdmin && !viewer.isAdmin && tokenScope.RelayLogScope != (model.RelayLogScope{})) {
+		resp.Error(c, http.StatusForbidden, "session revoked")
+		return
+	}
 
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
@@ -341,7 +349,6 @@ func streamLog(c *gin.Context) {
 	logChan := op.RelayLogSubscribe()
 	defer op.RelayLogUnsubscribe(logChan)
 
-	ctx := c.Request.Context()
 	heartbeat := time.NewTicker(relayLogStreamHeartbeatInterval)
 	defer heartbeat.Stop()
 
@@ -356,42 +363,78 @@ func streamLog(c *gin.Context) {
 	scope.RetriedOnly = tokenScope.RetriedOnly
 	scope.HideModelTest = tokenScope.HideModelTest
 	scope.UpstreamModelMismatch = tokenScope.UpstreamModelMismatch
+	scope = liveLogScope(scope, viewer)
 	var startTime, endTime *int
 	if tokenScope.HasTimeRange {
 		startTime = &tokenScope.StartTime
 		endTime = &tokenScope.EndTime
 	}
+	observe := func() bool {
+		alive, changed := viewer.observe(ctx)
+		if !alive || (changed && tokenScope.RelayLogScope != (model.RelayLogScope{})) {
+			_ = writeLogStreamComment(c, "session_revoked")
+			return false
+		}
+		if changed {
+			scope = liveLogScope(scope, viewer)
+			return writeLogStreamEvent(c, "resync")
+		}
+		return true
+	}
+	deliver := func(row model.RelayLog) bool {
+		if !observe() {
+			return false
+		}
+		if !relayLogMatchesScope(row, &scope) || !relayLogMatchesTimeRange(row, startTime, endTime) {
+			return true
+		}
+		return writeScopedLogStreamData(c, row, scope.Redact)
+	}
 	if sinceID, err := strconv.ParseInt(strings.TrimSpace(c.Query("since_id")), 10, 64); err == nil && sinceID > 0 {
-		logs, listErr := op.RelayLogListSinceRange(ctx, sinceID, relayLogStreamReplayLimit, &scope, startTime, endTime)
-		if listErr == nil {
-			for _, log := range logs {
-				if !writeScopedLogStreamData(c, log, scope.Redact) {
-					return
-				}
+		if !observe() {
+			return
+		}
+		queryCtx, cancel := context.WithTimeout(ctx, streamQueryTimeout)
+		rows, err := op.RelayLogListSinceRange(queryCtx, sinceID, relayLogStreamReplayLimit, &scope, startTime, endTime)
+		expired := queryCtx.Err() != nil
+		cancel()
+		if err != nil || expired {
+			return
+		}
+		for _, row := range rows {
+			if !deliver(row) {
+				return
 			}
 		}
 	}
-
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-heartbeat.C:
-			if !writeLogStreamComment(c, "ping") {
+			if !observe() || !writeLogStreamComment(c, "ping") {
 				return
 			}
-		case log, ok := <-logChan:
-			if !ok {
-				return
-			}
-			if !relayLogMatchesScope(log, &scope) || !relayLogMatchesTimeRange(log, startTime, endTime) {
-				continue
-			}
-			if !writeScopedLogStreamData(c, log, scope.Redact) {
+		case row, ok := <-logChan:
+			if !ok || !deliver(row) {
 				return
 			}
 		}
 	}
+}
+
+// liveLogScope 按**当前**角色收敛实时日志的可见范围。
+//
+// 带管理员筛选的票在降级时关闭；无筛选管理员票退到本人。绝不清除已签 Key 范围。
+// 同时强制脱敏投影（管理员看原样，普通用户只看摘要），与历史日志 list/detail 同口径。
+func liveLogScope(scope model.RelayLogScope, viewer *liveStreamViewer) model.RelayLogScope {
+	if viewer.isAdmin {
+		return scope
+	}
+	scope.UserID = viewer.userID
+	scope.Redact = true
+	scope.UserProjection = true
+	return scope
 }
 
 func writeScopedLogStreamData(c *gin.Context, log model.RelayLog, redact bool) bool {
@@ -410,19 +453,15 @@ func writeScopedLogStreamData(c *gin.Context, log model.RelayLog, redact bool) b
 }
 
 func writeLogStreamComment(c *gin.Context, comment string) bool {
-	if _, err := c.Writer.Write([]byte(fmt.Sprintf(": %s\n\n", comment))); err != nil {
-		return false
-	}
-	c.Writer.Flush()
-	return true
+	return writeStreamFrame(c, ": "+comment+"\n\n")
 }
 
 func writeLogStreamData(c *gin.Context, data []byte) bool {
-	if _, err := c.Writer.Write([]byte(fmt.Sprintf("data: %s\n\n", data))); err != nil {
-		return false
-	}
-	c.Writer.Flush()
-	return true
+	return writeStreamFrame(c, fmt.Sprintf("data: %s\n\n", data))
+}
+
+func writeLogStreamEvent(c *gin.Context, event string) bool {
+	return writeStreamFrame(c, "event: "+event+"\ndata: {}\n\n")
 }
 
 func relayLogMatchesScope(log model.RelayLog, scope *model.RelayLogScope) bool {

@@ -45,7 +45,7 @@ const (
 // RelayLogDebugInfo 是调试模式下额外记进一条中继日志的明细。
 // 只在详情接口返回；列表 / 实时流 / 导出摘要都不带；非管理员读取时清空。
 type RelayLogDebugInfo struct {
-	// InboundHeaders 是客户端发给我们的请求头（凭据类整值隐藏，其余值做密钥打码）。
+	// InboundHeaders 是客户端发给我们的请求头（既有管理员详情契约；不用于出站认证材料遮蔽）。
 	InboundHeaders []RelayLogDebugHeader `json:"inbound_headers,omitempty"`
 	// Routes 是选路决定：哪个分组、优先还是轮询、候选顺序和原因。
 	Routes []RelayLogDebugRoute `json:"routes,omitempty"`
@@ -89,7 +89,7 @@ type RelayLogDebugCall struct {
 	StartMs  int64 `json:"start_ms"`
 	HeaderMs int64 `json:"header_ms"`
 	Status   int   `json:"status,omitempty"`
-	// RequestHeaders 是发往上游的请求头快照（发送后读取，按名字排序；真实顺序由传输层决定）。
+	// RequestHeaders 是发往上游的请求头快照（发出后只读；认证材料在截断前整值隐藏）。
 	RequestHeaders  []RelayLogDebugHeader `json:"request_headers,omitempty"`
 	ResponseHeaders []RelayLogDebugHeader `json:"response_headers,omitempty"`
 	// Error 是这次调用在拿到响应头之前的错误（连接失败、超时等）。

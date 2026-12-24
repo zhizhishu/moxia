@@ -119,7 +119,7 @@ const internalErrorContextKey = "moxia_internal_test_error"
 // stashInternalTestError 把管理端失败明细回写到 gin context（仅测试入口请求）。
 // 优先取最后一条失败 attempt 的消息——它走 attemptAuditMessage/auditErrorMessage，
 // 上游原话（"upstream said: …"）已经在里面；没有 attempt 明细时回落 finalErr 本身。
-func stashInternalTestError(c *gin.Context, finalErr error, attempts []dbmodel.ChannelAttempt) {
+func stashInternalTestError(c *gin.Context, finalErr error, attempts []dbmodel.ChannelAttempt, secrets ...string) {
 	if c == nil || finalErr == nil {
 		return
 	}
@@ -131,7 +131,7 @@ func stashInternalTestError(c *gin.Context, finalErr error, attempts []dbmodel.C
 		}
 	}
 	if msg == "" {
-		msg = auditErrorMessage(finalErr)
+		msg = auditErrorMessage(finalErr, secrets...)
 	}
 	if msg != "" {
 		c.Set(internalErrorContextKey, msg)

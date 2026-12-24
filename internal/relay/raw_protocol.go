@@ -294,7 +294,7 @@ runIterator:
 
 			span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
 			recordAttemptProxy(span, channel)
-			metrics.debug.target(channel, usedKey.ID)
+			metrics.targetUpstream(channel, usedKey.ID, usedKey.ChannelKey)
 			forwardCompactCursor := true
 			if isResponsesCompactRawProtocol(options) && strings.TrimSpace(compactPreviousResponseID) != "" {
 				forwardCompactCursor = shouldForwardRawProtocolResponsesCursor(ctx, iter, compactPreviousResponseID, channel.ID, usedKey.ID, clientSession.Source, apiKeyID, userID)
@@ -361,7 +361,7 @@ runIterator:
 			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
 			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
-			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
+			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr, attemptAuditSecrets(channel, usedKey.ChannelKey)...))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr) && !rawUnsupportedOnGeneric(options, channel.Type, statusCode)
 			if !channel.DisableCircuitBreaker && breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)

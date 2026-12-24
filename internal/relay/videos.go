@@ -291,7 +291,7 @@ runIterator:
 
 			span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
 			recordAttemptProxy(span, channel)
-			metrics.debug.target(channel, usedKey.ID)
+			metrics.targetUpstream(channel, usedKey.ID, usedKey.ChannelKey)
 			statusCode, body, upstreamCT, fwdErr := func() (int, []byte, string, error) {
 				finish := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finish()
@@ -340,7 +340,7 @@ runIterator:
 			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
 			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
-			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
+			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr, attemptAuditSecrets(channel, usedKey.ChannelKey)...))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)
 			if !channel.DisableCircuitBreaker && breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
@@ -447,7 +447,7 @@ func VideoPollHandler(c *gin.Context) {
 	ctx = metrics.enableDebugCapture(ctx, c.Request.Header)
 	metrics.ActualModel = entry.model
 	bindPassthroughIdentity(c, entry.requestModel, &metrics.passthroughIdentityEvidence)
-	metrics.debug.target(channel, entry.channelKeyID)
+	metrics.targetUpstream(channel, entry.channelKeyID, channelKey)
 
 	// U4 §3：客户端触发的远端状态读取也是一次真实上游尝试，远端读取占一票。归属已按任务
 	// 记录绑定到实际渠道/Key，票就记在这条渠道上；读没有模型输入 → TPM 估算 0。
@@ -502,7 +502,7 @@ func VideoContentHandler(c *gin.Context) {
 	ctx = metrics.enableDebugCapture(ctx, c.Request.Header)
 	metrics.ActualModel = entry.model
 	bindPassthroughIdentity(c, entry.requestModel, &metrics.passthroughIdentityEvidence)
-	metrics.debug.target(channel, entry.channelKeyID)
+	metrics.targetUpstream(channel, entry.channelKeyID, channelKey)
 
 	// U4 §3：取成品同样是一次真实上游尝试（远端读取占一票，无模型输入 → TPM 0）。
 	// 这是**有限并发下载**：票在响应头到达时仍持有，只有这条流真正收尾才释放——

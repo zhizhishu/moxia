@@ -32,6 +32,13 @@ func TestLogUserProjectionHandlers(t *testing.T) {
 		t.Fatal(err)
 	}
 	testDB := db.GetDB()
+	users := []model.User{
+		{ID: 17, Username: "projection-user", Role: model.UserRoleUser, Status: model.UserStatusActive},
+		{ID: 18, Username: "projection-admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive},
+	}
+	if err := testDB.Create(&users).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := op.RelayLogClear(context.Background(), nil); err != nil {
 		t.Fatalf("reset temporary test log cache: %v", err)
 	}
@@ -140,8 +147,9 @@ func TestLogUserProjectionHandlers(t *testing.T) {
 		if relayLogMatchesScope(row, &scope) != admin {
 			t.Fatalf("live filter role=%v", admin)
 		}
-		r = httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(r)
+		rec := newCountingRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/log/stream", nil)
 		if !writeScopedLogStreamData(c, row, !admin) {
 			t.Fatal("stream write failed")
 		}
@@ -149,8 +157,8 @@ func TestLogUserProjectionHandlers(t *testing.T) {
 		if admin {
 			actual = "B"
 		}
-		if !strings.Contains(r.Body.String(), `"actual_model_name":"`+actual+`"`) {
-			t.Fatalf("SSE projection: %s", r.Body.String())
+		if !strings.Contains(rec.text(), `"actual_model_name":"`+actual+`"`) {
+			t.Fatalf("SSE projection: %s", rec.text())
 		}
 	}
 }

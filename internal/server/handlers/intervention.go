@@ -37,12 +37,12 @@ func registerInterventionRoutes() {
 
 // listInterventions returns every request currently held for operator review.
 func listInterventions(c *gin.Context) {
-	resp.Success(c, intervention.List())
+	resp.Success(c, intervention.ListContext(c.Request.Context()))
 }
 
 func getIntervention(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
-	snapshot, ok := intervention.Get(id)
+	snapshot, ok := intervention.GetContext(c.Request.Context(), id)
 	if !ok {
 		resp.Error(c, http.StatusNotFound, "intervention not found")
 		return
@@ -74,38 +74,52 @@ func retryIntervention(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, "key_id is required")
 		return
 	}
-	channel, err := op.ChannelGet(request.ChannelID, c.Request.Context())
-	if err != nil {
-		resp.Error(c, http.StatusBadRequest, "channel not found")
+	snapshot, ok := intervention.GetContext(c.Request.Context(), id)
+	if !ok {
+		// Also covers a request that timed out or whose client disconnected while the
+		// operator was deciding: the entry is gone either way.
+		resp.Error(c, http.StatusNotFound, "intervention not found or already resolved")
 		return
 	}
-	if !channel.Enabled {
-		resp.Error(c, http.StatusBadRequest, "channel is disabled")
-		return
-	}
-	keyIsEnabled := false
-	for _, channelKey := range channel.Keys {
-		if channelKey.ID == request.KeyID && channelKey.Enabled {
-			keyIsEnabled = true
-			break
+	// The snapshot was just projected from the server's frozen origin using current
+	// authorization. Never accept client-supplied owner, plan, or candidate lists.
+	if snapshot.ScopeError != nil {
+		if errors.Is(snapshot.ScopeError, op.ErrInterventionRevoked) {
+			reject := stopRevokedRescue(snapshot.ID)
+			resp.Error(c, reject.status, reject.message)
+		} else {
+			resp.Error(c, http.StatusServiceUnavailable, "cannot verify rescue candidates")
 		}
-	}
-	if !keyIsEnabled {
-		resp.Error(c, http.StatusBadRequest, "key not found or disabled in channel")
 		return
 	}
-
-	err = intervention.Resolve(id, intervention.Resolution{
-		Action:    intervention.ActionRetryChannel,
-		ChannelID: request.ChannelID,
-		KeyID:     request.KeyID,
-		ModelName: strings.TrimSpace(request.ModelName),
+	modelName, ok := intervention.MatchCandidate(snapshot.AllowedChannels, request.ChannelID, request.KeyID, request.ModelName)
+	if !ok {
+		resp.Error(c, http.StatusBadRequest, "channel, key or model is outside the origin scope")
+		return
+	}
+	err := intervention.Resolve(id, intervention.Resolution{
+		Action: intervention.ActionRetryChannel, ChannelID: request.ChannelID, KeyID: request.KeyID,
+		ModelName: modelName, ModelFromPlan: true,
 	})
 	if err != nil {
 		writeInterventionResolveError(c, err)
 		return
 	}
 	resp.Success(c, nil)
+}
+
+type interventionReject struct {
+	status  int
+	message string
+}
+
+// stopRevokedRescue 把排队中的救援按 abort 收尾（relay 侧随后用统一失败终态收口），
+// 然后返回 409：撤权不是「换一个更宽的档」的许可，重试请求本身也不该被接受。
+func stopRevokedRescue(id string) *interventionReject {
+	// 这里失败只可能是「已经被别的操作员决议」或「已经超时」：两种情况下这条救援
+	// 都不再可继续，照样按撤权拒绝即可。
+	_ = intervention.Resolve(id, intervention.Resolution{Action: intervention.ActionAbort})
+	return &interventionReject{status: http.StatusConflict, message: "origin access plan revoked; rescue stopped"}
 }
 
 // abortIntervention gives up on a held request so the original upstream error reaches

@@ -177,8 +177,20 @@ func setSetting(c *gin.Context) {
 // same admin-LOGIN requirement as getSettingSecret: a script holding the admin access
 // token must not be able to download every secret of the site. A logged-in admin is
 // unaffected — the backup stays a faithful, unredacted migration package.
-func exportDB(c *gin.Context) {
+func requireBackupLogin(c *gin.Context) bool {
 	if !requireAdminLogin(c) {
+		return false
+	}
+	admin, active, err := op.RelayLogStreamViewerState(c.Request.Context(), middleware.CurrentUserID(c))
+	if err != nil || !admin || !active {
+		resp.Error(c, http.StatusForbidden, errAdminLoginRequired)
+		return false
+	}
+	return true
+}
+
+func exportDB(c *gin.Context) {
+	if !requireBackupLogin(c) {
 		return
 	}
 
@@ -191,6 +203,9 @@ func exportDB(c *gin.Context) {
 		return
 	}
 
+	if !requireBackupLogin(c) {
+		return
+	}
 	c.Header("Content-Type", "application/json")
 	// The backup carries every plaintext secret of the site (admin token, SMTP
 	// password, channel keys); no-store keeps it out of a browser or proxy cache.
@@ -204,7 +219,7 @@ func exportDB(c *gin.Context) {
 // requirement as getSettingSecret. The check runs BEFORE the body is read, so a script
 // credential cannot even make the server ingest its payload.
 func importDB(c *gin.Context) {
-	if !requireAdminLogin(c) {
+	if !requireBackupLogin(c) {
 		return
 	}
 
@@ -244,7 +259,7 @@ func importDB(c *gin.Context) {
 		}
 	}
 
-	result, committed, err := adminsetting.Import(c.Request.Context(), &dump)
+	result, committed, err := adminsetting.Import(op.WithBackupActor(c.Request.Context(), middleware.CurrentUserID(c)), &dump)
 	if err != nil {
 		if committed {
 			resp.Error(c, http.StatusInternalServerError, "import was committed but cache refresh failed; retry the import or restart the service")

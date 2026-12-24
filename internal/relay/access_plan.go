@@ -94,6 +94,64 @@ func selectRouteGroup(c *gin.Context, apiKeyID int, requestModel string, aliases
 	return routeGroupResult{}, http.StatusNotFound, "model not found", nil
 }
 
+// selectRouteGroupScoped 是救援重选专用的选路：origin 是请求起始那一次的不可变身份。
+//
+// 显式持有档（PlanMembersOnly）与首发选路的区别只有三点，都是为了让「撤权」成为终止而不是
+// 放宽（A02）：
+//
+//  1. 不重新解析方案（resolveRequestAccessPlan 会拿请求起始缓存的档 + 当前的持有判定，
+//     两套身份混用）；这里先复核「仍持有」，再取**当前**这一档。
+//  2. 不持有直接返回 errRescuePlanRevoked，不进入任何全站候选分支。
+//  3. 返回的 PlanMembersOnly 永远为 true，本轮重选不可能把自己降级成兜底档。
+//
+// 非显式持有档（空绑定推导的主档 / 站点默认）完全走原选路逻辑，行为不变。
+func selectRouteGroupScoped(c *gin.Context, apiKeyID int, requestModel string, origin routeGroupResult, aliases ...string) (routeGroupResult, int, string, error) {
+	if !origin.PlanMembersOnly {
+		return selectRouteGroup(c, apiKeyID, requestModel, aliases...)
+	}
+	ctx := c.Request.Context()
+	if origin.AccessPlan == nil || apiKeyID <= 0 {
+		return routeGroupResult{}, http.StatusForbidden, errRescuePlanRevoked.message, errRescuePlanRevoked
+	}
+	held, err := op.AccessPlanExplicitlyHeldByKey(apiKeyID, origin.AccessPlan.ID, ctx)
+	if err != nil {
+		return routeGroupResult{}, http.StatusInternalServerError, err.Error(), err
+	}
+	if !held {
+		return routeGroupResult{}, http.StatusForbidden, errRescuePlanRevoked.message, errRescuePlanRevoked
+	}
+	plan, ok := currentAccessPlanByID(origin.AccessPlan.ID, ctx)
+	if !ok {
+		return routeGroupResult{}, http.StatusForbidden, errRescuePlanRevoked.message, errRescuePlanRevoked
+	}
+	for _, candidate := range routeModelCandidates(requestModel, aliases...) {
+		group, matchedRule, found, err := op.AccessPlanGroupForModel(plan, candidate, ctx)
+		if err != nil {
+			return routeGroupResult{}, http.StatusInternalServerError, err.Error(), err
+		}
+		if found {
+			return routeGroupResult{
+				Group:           group,
+				AccessPlan:      plan,
+				AccessRouteRule: matchedRule,
+				AccessRouteUsed: true,
+				PlanMembersOnly: true,
+			}, 0, "", nil
+		}
+		if matchedRule != nil {
+			// 档内还有这条模型的规则、但没有可用成员渠道：503，不再往下猜。
+			return routeGroupResult{
+				AccessPlan:      plan,
+				AccessRouteRule: matchedRule,
+				AccessRouteUsed: true,
+				PlanMembersOnly: true,
+			}, http.StatusServiceUnavailable, "no available channel", nil
+		}
+	}
+	// 档内没有这条模型了（档被改窄）：硬边界内就是找不到，不回全站池。
+	return routeGroupResult{AccessPlan: plan, PlanMembersOnly: true}, http.StatusNotFound, "model not found", nil
+}
+
 func prepareAnthropicModelCompatibility(inboundType inbound.InboundType, req *transformermodel.InternalLLMRequest) []string {
 	if inboundType != inbound.InboundTypeAnthropic || req == nil {
 		return nil
@@ -196,4 +254,17 @@ func shouldReturnToOriginalGroup(routeResult routeGroupResult, alreadyTried bool
 		routeResult.AccessRouteUsed &&
 		routeResult.AccessRouteRule != nil &&
 		routeResult.AccessRouteRule.FallbackMode != dbmodel.AccessRouteFallbackNone
+}
+
+// shouldReturnToOriginalPool 是 handler 生命周期里的回退判据：不只读本轮的 routeResult，
+// 还读请求起始身份 origin。
+//
+// 为什么两条都要判：A02 的现场缺陷正是「本轮重选被撤权放宽成非硬边界，then 回落到全站」
+// ——本轮标记被覆盖成 false 后，旧的单参数版本直接放行。只要请求起始是显式持有的档，
+// 这条请求就永远不回到全站模型池（图片/视频/raw 等单次选路入口仍用单参数版本）。
+func shouldReturnToOriginalPool(origin, current routeGroupResult, alreadyTried bool) bool {
+	if origin.PlanMembersOnly {
+		return false
+	}
+	return shouldReturnToOriginalGroup(current, alreadyTried)
 }

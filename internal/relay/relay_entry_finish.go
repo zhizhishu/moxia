@@ -56,7 +56,7 @@ func (h *relayHandlerPhases) finishRelayRequest() {
 		h.stopInterventionKeepalive = nil
 	}
 	if h.metrics.internalTest {
-		stashInternalTestError(h.c, finalErr, append(h.allAttempts, h.iter.Attempts()...))
+		stashInternalTestError(h.c, finalErr, append(h.allAttempts, h.iter.Attempts()...), h.metrics.failureSecrets...)
 	}
 	requestID := formatRelayRequestID(h.metrics.LogID)
 	status, errType, code, message := relayErrorResponseFor(finalErr, clientErrorScope{
