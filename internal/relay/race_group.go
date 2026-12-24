@@ -195,11 +195,7 @@ func raceKeysForChannel(
 	}
 	base := preset
 	if len(base) == 0 {
-		if channel.DisableCircuitBreaker {
-			base = channel.GetAllEnabledChannelKeys()
-		} else {
-			base = channel.GetAvailableChannelKeys()
-		}
+		base = automaticChannelKeys(channel)
 	}
 	if !channel.DisableCircuitBreaker {
 		filtered := make([]dbmodel.ChannelKey, 0, len(base))

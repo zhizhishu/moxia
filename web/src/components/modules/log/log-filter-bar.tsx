@@ -9,6 +9,7 @@ import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { LogHistoryIDPicker } from './log-history-id-picker';
 import { endpointFilters, providerFilters } from './log-page-model';
 
 /** 与 state 侧同一个翻译函数类型（next-intl useTranslations('log') 的返回值）。 */
@@ -17,6 +18,12 @@ type LogTranslator = ReturnType<typeof useTranslations<'log'>>;
 export type LogFilterBarState = {
     t: LogTranslator;
     isAdmin: boolean;
+    users: { id: number; username: string }[];
+    apiKeysForSelectedUser: { id: number; name: string }[];
+    selectedUserID?: number;
+    selectedAPIKeyID?: number;
+    setSelectedUserID: (id?: number) => void;
+    setSelectedAPIKeyID: (id?: number) => void;
     requestSource?: 'mcp';
     setRequestSource: (value?: 'mcp') => void;
     selectedEndpoint: string;
@@ -89,6 +96,15 @@ export function LogFilterBar({ state }: { state: LogFilterBarState }) {
 
     return (
         <div className="grid min-w-0 grid-cols-2 gap-2 md:contents">
+            {isAdmin && <>
+                <LogHistoryIDPicker label={t('list.filters.userHistory')} hint={t('list.filters.nameOrID')}
+                    choices={state.users.map(({ id, username }) => ({ id, name: username }))}
+                    value={state.selectedUserID} className={triggerClass}
+                    onChange={(id) => { state.setSelectedUserID(id); setCurrentPage(1); }} />
+                <LogHistoryIDPicker label={t('list.filters.keyHistory')} hint={t('list.filters.nameOrID')}
+                    choices={state.apiKeysForSelectedUser} value={state.selectedAPIKeyID} className={triggerClass}
+                    onChange={(id) => { state.setSelectedAPIKeyID(id); setCurrentPage(1); }} />
+            </>}
             <SearchableSelect
                 ariaLabel={t('list.filters.endpoint')}
                 value={selectedEndpoint}

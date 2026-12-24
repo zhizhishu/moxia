@@ -86,7 +86,7 @@ func (a *CreativeAttempt) selectKey(ch *dbmodel.Channel, model string, keys []db
 	if ch.ID <= 0 {
 		return nil
 	}
-	direct := ch.DisableCircuitBreaker || ch.ResolveCircuitMode() == dbmodel.CircuitModeDirect
+	direct := ch.ResolveCircuitMode() == dbmodel.CircuitModeDirect
 	if !direct && balancer.SnapshotKeyRuntime(ch.ID, 0, model).CooldownRemainingMs > 0 {
 		return nil
 	}
@@ -109,8 +109,10 @@ func (a *CreativeAttempt) selectKey(ch *dbmodel.Channel, model string, keys []db
 			if wait > 0 && time.Now().Before(time.Unix(k.LastUseTimeStamp, 0).Add(wait)) {
 				continue
 			}
-			if trip, _ := balancer.IsTripped(ch.ID, k.ID, model); trip {
-				continue
+			if ch.ResolveCircuitMode() == dbmodel.CircuitModeStandard {
+				if trip, _ := balancer.IsTripped(ch.ID, k.ID, model); trip {
+					continue
+				}
 			}
 			if balancer.SnapshotKeyRuntime(ch.ID, k.ID, model).CooldownRemainingMs > 0 {
 				continue

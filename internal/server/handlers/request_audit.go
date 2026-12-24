@@ -69,6 +69,7 @@ type requestAuditRecordListResponse struct {
 //	method     审查方法或 policy（上游政策事件）
 //	verdict    原始结论、警告或异常合集
 func listRequestAuditRecords(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	if page < 1 {
 		page = 1

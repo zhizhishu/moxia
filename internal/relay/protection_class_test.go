@@ -106,3 +106,86 @@ func TestMediaBypassesRespectNoBreaker(t *testing.T) {
 		}
 	}
 }
+
+// 全关档不做任何自动停用（内置判据与熔断规则一视同仁）；半关/全开保持原判定。
+func TestMX16DirectNeverAutoDisables(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, rule string
+		status           int
+		err              error
+		drop             bool
+	}{
+		{"direct temporary rule", "direct", "custom.outage", 503, newUpstreamError(503, []byte("overloaded")), true},
+		{"direct strong auth", "direct", "auth.strong_disable_key", 401, newUpstreamError(401, []byte(`{"error":{"code":"invalid_api_key"}}`)), true},
+		{"direct forbidden rule", "direct", "custom.rule", 403, newUpstreamError(403, nil), true},
+		{"direct rate rule", "direct", "custom.rule", 429, newUpstreamError(429, nil), true},
+		{"direct provider wait", "direct", "custom.rule", 503, &upstreamError{statusCode: 503, retryAfter: time.Minute, hasRetryAfter: true}, true},
+		{"gentle temporary rule", "gentle", "custom.outage", 503, newUpstreamError(503, []byte("overloaded")), false},
+		{"gentle strong auth", "gentle", "auth.strong_disable_key", 401, newUpstreamError(401, []byte(`{"error":{"code":"invalid_api_key"}}`)), false},
+		{"standard temporary rule", "standard", "custom.outage", 503, newUpstreamError(503, []byte("overloaded")), false},
+		{"standard strong auth", "standard", "auth.strong_disable_key", 401, newUpstreamError(401, []byte(`{"error":{"code":"invalid_api_key"}}`)), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := errorjudge.Decision{RuleID: tc.rule, KeyEffect: errorjudge.EffectDisableKey,
+				ChannelEffect: errorjudge.EffectDisableChannel, Retry: errorjudge.RetryNone}
+			got := localCircuitEffects(&dbmodel.Channel{CircuitMode: tc.mode}, d, tc.status, tc.err)
+			want := d
+			if tc.drop {
+				want.KeyEffect, want.ChannelEffect = errorjudge.EffectNone, errorjudge.EffectNone
+			}
+			if got != want {
+				t.Fatalf("got %+v; want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestMX16GentleKeysUseReadySetInSerialRaceAndCreative(t *testing.T) {
+	const id = 91763
+	for _, mode := range []string{dbmodel.CircuitModeDirect, dbmodel.CircuitModeGentle, dbmodel.CircuitModeStandard} {
+		ch := dbmodel.Channel{ID: id, Enabled: true, CircuitMode: mode, Keys: []dbmodel.ChannelKey{
+			{ID: 1, Enabled: true, ChannelKey: "fixture-a", StatusCode: 503, LastUseTimeStamp: time.Now().Unix()},
+			{ID: 2, Enabled: true, ChannelKey: "fixture-b"},
+			{ID: 3, Enabled: false, ChannelKey: "fixture-off"},
+			{ID: 4, Enabled: true},
+		}}
+		if err := ch.NormalizeCircuitProtection(); err != nil {
+			t.Fatal(err)
+		}
+		serial := automaticChannelKeys(&ch)
+		race := raceKeysForChannel(nil, dbmodel.GroupItem{}, &ch, "chat", "fixture", "", nil)
+		creative := (&CreativeAttempt{}).selectKey(&ch, "fixture", ch.Keys)
+		wantFirst, wantLen := 2, 1
+		if mode == dbmodel.CircuitModeDirect {
+			wantFirst, wantLen = 1, 2
+		}
+		for _, got := range [][]dbmodel.ChannelKey{serial, race} {
+			if len(got) != wantLen || got[0].ID != wantFirst {
+				t.Fatalf("%s returned unexpected keys: %+v", mode, got)
+			}
+		}
+		if len(creative) != 1 || creative[0].ID != wantFirst {
+			t.Fatalf("%s creative pin: %+v", mode, creative)
+		}
+	}
+}
+
+func TestMX16GentleRecoveryCombinesChannelRestAndKeyWait(t *testing.T) {
+	const id = 91764
+	t.Cleanup(func() { balancer.ResetChannel(id) })
+	ch := dbmodel.Channel{ID: id, CircuitMode: dbmodel.CircuitModeGentle, Keys: []dbmodel.ChannelKey{
+		{ID: 1, Enabled: true, ChannelKey: "fixture", StatusCode: 200},
+	}}
+	target := balancer.CircuitProbeTarget{ChannelID: id, KeyID: 1, Model: "fixture", Endpoint: "chat"}
+	for range 3 {
+		balancer.RecordProtectedFailure(target, 6, "fixture", 503, 0, 0, true, true, 120)
+	}
+	item := dbmodel.GroupItem{ChannelID: id, ModelName: "fixture"}
+	if d := planMemberRecoveryWait(&ch, item, "chat", nil); d < 10*time.Second || d > 15*time.Second {
+		t.Fatalf("expected the first 15s gentle outage rest; got %s", d)
+	}
+	ch.Keys[0].StatusCode, ch.Keys[0].LastUseTimeStamp = 401, time.Now().Unix()
+	if d := planMemberRecoveryWait(&ch, item, "chat", nil); d < 14*time.Minute {
+		t.Fatalf("gentle rest shortened an independent auth quarantine: %s", d)
+	}
+}

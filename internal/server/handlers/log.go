@@ -182,6 +182,7 @@ func clearLog(c *gin.Context) {
 }
 
 func getLog(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
 	if err != nil || id <= 0 {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
@@ -443,7 +444,9 @@ func writeScopedLogStreamData(c *gin.Context, log model.RelayLog, redact bool) b
 		payload = op.RelayLogUserSummary(log)
 	} else {
 		// Live stream should stay light; detail dialog loads bodies on demand.
-		payload = op.RelayLogOmitContent(log)
+		log = op.RelayLogOmitContent(log)
+		op.ProjectOperatorLogContent(&log)
+		payload = log
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {

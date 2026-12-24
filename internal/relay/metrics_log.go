@@ -156,7 +156,7 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 	// （见文件头「落库正文的脱敏边界」），InternalRequest 与真正发出去的 body 一个字节不动。
 	if m.InternalRequest != nil {
 		relayLog.RequestContent = m.upstreamBodyLog.contentWithImages(func(c *imageCapture) string {
-			return requestContentForLogWith(m.InternalRequest, m.ParamOverride, c)
+			return m.requestTranscriptForLog(c)
 		})
 	}
 

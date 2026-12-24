@@ -278,10 +278,20 @@ func RecordFailureWithStatusScoped(channelID, keyID int, modelName, endpoint, ca
 // RecordProtectedFailure applies quorum to real requests only, not synthetic
 // probes or callers restoring an existing breaker entry.
 func RecordProtectedFailure(t CircuitProbeTarget, apiKeyID int, session string, status int, retryAfter, elapsed time.Duration, gentle, outage bool, capSeconds int) {
+	recordProtectedFailure(t, apiKeyID, session, status, retryAfter, elapsed, gentle, outage, capSeconds, false)
+}
+
+// RecordGentleBusyFailure records a positively identified temporary-capacity 429
+// without a provider floor. It remains a risk stop for peers and automatic probes.
+func RecordGentleBusyFailure(t CircuitProbeTarget, apiKeyID int, session string, elapsed time.Duration, capSeconds int) {
+	recordProtectedFailure(t, apiKeyID, session, http.StatusTooManyRequests, 0, elapsed, true, false, capSeconds, true)
+}
+
+func recordProtectedFailure(t CircuitProbeTarget, apiKeyID int, session string, status int, retryAfter, elapsed time.Duration, gentle, outage bool, capSeconds int, localBusy bool) {
 	SetChannelRestCap(t.ChannelID, capSeconds)
 	unlock := lockCircuitTuple(t.ChannelID, t.KeyID, t.Model)
 	defer unlock()
-	NoteProtectionFailure(t, status, retryAfter, gentle, outage)
+	noteProtectionEvidenceAt(t, status, retryAfter, gentle, outage, time.Now(), localBusy)
 	if outage {
 		circuitProbeTraffic.Delete(t.tupleKey())
 	}

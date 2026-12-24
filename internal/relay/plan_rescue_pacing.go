@@ -48,15 +48,29 @@ func planRescueNext(ctx context.Context, group dbmodel.Group, endpoint string, i
 	tried := attemptedChannelIDs(attempts)
 	// earliest 是本档所有「在冷却」的成员里最早的恢复时刻；0 = 没有成员在冷却。
 	var earliest time.Duration
-	routable := false
+	type member struct {
+		channel *dbmodel.Channel
+		item    dbmodel.GroupItem
+	}
+	members := make([]member, 0, len(group.Items))
 	for _, item := range group.Items {
 		channel, err := op.ChannelGet(item.ChannelID, ctx)
 		if err != nil || channel == nil || !channel.Enabled {
 			// 停用/取不到的成员既不能试也不能等。
 			continue
 		}
-		routable = true
-		wait := planMemberRecoveryWait(channel, item, endpoint, internalRequest)
+		members = append(members, member{channel, item})
+	}
+	for _, m := range members {
+		channel, item := m.channel, m.item
+		var wait time.Duration
+		if len(members) == 1 && channel.ResolveCircuitMode() == dbmodel.CircuitModeGentle {
+			// No peer can take over. Only a provider stop adds a channel-wide floor;
+			// key health, auth quarantine and the scheduler's upstream floor remain.
+			wait = max(balancer.LastCandidateRiskWait(channel.ID), planMemberKeyRecoveryWait(channel, item, endpoint, internalRequest))
+		} else {
+			wait = planMemberRecoveryWait(channel, item, endpoint, internalRequest)
+		}
 		if wait <= 0 {
 			if _, seen := tried[item.ChannelID]; !seen {
 				// 档内还有一条没试过、现在就能发的成员：立刻换过去。
@@ -76,7 +90,7 @@ func planRescueNext(ctx context.Context, group dbmodel.Group, endpoint string, i
 			earliest = wait
 		}
 	}
-	if !routable {
+	if len(members) == 0 {
 		// 档内一条能派的成员都没有（全停用/取不到）：没有可重放的目标，停手。
 		return planRescuePacing{}
 	}
@@ -106,6 +120,16 @@ func planMemberRecoveryWait(channel *dbmodel.Channel, item dbmodel.GroupItem, en
 		// 软冷却整段跳过，所以一律认 ResolveCircuitMode() 的真实档位。
 		return 0
 	}
+	var rest time.Duration
+	if channel.ResolveCircuitMode() == dbmodel.CircuitModeGentle {
+		if v := balancer.ProtectionState(channel.ID); v.State == dbmodel.ChannelProtectionResting || v.State == dbmodel.ChannelProtectionRiskStop {
+			rest = max(0, time.Until(time.UnixMilli(v.UntilMs)))
+		}
+	}
+	return max(rest, planMemberKeyRecoveryWait(channel, item, endpoint, internalRequest))
+}
+
+func planMemberKeyRecoveryWait(channel *dbmodel.Channel, item dbmodel.GroupItem, endpoint string, internalRequest *transformermodel.InternalLLMRequest) time.Duration {
 	keys := channel.GetAllEnabledChannelKeys()
 	if len(keys) == 0 {
 		// 一条可用 Key 都没有：不是「现在可用」，按现有熔断基础冷却的时间再来看。

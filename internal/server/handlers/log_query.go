@@ -137,15 +137,15 @@ func logScopeFromContext(c *gin.Context) model.RelayLogScope {
 func logScopeFromAdminQuery(c *gin.Context, scope model.RelayLogScope) (model.RelayLogScope, error) {
 	if userIDStr := c.Query("user_id"); userIDStr != "" {
 		userID, err := strconv.Atoi(userIDStr)
-		if err != nil {
-			return scope, err
+		if err != nil || userID <= 0 {
+			return scope, fmt.Errorf("invalid user_id")
 		}
 		scope.UserID = userID
 	}
 	if apiKeyIDStr := c.Query("api_key_id"); apiKeyIDStr != "" {
 		apiKeyID, err := strconv.Atoi(apiKeyIDStr)
-		if err != nil {
-			return scope, err
+		if err != nil || apiKeyID <= 0 {
+			return scope, fmt.Errorf("invalid api_key_id")
 		}
 		scope.APIKeyID = apiKeyID
 	}

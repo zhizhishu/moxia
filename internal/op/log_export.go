@@ -137,8 +137,11 @@ func RelayLogStreamExportNDJSON(ctx context.Context, w io.Writer, startTime, end
 				if err := encoder.Encode(RelayLogExportSummary(relayLog, exportScope.UserProjection)); err != nil {
 					return err
 				}
-			} else if err := encoder.Encode(relayLog); err != nil {
-				return err
+			} else {
+				ProjectOperatorLogContent(&relayLog)
+				if err := encoder.Encode(relayLog); err != nil {
+					return err
+				}
 			}
 		}
 		if flusher, ok := w.(interface{ Flush() }); ok {

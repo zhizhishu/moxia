@@ -287,7 +287,8 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// 判定只认解析出来的 envelope 里精确的政策码，普通 4xx/5xx/客户端中断都不写。
 	notePolicyReplayDenial(ra.relayRequest, fwdErr, recordStatusCode, ra.channel.ID)
 	op.ChannelKeyRecordUse(ra.usedKey, recordStatusCode, usedAt, 0)
-	applyErrorDecisionEffects(decision, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey, ra.channel.DisableCircuitBreaker)
+	effects := localCircuitEffects(ra.channel, decision, recordStatusCode, fwdErr)
+	applyErrorDecisionEffects(effects, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey, ra.channel.DisableCircuitBreaker)
 	ra.endAttemptSpan(span, dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr, attemptAuditSecrets(ra.channel, ra.usedKey.ChannelKey)...))
 
 	// Built-in channel-health counting keeps the existing status whitelist. Operator

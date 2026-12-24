@@ -152,9 +152,9 @@ export function useLogPageState() {
         if (!selectedAPIKeyID) return undefined;
         return apiKeys.find((apiKey) => apiKey.id === selectedAPIKeyID);
     }, [apiKeys, selectedAPIKeyID]);
-    const effectiveSelectedAPIKeyID = selectedAPIKey && (!selectedUserID || selectedAPIKey.user_id === selectedUserID)
-        ? selectedAPIKeyID
-        : undefined;
+    // History stores these IDs even after deletion. Never widen to all keys just
+    // because the current catalogue is loading, unavailable or no longer matches.
+    const effectiveSelectedAPIKeyID = selectedAPIKeyID;
     // 从仪表盘带着统计时区的起止进来、日期没改过：按那个精确范围查，不按浏览器时区切天。
     const { startTime, endTime } = entryTimeRange(entryPreset, startDate, endDate) ?? resolveLogTimeRange(startDate, endDate);
     const mismatchParam = isAdmin && mismatchFilter !== 'all' ? mismatchFilter === 'mismatch' : undefined;

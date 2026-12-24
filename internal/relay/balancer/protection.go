@@ -17,6 +17,7 @@ type channelProtection struct {
 	failures, status         int
 	seq                      uint64
 	risk, gentle, falseAlive bool
+	localBusy                bool // risk from temporary capacity, not an explicit provider stop
 }
 
 var protection = struct {
@@ -114,11 +115,15 @@ func NoteProtectionFailure(t CircuitProbeTarget, status int, retryAfter time.Dur
 }
 
 func noteProtectionAt(t CircuitProbeTarget, status int, retryAfter time.Duration, gentle, outage bool, now time.Time) {
+	noteProtectionEvidenceAt(t, status, retryAfter, gentle, outage, now, false)
+}
+
+func noteProtectionEvidenceAt(t CircuitProbeTarget, status int, retryAfter time.Duration, gentle, outage bool, now time.Time, localBusy bool) {
 	cap := channelRestCap(t.ChannelID)
 	protection.Lock()
 	defer protection.Unlock()
 	p := protection.rows[t.ChannelID]
-	if p.risk && p.until.After(now) && outage {
+	if p.risk && p.until.After(now) && (outage || (localBusy && !p.localBusy)) {
 		return // a forced last candidate must not shorten a provider stop
 	}
 	if p.risk == outage || p.gentle != gentle {
@@ -131,6 +136,7 @@ func noteProtectionAt(t CircuitProbeTarget, status int, retryAfter time.Duration
 	}
 	p.target, p.start, p.seq = t, now, nextCircuitRevision()
 	p.status, p.gentle, p.risk = status, gentle, !outage
+	p.localBusy = localBusy
 	p.failures++
 	switch {
 	case p.risk:
@@ -163,11 +169,29 @@ func ProtectionState(id int) model.ChannelProtectionView {
 // At the end of a rest admit one real attempt. A short lease prevents an
 // abandoned local attempt from holding the channel permanently.
 func AdmitRest(id int) (model.ChannelProtectionView, bool) {
+	return admitRest(id, false)
+}
+
+// LastCandidateRiskWait leaves the key cooldown and scheduler to pace local
+// availability failures. Unknown and explicit provider stops stay channel-wide.
+func LastCandidateRiskWait(id int) time.Duration {
+	p := protectionRow(id)
+	if p.risk && !p.localBusy {
+		return max(0, time.Until(p.until))
+	}
+	return 0
+}
+
+func AdmitLastCandidateRest(id int) (model.ChannelProtectionView, bool) {
+	return admitRest(id, true)
+}
+
+func admitRest(id int, last bool) (model.ChannelProtectionView, bool) {
 	protection.Lock()
 	defer protection.Unlock()
 	p := protection.rows[id]
 	now := time.Now()
-	if !p.gentle || p.until.IsZero() {
+	if !p.gentle || p.until.IsZero() || (last && (!p.risk || p.localBusy)) {
 		return model.ChannelProtectionView{}, true
 	}
 	if !p.until.After(now) {

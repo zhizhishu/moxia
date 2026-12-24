@@ -227,3 +227,21 @@ func applyErrorDecisionEffects(decision errorjudge.Decision, channelID, keyID in
 		}
 	}
 }
+
+// 全关（direct）档 = 熔断彻底关闭（用户拍板）：不论 key/渠道处于何种运行状态都照打，
+// 网关不做任何自动停用——内置判据（如 401 强鉴权失效）和熔断错误规则都一样。
+// 只有管理员手动停用（enabled=false）与显式配置的 RPM/TPM/并发上限仍生效。
+// 本请求自身的判定（重试方式、是否终态、上游 Retry-After）不变，只去掉落库的自动停用副作用。
+func localCircuitEffects(ch *model.Channel, d errorjudge.Decision, status int, err error) errorjudge.Decision {
+	_, _ = status, err
+	if ch == nil || ch.ResolveCircuitMode() != model.CircuitModeDirect {
+		return d
+	}
+	if d.KeyEffect == errorjudge.EffectDisableKey {
+		d.KeyEffect = errorjudge.EffectNone
+	}
+	if d.ChannelEffect == errorjudge.EffectDisableChannel {
+		d.ChannelEffect = errorjudge.EffectNone
+	}
+	return d
+}

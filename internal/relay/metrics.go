@@ -84,6 +84,8 @@ type RelayMetrics struct {
 	// 请求和响应内容
 	InternalRequest  *transformerModel.InternalLLMRequest
 	InternalResponse *transformerModel.InternalLLMResponse
+	// Already accepted typed messages, frozen before routing rewrites the shared request.
+	submittedMessages []byte
 	// 真实出站请求体快照（TransformRequest + param_override 之后的字节，按用户决定
 	// 原样记录、不脱敏）。字段与写入规则见 upstream_body_log.go；空 = 未采集。
 	upstreamBodyLog

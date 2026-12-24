@@ -20,6 +20,9 @@ func List(ctx context.Context, startTime, endTime *int, page, pageSize int, scop
 		}
 		return summaries, nil
 	}
+	for i := range rows {
+		op.ProjectOperatorLogContent(&rows[i])
+	}
 	return rows, nil
 }
 
@@ -42,7 +45,9 @@ func Detail(ctx context.Context, id int64, scope *model.RelayLogScope, isAdmin b
 	if !isAdmin {
 		return op.RelayLogUserSummary(*item), nil
 	}
-	return item, nil
+	row := *item
+	op.ProjectOperatorLogContent(&row)
+	return &row, nil
 }
 
 func Clear(ctx context.Context, scope *model.RelayLogScope) error {

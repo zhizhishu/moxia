@@ -93,14 +93,12 @@ attemptChannels:
 		// take ALL enabled keys ignoring cooldown/quarantine so a key that just returned
 		// 429/5xx/401 is never benched — the client keeps its retry claw on the upstream.
 		var availableKeys []dbmodel.ChannelKey
-		if h.req.interventionKeyID > 0 {
+		if h.req.interventionKeyID > 0 || h.internalTestChannel != nil {
 			// Manual intervention is an explicit operator choice: try that enabled key even
 			// if the automatic health filters would still keep it cooling down.
 			availableKeys = channel.GetAllEnabledChannelKeys()
-		} else if channel.DisableCircuitBreaker {
-			availableKeys = channel.GetAllEnabledChannelKeys()
 		} else {
-			availableKeys = channel.GetAvailableChannelKeys()
+			availableKeys = automaticChannelKeys(channel)
 		}
 		if h.req.interventionKeyID > 0 {
 			selectedKeys := make([]dbmodel.ChannelKey, 0, 1)

@@ -32,11 +32,8 @@ func classifyProtection(status int, err error, retryAfter time.Duration) Protect
 		text = err.Error()
 	}
 	text = strings.ToLower(strings.TrimSpace(text))
-	for _, term := range []string{"risk", "ban", "suspend", "verif", "captcha", "cloudflare", "abuse",
-		"flag", "rate limit", "rate_limit", "quota", "too many", "policy", "forbidden", "unauthorized", "denied", "blocked"} {
-		if strings.Contains(text, term) {
-			return protectionRisk
-		}
+	if hasProtectionRiskText(text) {
+		return protectionRisk
 	}
 	if status == 0 {
 		var transport net.Error
@@ -57,4 +54,14 @@ func classifyProtection(status int, err error, retryAfter time.Duration) Protect
 		}
 	}
 	return protectionRisk
+}
+
+func hasProtectionRiskText(lower string) bool {
+	for _, term := range []string{"risk", "ban", "suspend", "verif", "captcha", "cloudflare", "abuse",
+		"flag", "rate limit", "rate_limit", "quota", "too many", "policy", "forbidden", "unauthorized", "denied", "blocked"} {
+		if strings.Contains(lower, term) {
+			return true
+		}
+	}
+	return false
 }

@@ -167,6 +167,9 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 		defer stashInternalResponse(c, metrics)
 	}
 	defer metrics.quota.close()
+	if internalTestChannel == nil {
+		metrics.freezeSubmittedMessages()
+	}
 
 	// 提示词规则（feat/prompt-rules）：每请求只读一次，读到的这份就是本请求的规则快照，
 	// 串行候选与竞速候选（buildGroupRaceContenders）共用它，不再逐候选回表。

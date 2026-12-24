@@ -29,6 +29,7 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
     const { resolvedTheme } = useTheme();
     const { isOpen } = useMorphingDialog();
     const [shouldRender, setShouldRender] = useState(false);
+    const [rawView, setRawView] = useState(false);
     const [expandAll, setExpandAll] = useState(false);
     const [showingTail, setShowingTail] = useState(false);
     const totalChars = content?.length ?? 0;
@@ -56,6 +57,7 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
     useEffect(() => {
         setShowingTail(false);
         setExpandAll(false);
+        setRawView(false);
     }, [content]);
     useEffect(() => {
         if (!isOpen) {
@@ -72,13 +74,20 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
     // 先探测再交给 ImageText 切分；log-image 的探测/切分都不共享 lastIndex，重复渲染也稳定。
     const showImagePlaceholders = Boolean(imagePlaceholders && shownContent && containsSavedImagePlaceholder(shownContent));
     return (
+        <>
+            {shouldRender && showTree && (
+                <button type="button" aria-pressed={rawView} onClick={() => setRawView(!rawView)}
+                    className="rounded px-3 py-2 text-xs font-medium text-foreground hover:bg-muted">
+                    {t('storedText')}
+                </button>
+            )}
         <AnimatePresence>
             {!shouldRender ? (
                 <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                     transition={{ duration: 0.15 }} className="p-4 flex items-center justify-center h-full">
                     <Loader2 className="h-5 w-5 text-muted-foreground animate-spin" />
                 </motion.div>
-            ) : showTree ? (
+            ) : showTree && !rawView ? (
                 <motion.div key="json" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                     transition={{ duration: 0.2 }} className="max-w-full min-w-0 overflow-x-auto p-3 md:p-4 [&_*]:max-w-full">
                     <JsonView value={parsed.data as object}
@@ -115,11 +124,12 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
                         'max-w-full min-w-0 p-3 font-mono text-xs leading-relaxed text-muted-foreground md:p-4',
                         isTruncated || totalChars <= DETAIL_PREVIEW_CHARS ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : 'whitespace-pre max-md:overflow-x-auto'
                     )}>
-                        {showImagePlaceholders
+                        {showImagePlaceholders && !rawView
                             ? <ImageText text={shownContent ?? ''} /> : shownContent}
                     </pre>
                 </motion.div>
             )}
         </AnimatePresence>
+        </>
     );
 }

@@ -129,7 +129,7 @@ func truncateDiagnostic(s string, n int) string {
 var diagnosticCredential = regexp.MustCompile(`(?i)\b((?:authorization|password|passwd|(?:access[_-]?|refresh[_-]?)?token|(?:x[_-]?)?api[_-]?key|secret)[\\"']*\s*[:=]\s*).*`)
 
 func sanitizeDiagnosticError(raw string) string {
-	s := xredact.Secrets(strings.Join(strings.Fields(raw), " "))
+	s := xredact.Secrets(strings.Join(strings.Fields(projectOperatorLogText(raw)), " "))
 	s = diagnosticUserinfo.ReplaceAllString(s, `${1}[redacted]@`)
 	s = diagnosticCredential.ReplaceAllString(s, `${1}[redacted]`)
 	return truncateDiagnostic(diagnosticCookie.ReplaceAllString(s, `${1}[redacted]`), 200)

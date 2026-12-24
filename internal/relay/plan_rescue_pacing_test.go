@@ -55,6 +55,48 @@ func planRescueAttempts(channels ...dbmodel.Channel) []dbmodel.ChannelAttempt {
 	return attempts
 }
 
+// A real stop from another key/request is channel-wide, even on the only plan member.
+func TestMX18GentleLastMemberPreservesProviderStop(t *testing.T) {
+	const busy = `{"error":{"type":"server_error","message":"backend is temporarily busy"}}`
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		wait   time.Duration
+	}{
+		{"provider floor", 429, busy, 90 * time.Second},
+		{"credential denied", 401, `{"error":{"code":"invalid_api_key"}}`, 0},
+		{"policy denied", 403, `{"error":{"code":"content_policy_violation"}}`, 0},
+		{"quota exhausted", 429, `{"error":{"code":"insufficient_quota"}}`, 0},
+		{"risk mixed with busy", 429, `{"error":{"type":"server_error","message":"blocked upstream busy"}}`, 0},
+		{"ambiguous 429", 429, `{"error":{"type":"server_error","message":"temporarily busy; wait 120 seconds"}}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _, key, _, _ := tierRelayFixture(t)
+			enableAutomaticRescue(t)
+			withAutoRescueCap(t, time.Second)
+			const name = "gentle-protected-upstream"
+			upstream, dispatches := rescueSchedulerUpstream(t, 0, 0, "", tierRequestModel)
+			member := rescueSchedulerTierChannel(t, ctx, upstream.URL, "gentle-protected", tierRequestModel, name, dbmodel.CircuitModeGentle)
+			withAccessRouteToChannels(t, ctx, tierRequestModel, name, member)
+			// Evidence from other keys leaves this route's actual key healthy.
+			stop := newUpstreamError(tc.status, []byte(tc.body))
+			stop.retryAfter, stop.hasRetryAfter = tc.wait, tc.wait > 0
+			recordProtection(&member, member.Keys[0].ID+1, 11, "first", name, "chat", "", tc.status, stop, 0)
+			// An in-flight request returning ordinary capacity must not erase the stop.
+			recordProtection(&member, member.Keys[0].ID+2, 12, "second", name, "chat", "", 429, newUpstreamError(429, []byte(busy)), 0)
+			group := planRescueGroup(tierRequestModel, name, member)
+			if p := planRescueNext(ctx, group, "chat", nil, planRescueAttempts(member)); p.immediate || p.wait < 50*time.Second {
+				t.Fatalf("explicit stop lost in member recovery: %+v", p)
+			}
+			rec := postRequestLimitGate(t, tierChatRouter(), tierChatPath, key.APIKey, tierChatBody)
+			if got := len(dispatches()); rec.Code == http.StatusOK || got != 0 {
+				t.Fatalf("protected last candidate: http=%d dispatches=%d, want failure with zero dispatch", rec.Code, got)
+			}
+		})
+	}
+}
+
 // An explicitly held plan has no candidates outside itself, so an automatic rescue round can
 // only wait for a member to come back. The plan reports the EARLIEST recorded member recovery
 // (upstream Retry-After / transient soft cooldown); the unified scheduler then takes the max
