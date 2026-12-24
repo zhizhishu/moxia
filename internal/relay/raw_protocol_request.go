@@ -255,7 +255,7 @@ func parseJSONModelAndStreamWithDefault(bc *bodycache.BodyCache, defaultModel st
 	return m, modelStr, stream, nil
 }
 
-func parseMultipartModelAndStreamWithDefault(bc *bodycache.BodyCache, boundary string, defaultModel string) (modelName string, stream bool, err error) {
+func parseMultipartModelAndStreamWithDefault(bc *bodycache.BodyCache, boundary string, defaultModel string, hasWireField *bool) (modelName string, stream bool, err error) {
 	r, err := bc.NewReader()
 	if err != nil {
 		return "", false, err
@@ -283,6 +283,10 @@ func parseMultipartModelAndStreamWithDefault(bc *bodycache.BodyCache, boundary s
 
 		switch name {
 		case "model":
+			if part.FileName() != "" {
+				return "", false, errors.New("model must be a text field, not a file")
+			}
+			*hasWireField = true
 			b, _ := io.ReadAll(io.LimitReader(part, 1024))
 			modelName = strings.TrimSpace(string(b))
 		case "stream":

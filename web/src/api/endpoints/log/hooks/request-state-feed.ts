@@ -66,6 +66,9 @@ function withMonotonicProgress(current: RequestState, incoming: RequestState): R
  * 终态回到 running 是绝不允许的：那意味着 UI 会把一条已经结束的请求重新挂回「在途」。
  */
 export function mergeRequestState(current: RequestState, incoming: RequestState): RequestState {
+    if (current.row_version !== undefined && incoming.row_version !== undefined) {
+        return incoming.row_version > current.row_version ? incoming : current;
+    }
     const currentFinished = isFinishedState(current);
     const incomingFinished = isFinishedState(incoming);
     if (currentFinished !== incomingFinished) {
@@ -100,10 +103,10 @@ export function pruneRequestStates(states: RequestState[], nowMs: number): Reque
     const kept = states.filter((state) => {
         if (!isFinishedState(state)) return true;
         const expiresAt = timeOf(state.expires_at);
-        if (Number.isFinite(expiresAt)) return nowMs <= expiresAt;
+        if (Number.isFinite(expiresAt)) return nowMs < expiresAt;
         const finishedAt = timeOf(state.finished_at);
         if (!Number.isFinite(finishedAt)) return true;
-        return nowMs <= finishedAt + FINISHED_RETENTION_FALLBACK_MS;
+        return nowMs < finishedAt + FINISHED_RETENTION_FALLBACK_MS;
     });
     return kept.length === states.length ? states : kept;
 }
@@ -154,9 +157,8 @@ export function liveOutputView(state: RequestState): LiveOutputView {
         ? 'upstream_partial'
         : state.output_token_source === 'estimated' ? 'estimated' : 'unavailable';
     const tokens = source === 'unavailable' ? null : (state.output_tokens ?? 0);
-    const firstOutputMs = typeof state.first_output_ms === 'number' && state.first_output_ms > 0
-        ? state.first_output_ms
-        : null;
+    const firstOutputMs = state.first_output_known ? (state.first_output_ms ?? 0)
+        : typeof state.first_output_ms === 'number' && state.first_output_ms > 0 ? state.first_output_ms : null;
     return { tokens, source, firstOutputMs };
 }
 
@@ -177,7 +179,7 @@ export type FirstOutputView =
 
 export function firstOutputView(state: RequestState): FirstOutputView {
     const ms = state.first_output_ms ?? 0;
-    if (ms > 0) return { kind: 'value', ms };
+    if (state.first_output_known || ms > 0) return { kind: 'value', ms };
     if (!isFinishedState(state)) return { kind: 'pending' };
     return state.status === 'success' ? { kind: 'unrecorded' } : { kind: 'not_delivered' };
 }

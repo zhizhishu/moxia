@@ -21,6 +21,7 @@ func (m *imagesRelayMetrics) saveLog(ctx context.Context, slot *requestsource.MC
 	billingSnapshot := m.currentBillingSnapshot(actualModel)
 
 	relayLog := model.RelayLog{
+		ID:                        standaloneDenialLogID(err),
 		UpstreamResponseModel:     m.passthroughIdentityEvidence.Model,
 		UpstreamSystemFingerprint: m.passthroughIdentityEvidence.Fingerprint,
 		UserID:                    m.UserID,

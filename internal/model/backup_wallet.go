@@ -37,6 +37,11 @@ type BackupBatchImageJob struct {
 	ProviderInputRef  string            `json:"provider_input_ref"`
 	ProviderOutputRef string            `json:"provider_output_ref"`
 	HoldAmount        float64           `json:"hold_amount"`
+	OldHold           float64           `json:"-"`
+	OldClaim          int64             `json:"-"`
+	LegacyEvidence    *string           `json:"legacy_evidence,omitempty"`
+	LegacyDebit       *float64          `json:"legacy_debit,omitempty"`
+	LegacyPaid        *float64          `json:"legacy_paid,omitempty"`
 	QuotedHold        float64           `json:"quoted_hold"`
 	ActualDebit       float64           `json:"actual_debit"`
 	BillingBucket     string            `json:"billing_bucket"`

@@ -50,6 +50,7 @@ func exportWalletTables(tx *gorm.DB, dump *model.DBDump) error {
 	tx = tx.Session(&gorm.Session{SkipHooks: true, Logger: logger.Discard})
 	w := &model.WalletBackup{}
 	if err := exportWalletRows(tx, &w.Jobs, func(v model.BatchImageJob) model.BackupBatchImageJob {
+		v.OldHold, v.OldClaim = 0, 0 // physical compatibility sentinels are not recovery data
 		return model.BackupBatchImageJob(v)
 	}); err != nil {
 		return err
@@ -128,7 +129,10 @@ func importWalletTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImportResu
 		return err
 	}
 	if err := restoreWalletRows(tx, res, "batch_image_jobs", w.Jobs,
-		func(v model.BackupBatchImageJob) model.BatchImageJob { return model.BatchImageJob(v) },
+		func(v model.BackupBatchImageJob) model.BatchImageJob {
+			v.OldHold, v.OldClaim = 0, -1
+			return model.BatchImageJob(v)
+		},
 		func(v model.BatchImageJob) map[string]any { return map[string]any{"id": v.ID} }); err != nil {
 		return err
 	}

@@ -128,10 +128,11 @@ func geminiImagesAttempt(
 	if err != nil {
 		return 0, false, nil, "", err
 	}
-	// 字节出门口：endpoint/入参校验、prompt/model 提取、body 与 target URL 拼接、请求构造、
-	// 出站快照、头与 UA、HTTP client 全部成功了，下面只会走到真实 Do。在此之前任何一步
-	// 本地失败（包括渠道 base_url/key 配错）都是零字节出门，票留给调用方 Release 退还。
-	sealGateAdmissionBeforeSend(gateTicket, req)
+	finish, err := beginStandaloneSend(req, channel.ID, modelName, gateTicket)
+	if err != nil {
+		return 0, false, nil, "", err
+	}
+	defer finish()
 	debugCall := debugBegin(req)
 	respUp, err := httpClient.Do(req)
 	debugCall.end(req, respUp, err)
@@ -139,7 +140,6 @@ func geminiImagesAttempt(
 		return 0, false, nil, "", fmt.Errorf("failed to send gemini image request: %w", err)
 	}
 	defer respUp.Body.Close()
-
 	upstreamCT = respUp.Header.Get("Content-Type")
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
 		b, _ := readErrorBodyFromResponse(respUp)

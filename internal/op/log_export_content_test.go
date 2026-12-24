@@ -2,12 +2,17 @@ package op
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // include_content=1 是管理员排障的主力功能：导出**完整**请求/响应正文。
@@ -120,5 +125,69 @@ func TestRelayLogExportSchemaAcceptsBothSpellings(t *testing.T) {
 		if IsRelayLogExportSchema(schema) {
 			t.Fatalf("IsRelayLogExportSchema(%q) = true, want false", schema)
 		}
+	}
+}
+
+func TestRelayLogExportAuthorizationUsesReadPool(t *testing.T) {
+	// Explicit SQLite fixture: the read-pool contract is file-backed WAL specific.
+	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "export_auth_pool.db"), false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(settingRefreshCache(ctx))
+	must(RelayLogClear(ctx, nil))
+	must(SettingSetString(model.SettingKeyRelayLogKeepEnabled, "true"))
+	admin := model.User{Username: "read-pool-export-admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	must(db.GetDB().WithContext(ctx).Create(&admin).Error)
+	rows := []model.RelayLog{
+		{ID: 8701, Time: 8701, RequestModelName: "EXPORT_AUTH_POOL_FIRST", RequestContent: "AUTH_POOL_BODY_1"},
+		{ID: 8702, Time: 8702, RequestModelName: "EXPORT_AUTH_POOL_SECOND", RequestContent: "AUTH_POOL_BODY_2"},
+	}
+	must(db.GetDB().WithContext(ctx).Create(&rows).Error)
+
+	writer, err := db.GetDB().DB()
+	must(err)
+	reader, err := db.GetReadDB().DB()
+	must(err)
+	if reader == writer {
+		t.Fatal("file-backed SQLite needs a distinct reader")
+	}
+	writer.SetMaxOpenConns(1)
+	reader.SetMaxOpenConns(1)
+	observer := &planBBusyObserver{Interface: logger.Discard}
+	db.GetDB().Logger, db.GetReadDB().Logger = observer, observer
+	viewer := RelayLogExportViewer{ActorUserID: admin.ID, IsAdmin: true}
+	var exported bytes.Buffer
+	// Pin the sole writer connection with an uncommitted role change. All
+	// pagination and delivery checks must still use fresh committed reads.
+	// The old GetDB() check cannot borrow the occupied writer connection.
+	must(db.WriteTx(ctx, func(tx *gorm.DB) error {
+		if err := tx.Model(&model.User{}).Where("id = ?", admin.ID).
+			Update("role", model.UserRoleUser).Error; err != nil {
+			return err
+		}
+		return RelayLogStreamExportNDJSON(ctx, &exported, nil, nil, 1, nil, false, viewer)
+	}))
+	lines := strings.Split(strings.TrimSpace(exported.String()), "\n")
+	if len(lines) != 3 || !strings.Contains(exported.String(), "AUTH_POOL_BODY_1") ||
+		!strings.Contains(exported.String(), "AUTH_POOL_BODY_2") {
+		t.Fatalf("authorized two-page export incomplete: %s", exported.String())
+	}
+	// The transaction is now committed. No old snapshot or userCache may
+	// authorize the next delivery, even with the same original viewer.
+	var revoked bytes.Buffer
+	if err := RelayLogStreamExportNDJSON(ctx, &revoked, nil, nil, 1, nil, false, viewer); err == nil || revoked.Len() != 0 {
+		t.Fatalf("committed demotion allowed export: err=%v bytes=%d", err, revoked.Len())
+	}
+	if n := observer.busy.Load(); n != 0 {
+		t.Fatalf("observed %d transient SQLite busy/locked errors", n)
 	}
 }

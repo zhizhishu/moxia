@@ -120,6 +120,10 @@ func LogStreamSSE(c *gin.Context) {
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 
+	if c.Query("view") == "2" {
+		streamScopedLiveView(c, ctx, viewer, filter)
+		return
+	}
 	frames := relay.SubscribeRequestState(ctx)
 	defer relay.UnsubscribeRequestState(frames)
 

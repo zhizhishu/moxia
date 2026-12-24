@@ -2,9 +2,7 @@ package op
 
 import (
 	"errors"
-	"math"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/model"
@@ -43,33 +41,6 @@ func BatchImageBillingMetadata(charge UserBillingCharge, requested float64) map[
 
 func formatBillingAmount(value float64) string {
 	return strconv.FormatFloat(value, 'f', -1, 64)
-}
-
-// batchImageFrozenCharge 从任务行还原冻结的扣费结果。
-// 第二个返回值为 false 表示这行没有冻结信息（加冻结之前的存量行），退款退回旧口径。
-func batchImageFrozenCharge(job *model.BatchImageJob) (UserBillingCharge, bool) {
-	if job == nil || len(job.Metadata) == 0 {
-		return UserBillingCharge{}, false
-	}
-	bucket := strings.TrimSpace(job.Metadata[BatchImageBillingBucketKey])
-	actualRaw := strings.TrimSpace(job.Metadata[BatchImageBillingActualKey])
-	if bucket != UserBillingBucketBalance && bucket != UserBillingBucketMonthly {
-		return UserBillingCharge{}, false
-	}
-	if actualRaw == "" {
-		return UserBillingCharge{}, false
-	}
-	actual, err := strconv.ParseFloat(actualRaw, 64)
-	if err != nil || actual <= 0 || math.IsNaN(actual) || math.IsInf(actual, 0) {
-		return UserBillingCharge{}, false
-	}
-	charge := UserBillingCharge{Amount: actual, Bucket: bucket}
-	if raw := strings.TrimSpace(job.Metadata[BatchImageBillingWindowKey]); raw != "" {
-		if window, err := strconv.ParseInt(raw, 10, 64); err == nil && window > 0 {
-			charge.WindowStart = window
-		}
-	}
-	return charge, true
 }
 
 // userRefundFrozenTx 把退款写回冻结的桶（事务内），返回刷新后的钱列与「是否退回余额」。

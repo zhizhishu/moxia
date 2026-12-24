@@ -229,6 +229,7 @@ func convertResponsesUsage(usage *ResponsesUsage) *model.Usage {
 		CacheCreationInputTokens: usage.CacheCreationInputTokens,
 	}
 
+	result.CompletionTokensReported = usage.OutputZeroReported
 	if usage.InputTokenDetails.CachedTokens > 0 || usage.InputTokenDetails.AudioTokens > 0 {
 		result.PromptTokensDetails = &model.PromptTokensDetails{
 			CachedTokens: usage.InputTokenDetails.CachedTokens,

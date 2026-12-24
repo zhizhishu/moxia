@@ -205,6 +205,7 @@ func convertGeminiToLLMResponse(geminiResp *model.GeminiGenerateContentResponse,
 		// “有 thoughts 明细就说明 completion 含思考”去扣，会把可见输出扣成负数。
 		// 只影响本地解释（探针/落库口径），json:"-" 保证它不上线、不计费。
 		usage.SeparateReasoningTokens = true
+		usage.CompletionTokensReported = geminiResp.UsageMetadata.CandidateCountReported
 		usage.PromptModalityTokenDetails = model.GeminiModalityDetails(geminiResp.UsageMetadata.PromptTokensDetails)
 		usage.CompletionModalityTokenDetails = model.GeminiModalityDetails(geminiResp.UsageMetadata.CandidatesTokensDetails)
 		for _, v := range geminiResp.UsageMetadata.CacheTokensDetails {

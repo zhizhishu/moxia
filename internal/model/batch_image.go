@@ -172,8 +172,8 @@ type BatchImageJob struct {
 	UpdatedAt   int64 `json:"updated_at"`
 	SubmittedAt int64 `json:"submitted_at" gorm:"default:0"`
 	CompletedAt int64 `json:"completed_at" gorm:"default:0"`
-	// SettledAt 非零 = 这一单的钱已经结清（幂等裁判，见 op.BatchImageSettle）。
-	SettledAt int64 `json:"settled_at" gorm:"default:0"`
+	// Historical nonzero timestamps may be claims only; SettlementReceipt proves completion.
+	SettledAt int64 `json:"settled_at" gorm:"column:wallet_settled_at;default:0"`
 
 	// ExpiresAt 之后任务一律不可见（查询 404），推进器也不再动它。
 	ExpiresAt int64 `json:"expires_at" gorm:"index"`
@@ -238,7 +238,16 @@ type BatchImageJob struct {
 
 	// 计费。HoldAmount 是提交时预扣的，ChargedAmount 是结算后实际收的。
 	// 两者都由 op.BatchImageSettle 在 SettledAt 那一跳里定死。
-	HoldAmount float64 `json:"hold_amount" gorm:"default:0"`
+	HoldAmount float64 `json:"hold_amount" gorm:"column:wallet_hold;default:0"`
+	// Physical pre-048 columns: protected rows use (0,-1) so neither
+	// legacy claim predicate can win, including a direct claim by primary key.
+	OldHold  float64 `json:"-" gorm:"column:hold_amount;default:0"`
+	OldClaim int64   `json:"-" gorm:"column:settled_at;default:0"`
+	// DBA-attested, independent audit record. NULL prior paid is unknown,
+	// never assumed zero. No public submission or metadata setter writes these.
+	LegacyEvidence *string  `json:"-" gorm:"size:160;uniqueIndex:ux_batch_legacy_evidence"`
+	LegacyDebit    *float64 `json:"-" gorm:"type:double precision"`
+	LegacyPaid     *float64 `json:"-" gorm:"type:double precision"`
 	// NULL charge/settlement IDs distinguish historical rows without rewriting them.
 	QuotedHold        float64 `json:"-" gorm:"type:double precision;default:0"`
 	ActualDebit       float64 `json:"-" gorm:"type:double precision;default:0"`

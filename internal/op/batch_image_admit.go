@@ -102,6 +102,8 @@ func batchImageCreateFunded(ctx context.Context, job *model.BatchImageJob, items
 	err := write(ctx, func(tx *gorm.DB) error {
 		committed = model.BatchImageJob{}
 		row := *job
+		row.OldHold, row.OldClaim = 0, -1
+		row.LegacyEvidence, row.LegacyDebit, row.LegacyPaid = nil, nil, nil
 		row.ActualDebit, row.RefundedAmount, row.ChargedAmount = 0, 0, 0
 		row.BillingBucket, row.BillingWindowEnd = "", 0
 		policy, err := lockedBatchPolicy(tx, row.OwnerUserID)

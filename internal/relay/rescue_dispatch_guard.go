@@ -1,12 +1,18 @@
 package relay
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 const dispatchGuardKey = "moxia.internal.relay.dispatch-guard"
@@ -15,8 +21,6 @@ type rescueDispatchGuard struct {
 	scope op.RescueDispatchScope
 	mu    sync.Mutex
 
-	attempts int
-	first    bool
 	fallback bool
 	denied   bool
 	cancel   context.CancelFunc
@@ -26,15 +30,20 @@ func (h *relayHandlerPhases) installDispatchGuard() {
 	if h.internalTestChannel != nil {
 		return // Only the in-process channel test can provide this object.
 	}
+	if scope := originalDispatchScope(h.c, h.apiKeyID, h.userID, h.requestModel, h.originRoute, h.anthropicAliases); scope != nil {
+		h.c.Set(dispatchGuardKey, &rescueDispatchGuard{scope: *scope})
+	}
+}
+
+func originalDispatchScope(c *gin.Context, keyID, userID int, requestModel string, origin routeGroupResult, aliases []string) *op.RescueDispatchScope {
 	// Identity-less in-process invocations have no external API principal. The
 	// public route always runs APIKeyAuth, which sets both IDs and request_type.
-	if h.apiKeyID == 0 && h.userID == 0 && h.c.GetString("request_type") == "" {
-		return
+	if keyID == 0 && userID == 0 && c.GetString("request_type") == "" {
+		return nil
 	}
-	origin := h.originRoute
 	s := op.RescueDispatchScope{
-		KeyID: h.apiKeyID, UserID: h.userID, RequestModel: h.requestModel,
-		RouteModel: origin.Group.Name, Aliases: append([]string(nil), h.anthropicAliases...),
+		KeyID: keyID, UserID: userID, RequestModel: requestModel,
+		RouteModel: origin.Group.Name, Aliases: append([]string(nil), aliases...),
 		Explicit: origin.PlanMembersOnly, PlanRoute: origin.AccessRouteUsed,
 	}
 	if origin.AccessPlan != nil {
@@ -46,20 +55,20 @@ func (h *relayHandlerPhases) installDispatchGuard() {
 		s.RouteModel = rule.RequestModel
 	}
 	if s.RouteModel == "" {
-		s.RouteModel = h.requestModel
+		s.RouteModel = requestModel
 	}
 	if origin.AccessRouteUsed {
 		s.OriginalTargets = append(s.OriginalTargets, origin.Group.Items...)
 	}
 	s.FreezeOwnerSource()
-	if v, ok := h.c.Get("user"); ok {
+	if v, ok := c.Get("user"); ok {
 		// The authenticated owner snapshot predates route selection. If the
 		// master was removed between those reads, it cannot become site-default.
 		if owner, ok := v.(dbmodel.User); ok && owner.ID == s.UserID && s.PlanID != 0 && owner.DefaultAccessPlanID == s.PlanID {
 			s.OwnerMaster = true
 		}
 	}
-	h.c.Set(dispatchGuardKey, &rescueDispatchGuard{scope: s})
+	return &s
 }
 
 func dispatchGuard(c *gin.Context) *rescueDispatchGuard {
@@ -71,8 +80,7 @@ func dispatchGuard(c *gin.Context) *rescueDispatchGuard {
 	return g
 }
 
-// Called before the candidate gets a gate ticket, not after an actual send:
-// requeue after a gate-only first sweep is a genuine redispatch.
+// Bind the controlled attempt; even its first serial send may follow a blocking audit.
 func (h *relayHandlerPhases) bindDispatchAttempt(cancel context.CancelFunc) {
 	g := dispatchGuard(h.c)
 	if g == nil {
@@ -80,9 +88,6 @@ func (h *relayHandlerPhases) bindDispatchAttempt(cancel context.CancelFunc) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.attempts++
-	g.first = g.attempts == 1 && h.iter.Index() == 0 && !h.gateRequeued && !h.triedReturnGroup &&
-		!h.rescueDispatchPending && !h.operatorRescueRequested && h.req.interventionKeyID == 0
 	g.fallback = !h.originRoute.PlanMembersOnly && !h.group.PlanRoute &&
 		(h.triedReturnGroup || (!h.originRoute.AccessRouteUsed && h.originRoute.AccessRouteRule != nil))
 	g.cancel = cancel
@@ -91,8 +96,7 @@ func (h *relayHandlerPhases) bindDispatchAttempt(cancel context.CancelFunc) {
 // Racer-local requests share the guard via their server-created gin context. A
 // refusal cancels THIS controlled attempt (including sibling hedges), not the
 // client context used for the unified terminal response.
-func (ra *relayAttempt) authorizeDispatch(ctx context.Context) error {
-	g := dispatchGuard(relayAttemptGin(ra))
+func (g *rescueDispatchGuard) authorizeDispatch(ctx context.Context, ra *relayAttempt, wire string) error {
 	if g == nil {
 		return nil
 	}
@@ -104,16 +108,8 @@ func (ra *relayAttempt) authorizeDispatch(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	first := g.first
-	g.first = false
-	// Only the immediate initial serial send may reuse entrance authorization.
-	// Every hedge (including wave one), adapter retry, gate requeue, manual switch
-	// and subsequent serial send checks its own actual channel/model.
-	if first && ra.channel != nil && !ra.channel.RaceMode {
-		return nil
-	}
-	if ra.channel != nil && ra.channel.ID > 0 {
-		if err := g.scope.CheckPreparedDispatch(ctx, ra.channel.ID, ra.resolveRuntimeModel(), g.fallback, ra.usedKey); err == nil {
+	if ra.channel != nil && ra.channel.ID > 0 && wire != "" && g.originallyAllowed(ra.channel.ID, wire) {
+		if err := g.scope.CheckPreparedDispatch(ctx, ra.channel.ID, wire, g.fallback, ra.usedKey); err == nil {
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
@@ -125,6 +121,112 @@ func (ra *relayAttempt) authorizeDispatch(ctx context.Context) error {
 		g.cancel()
 	}
 	return errRescuePlanRevoked
+}
+
+// Preserve the original plan intersection when a channel override changes its
+// target. A spill to a new channel still needs the existing pool check in op.
+func (g *rescueDispatchGuard) originallyAllowed(channelID int, wire string) bool {
+	if !g.scope.PlanRoute {
+		return true
+	}
+	originalChannel := false
+	for _, target := range g.scope.OriginalTargets {
+		if target.ChannelID == channelID {
+			originalChannel = true
+			if strings.EqualFold(dbmodel.CleanOneMillionCapabilityModelName(target.ModelName), dbmodel.CleanOneMillionCapabilityModelName(wire)) {
+				return true
+			}
+		}
+	}
+	return g.fallback && !originalChannel
+}
+
+// All serializers and body overrides have finished. Read the target using
+// the protocol actually being sent, without consuming or logging the payload.
+func (ra *relayAttempt) authorizePreparedRequest(req *http.Request) error {
+	g := dispatchGuard(relayAttemptGin(ra))
+	if g == nil {
+		return nil
+	}
+	wire := ""
+	if ra.channel != nil && ra.channel.Type == outbound.OutboundTypeGemini && !ra.embeddingRequest() {
+		wire = geminiDispatchModel(req, ra.resolveRuntimeModel())
+	} else {
+		// Snapshot Body itself and send those exact bytes, not a possibly
+		// stale GetBody replay closure from an earlier serialization pass.
+		if body, err := snapshotOutboundRequestBody(req); err == nil {
+			wire = jsonDispatchModel(bytes.NewReader(body))
+		}
+	}
+	return g.authorizeDispatch(req.Context(), ra, wire)
+}
+
+// The Gemini adapters send /v1beta/<resource>:<method>. Only the choice
+// between bare and qualified spelling comes from routing, never the target.
+func geminiDispatchModel(req *http.Request, routed string) string {
+	if req.URL == nil {
+		return ""
+	}
+	path := req.URL.Path
+	i := strings.LastIndex(path, "/v1beta/")
+	if i < 0 {
+		return ""
+	}
+	resource, method, ok := strings.Cut(path[i+len("/v1beta/"):], ":")
+	if !ok || (method != "generateContent" && method != "streamGenerateContent" && method != "predict") {
+		return ""
+	}
+	for _, segment := range strings.Split(resource, "/") {
+		if segment == "" || segment == "." || segment == ".." || strings.TrimSpace(segment) != segment {
+			return ""
+		}
+	}
+	if !strings.Contains(routed, "/") {
+		name, found := strings.CutPrefix(resource, "models/")
+		if !found || strings.Contains(name, "/") {
+			return ""
+		}
+		return name
+	}
+	return resource
+}
+
+type dispatchSkipValue struct{}
+
+func (*dispatchSkipValue) UnmarshalJSON([]byte) error { return nil }
+
+// Treat absent, duplicate or non-string model fields as indeterminate. Skip
+// unrelated values without materializing message histories or images as maps.
+func jsonDispatchModel(body io.Reader) string {
+	dec := json.NewDecoder(body)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return ""
+	}
+	var name string
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		field, ok := key.(string)
+		if !ok {
+			return ""
+		}
+		if strings.EqualFold(field, "model") {
+			if field != "model" || name != "" || dec.Decode(&name) != nil || name == "" || name != strings.TrimSpace(name) {
+				return ""
+			}
+		} else if dec.Decode(&dispatchSkipValue{}) != nil {
+			return ""
+		}
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return ""
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return ""
+	}
+	return name
 }
 
 func (h *relayHandlerPhases) stopDeniedDispatch(result attemptResult) bool {

@@ -127,6 +127,9 @@ func parseMultipartModelAndStream(bc *bodycache.BodyCache, boundary string) (mod
 
 		switch name {
 		case "model":
+			if part.FileName() != "" {
+				return "", false, errors.New("model must be a text field, not a file")
+			}
 			b, _ := io.ReadAll(io.LimitReader(part, 1024))
 			modelName = strings.TrimSpace(string(b))
 		case "stream":
@@ -298,7 +301,11 @@ func imagesAttempt(
 	// 在此封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径：上游 4xx/5xx/超时都算一次）；
 	// 上面（含 ChannelHttpClient）任一失败时票仍未封口，调用方的 Release 会退还预占。
 	// 响应体由下面的 defer respUp.Body.Close() 关闭，并发位在本次尝试返回（流已读完）后归还。
-	sealGateAdmissionBeforeSend(gateTicket, req)
+	finish, err := beginStandaloneSend(req, channel.ID, actualModel, gateTicket)
+	if err != nil {
+		return 0, false, nil, "", err
+	}
+	defer finish()
 	debugCall := debugBegin(req)
 	respUp, err := httpClient.Do(req)
 	debugCall.end(req, respUp, err)

@@ -193,7 +193,7 @@ func sealGateAdmissionBeforeSend(ticket *balancer.GateAdmission, req *http.Reque
 func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 	req, httpClient, err := prepareOutboundHTTPClient(req, ra.channel, ra.outboundTLSFace())
 	if err != nil {
-		log.Warnf("failed to get http client: %v", err)
+		ra.warnTransportFailure(log.Warnf, "failed to get http client", err)
 		return nil, err
 	}
 	// 字节出门口：URL/body/头部与 HTTP client 都已构造成功，下面两条分支只会走到真实 Do。
@@ -206,7 +206,7 @@ func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
-	if err := ra.authorizeDispatch(req.Context()); err != nil {
+	if err := ra.authorizePreparedRequest(req); err != nil {
 		return nil, err
 	}
 	if req.Context().Err() == nil {
@@ -255,7 +255,7 @@ func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 
 	response, err := ra.dispatchUpstream(httpClient, req)
 	if err != nil {
-		log.Warnf("failed to send request: %v", err.Error())
+		ra.warnTransportFailure(log.Warnf, "failed to send request", err)
 		return nil, err
 	}
 	if response == nil || response.Body == nil {

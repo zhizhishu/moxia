@@ -22,7 +22,7 @@ func batchConfirmWallet(ctx context.Context, candidate model.BatchImageJob, sett
 	q := conn.Where("id = ? AND batch_id = ? AND owner_user_id = ? AND owner_token_id = ?",
 		candidate.ID, candidate.BatchID, candidate.OwnerUserID, candidate.OwnerTokenID)
 	if settle {
-		q = q.Where("settlement_receipt = ? AND settled_at > 0", batchActionID(candidate.BatchID, "settle"))
+		q = q.Where("settlement_receipt = ? AND wallet_settled_at > 0", batchActionID(candidate.BatchID, "settle"))
 	} else {
 		q = q.Where("charge_receipt = ? AND request_hash = ?", batchActionID(candidate.BatchID, "charge"), candidate.RequestHash)
 	}

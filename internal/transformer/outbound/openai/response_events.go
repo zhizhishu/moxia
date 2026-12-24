@@ -82,6 +82,7 @@ type ResponsesUsage struct {
 		RejectedPredictionTokens int64 `json:"rejected_prediction_tokens,omitempty"`
 	} `json:"output_tokens_details"`
 	ReasoningTokensPresent   bool  `json:"-"`
+	OutputZeroReported       bool  `json:"-"`
 	TotalTokens              int64 `json:"total_tokens"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens     int64 `json:"cache_read_input_tokens,omitempty"`
@@ -194,6 +195,7 @@ func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 		OutputDetails            *model.CompletionTokensDetails `json:"output_tokens_details"`
 		PromptTokens             *int64                         `json:"prompt_tokens"`
 		CompletionTokens         *int64                         `json:"completion_tokens"`
+		OutputTokens             *int64                         `json:"output_tokens"`
 		PromptTokensDetails      *tokenDetails                  `json:"prompt_tokens_details"`
 		CompletionTokensDetails  *outputTokenDetails            `json:"completion_tokens_details"`
 		CachedTokens             *int64                         `json:"cached_tokens"`
@@ -206,6 +208,11 @@ func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 	}
 
 	*u = ResponsesUsage(aux.responsesUsageAlias)
+	if aux.OutputTokens != nil {
+		u.OutputTokens = *aux.OutputTokens
+	}
+	u.OutputZeroReported = (aux.OutputTokens != nil && *aux.OutputTokens == 0) ||
+		(aux.CompletionTokens != nil && *aux.CompletionTokens == 0)
 	if d := aux.OutputDetails; d != nil {
 		u.OutputTokenDetails.ReasoningTokens = d.ReasoningTokens
 		u.OutputTokenDetails.AudioTokens = d.AudioTokens

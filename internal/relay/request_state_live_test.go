@@ -345,7 +345,7 @@ func TestLiveProgressIsCoalescedWithinOneSecond(t *testing.T) {
 
 	withLiveProgressInterval(t, time.Hour)
 	for i := 0; i < 50; i++ {
-		state.observeDeliveredStreamChunk(liveTextChunk("abcdefg"))
+		state.observeDeliveredStreamChunk(liveTextChunk("abcdefgh"))
 	}
 	// 第一个增量立即发一帧（2 token），之后 49 次增量都被窗口吃掉，不允许各自成帧。
 	progressFrame := waitFrame(t, updates)
@@ -356,7 +356,7 @@ func TestLiveProgressIsCoalescedWithinOneSecond(t *testing.T) {
 
 	// 窗口一过，下一帧带的是**累计**值（第 51 个 chunk 之后：51 × 2 = 102 token）。
 	withLiveProgressInterval(t, 0)
-	state.observeDeliveredStreamChunk(liveTextChunk("abcdefg"))
+	state.observeDeliveredStreamChunk(liveTextChunk("abcdefgh"))
 	next := waitFrame(t, updates)
 	if next.OutputTokens != 102 {
 		t.Fatalf("coalesced tokens = %d, want 102 (51 x 2)", next.OutputTokens)

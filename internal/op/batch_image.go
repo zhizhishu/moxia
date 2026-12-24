@@ -71,6 +71,7 @@ func BatchImageCreate(ctx context.Context, job *model.BatchImageJob) error {
 		job.CreatedAt = now
 	}
 	job.UpdatedAt = now
+	job.OldHold, job.OldClaim = 0, -1
 	return db.GetDB().WithContext(ctx).Create(job).Error
 }
 
@@ -483,7 +484,7 @@ func BatchImageDeleteRecord(ctx context.Context, id int64, batchID string) (bool
 	deleted := false
 	err := db.WriteTx(ctx, func(tx *gorm.DB) error {
 		deleted = false
-		res := tx.Where("id = ? AND batch_id = ? AND settled_at > 0 AND COALESCE(refund_owed_amount, 0) = 0", id, batchID).Delete(&model.BatchImageJob{})
+		res := tx.Where("id = ? AND batch_id = ? AND settlement_receipt IS NOT NULL AND wallet_settled_at > 0 AND COALESCE(refund_owed_amount, 0) = 0", id, batchID).Delete(&model.BatchImageJob{})
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
@@ -562,7 +563,7 @@ func BatchImageListUnsettledTerminal(ctx context.Context, limit int) ([]model.Ba
 	}
 	var jobs []model.BatchImageJob
 	err := db.GetDB().WithContext(ctx).
-		Where("status IN ? AND settled_at = 0", batchTerminalStatuses).
+		Where("status IN ?", batchTerminalStatuses).Where(batchSettlementReady).
 		Order("updated_at ASC").
 		Limit(limit).
 		Find(&jobs).Error

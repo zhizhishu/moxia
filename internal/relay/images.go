@@ -108,6 +108,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		return
 	}
 
+	scope := originalDispatchScope(c, apiKeyID, userID, requestModel, routeResult, nil)
 	// 风控审查（next-1129b）：OpenAI Images 是主链之外的独立转发入口，全局/指定渠道
 	// 范围必须同样覆盖。候选确定后读一次设置并绑上这次请求的方案（bindPlan，不二次选档）。
 	auditPlan := loadRequestAuditPlan(ctx, apiKeyID).bindPlan(c, routeResult.AccessPlan)
@@ -296,8 +297,7 @@ runIterator:
 				fwdErr     error
 			)
 			func() {
-				finishRuntimeAttempt := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
-				defer finishRuntimeAttempt()
+				ctx := standaloneAttemptContext(ctx, c, scope, usedKey, group.PlanRoute, triedReturnGroup, iter.Index() != 0 || keyIndex != 0 || gateRequeued || firstTokenRetried)
 				// 成败或 panic 都归还并发位；发送前失败还会退回未封口的 RPM/TPM 预占。
 				if releaseGate != nil {
 					defer releaseGate.Release()
@@ -352,7 +352,12 @@ runIterator:
 				return
 			}
 
-			// ====== 失败 ======
+			if errors.Is(fwdErr, errRescuePlanRevoked) {
+				span.End(model.AttemptSkipped, 0, errRescuePlanRevoked.strategy)
+				state.lastErr = writeStandaloneDenial(c, requestModel)
+				metrics.Save(ctx, false, state.lastErr, append(allAttempts, iter.Attempts()...))
+				return
+			}
 			recordStatusCode := attemptStatusCode(statusCode, fwdErr)
 			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
 			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
@@ -367,11 +372,7 @@ runIterator:
 			// 白名单收窄（客户端中断、确定性 4xx、半截流不过账），额外放行运维自定义规则。
 			// 「慢≠坏」：首字超时判定 CountFailure=false，慢渠道不再被图片请求拉进熔断。
 			//
-			// 口径边界（别读成「与主链一字不差」）：这里只消费裁判的 CountFailure / ShouldRetry /
-			// RuleID。applyErrorDecisionEffects 的强处置（EffectDisableKey 硬停 Key、
-			// EffectDisableChannel 停渠道）与 channel.DisableCircuitBreaker 这个按渠道的豁免
-			// 在图片链**没有**接上——今天仍是 base 的行为。要接属于产品取舍（一次图片错误
-			// 就硬停渠道/Key 的影响面），不在这一包里顺手改。
+			// 图片只消费裁判分类与重试建议；这里不对 Key 或渠道实施硬停用。
 			breakerCounted := decision.Category != errorjudge.CategoryContentPolicy && decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
 			if !channel.DisableCircuitBreaker && breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)

@@ -10,6 +10,7 @@ export type AttemptStatus = 'success' | 'failed' | 'circuit_break' | 'skipped' |
  */
 export interface RequestState {
     id: number;
+    row_version?: number;
     // 公开 request id = 本请求持久日志 ID 的字符串形式（与 id 这个进程内控制键刻意分开）：
     // 用户拿 wire/历史里的 request id 能把它对回实时行。未分配到持久 ID 时不下发。
     request_id?: string;
@@ -49,6 +50,7 @@ export interface RequestState {
     output_token_source?: 'estimated' | 'upstream_partial';
     // 首个真实业务输出相对开始时刻的毫秒数；心跳不算首字。
     first_output_ms?: number;
+    first_output_known?: boolean;
     // 真实进入的救援派发轮数（管理员视图；普通用户收不到）。
     rescue_rounds?: number;
     attempts?: {

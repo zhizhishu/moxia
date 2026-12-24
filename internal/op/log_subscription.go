@@ -119,16 +119,19 @@ func RelayLogStreamTokenConsume(token string, maxAge time.Duration) (relayLogStr
 //
 // 【为什么不读 userCache】缓存只在本进程的写路径上刷新：多副本部署时别的实例把
 // 管理员降级/停用，本进程的缓存不会变。实时连接一开可能几小时，撤权必须落到权威行。
-// 【成本】一条主键查询；SSE 写循环使用带短期限的请求上下文，对每次交付重新核权。
+// 【成本】一条主键查询；SSE 与导出在每次交付前重新核权。SQLite 的独立读池连接
+// 同一个主库文件（不是副本），避免这些查询挤占写池或在新写连接初始化时与写操作争锁。
+// 每次核权都是独立查询，不复用导出页的旧事务快照。
 func RelayLogStreamViewerState(ctx context.Context, userID int) (isAdmin bool, active bool, err error) {
-	if userID <= 0 || db.GetDB() == nil {
+	read := db.GetReadDB()
+	if userID <= 0 || read == nil {
 		return false, false, fmt.Errorf("invalid user id: %d", userID)
 	}
 	var row struct {
 		Role   model.UserRole
 		Status model.UserStatus
 	}
-	if err := db.GetDB().WithContext(ctx).Model(&model.User{}).
+	if err := read.WithContext(ctx).Model(&model.User{}).
 		Select("role", "status").Where("id = ?", userID).Take(&row).Error; err != nil {
 		return false, false, err
 	}

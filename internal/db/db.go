@@ -170,6 +170,9 @@ func InitDB(dbType, dsn string, debug bool) error {
 	if err := migrate.AfterAutoMigrate(db); err != nil {
 		return err
 	}
+	if err := migrate.EnsureBatchWalletFence(db); err != nil {
+		return err
+	}
 	if dbType == "sqlite" {
 		if err := attachSQLiteReadPool(dsn, &gormConfig); err != nil {
 			return err

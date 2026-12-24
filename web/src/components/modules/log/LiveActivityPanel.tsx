@@ -11,6 +11,7 @@
 // 嵌入形态（!fullPage）保留原契约：可折叠、max-h 高限、无内容整块返回 null；视觉上与新暖石托盘共用一份。
 
 import { renderLiveStateRow } from './live-state-row';
+import { FinishedLiveList } from './live-finished-list';
 import { renderLiveFinishedRow } from './live-finished-row';
 import { partitionLiveStates, isFinishedState } from '../../../api/endpoints/log/hooks/request-state-feed';
 import { renderLiveInterventionRow, type InterventionCandidate, type InterventionDraft } from './live-intervention-row';
@@ -281,7 +282,10 @@ export function LiveActivityPanel({
                 <span className="shrink-0">{t('finishedTitle')}</span>
                 <span className="shrink-0 tabular-nums">{t('finishedCount', { count: finishedStates.length })}</span>
             </div>
-            {finishedStates.map((state) => renderLiveFinishedRow(state, { isAdmin, t }))}
+            {finishedStates.length > LIVE_VIRTUAL_THRESHOLD ? (
+                <FinishedLiveList states={finishedStates} viewport={scrollElement} embedded={scrollParentRef}
+                    renderRow={state => renderLiveFinishedRow(state, { isAdmin, t })} />
+            ) : finishedStates.map((state) => renderLiveFinishedRow(state, { isAdmin, t }))}
         </div>
     ) : null;
 

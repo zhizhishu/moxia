@@ -18,6 +18,7 @@ var (
 	maxFinishedTerminalStates = 4096   // 硬上限：保留期内也不想留无限条终态摘要
 	liveFinishedRetentionSec  atomic.Int64
 	liveSweepTimer            *time.Timer
+	nextFinishedExpiry        time.Time
 	// nowForLiveState 是实时状态的时钟入口：测试替换它来验证「按服务端完成时间过期」，
 	// 生产就是 time.Now（不需要假时钟线程、也不给热路径多一层间接调用成本）。
 	nowForLiveState = time.Now
@@ -51,11 +52,25 @@ func markFinishedLocked(state *RequestState, now time.Time) {
 // enqueueFinishedLocked 登记一条终态并按「完成时间 + 保留期」清扫（调用前必须持有 stateMu）。
 func enqueueFinishedLocked(state *RequestState) {
 	finishedQueue = append(finishedQueue, state.ID)
+	if state.ExpiresAt != nil && (nextFinishedExpiry.IsZero() || state.ExpiresAt.Before(nextFinishedExpiry)) {
+		nextFinishedExpiry = *state.ExpiresAt
+	}
 	// 统一走 nowForLiveState：完成时刻与过期判定必须是同一只时钟（测试注入假钟时不打架）。
 	pruneFinishedStatesLocked(nowForLiveState())
 	if overflow := len(finishedQueue) - maxFinishedTerminalStates; overflow > 0 {
 		// 容量先到：淘汰最旧的终态（它们本来就是最早过期的），并如实留下容量上限语义。
 		for _, id := range finishedQueue[:overflow] {
+			if old := stateRequests[id]; old != nil {
+				for sub := range stateWatchers {
+					if sub.allow != nil && sub.allow(old) {
+						sub.enqueueLocked(&RequestState{
+							ID: id, RowVersion: old.RowVersion + 1, removed: true,
+							UserID: old.UserID, APIKeyID: old.APIKeyID, Endpoint: old.Endpoint, Model: old.Model,
+							Status: old.Status, FinishedAt: old.FinishedAt,
+						})
+					}
+				}
+			}
 			delete(stateRequests, id)
 		}
 		finishedQueue = finishedQueue[overflow:]
@@ -63,28 +78,26 @@ func enqueueFinishedLocked(state *RequestState) {
 	scheduleFinishedSweepLocked()
 }
 
-// pruneFinishedStatesLocked 从队首淘汰已过保留期的终态（调用前必须持有 stateMu）。
-//
-// 队列按完成时间单调追加，所以队首只要还有未过期的就可以停。已被硬性上限删掉的 ID
-// 在队列里是 nil，直接跳过。
+// Freeze the retention of each row at completion. New shorter TTLs may expire
+// before older rows: scan only once the earliest deadline has arrived.
 func pruneFinishedStatesLocked(now time.Time) {
-	retention := finishedStateRetention()
-	cut := 0
-	for cut < len(finishedQueue) {
-		state := stateRequests[finishedQueue[cut]]
-		if state == nil || state.FinishedAt == nil {
-			cut++
+	if !nextFinishedExpiry.IsZero() && now.Before(nextFinishedExpiry) {
+		return
+	}
+	nextFinishedExpiry = time.Time{}
+	kept := finishedQueue[:0]
+	for _, id := range finishedQueue {
+		state := stateRequests[id]
+		if state == nil || state.ExpiresAt == nil || !now.Before(*state.ExpiresAt) {
+			delete(stateRequests, id)
 			continue
 		}
-		if now.Sub(*state.FinishedAt) < retention {
-			break
+		kept = append(kept, id)
+		if nextFinishedExpiry.IsZero() || state.ExpiresAt.Before(nextFinishedExpiry) {
+			nextFinishedExpiry = *state.ExpiresAt
 		}
-		delete(stateRequests, finishedQueue[cut])
-		cut++
 	}
-	if cut > 0 {
-		finishedQueue = finishedQueue[cut:]
-	}
+	finishedQueue = kept
 }
 
 // scheduleFinishedSweepLocked 在「还有终态在环里」时挂一只共享清扫定时器（调用前必须持有 stateMu）。
@@ -113,6 +126,7 @@ func scheduleFinishedSweepLocked() {
 
 // stopFinishedSweepLocked 停掉清扫定时器（调用前必须持有 stateMu；测试重置与进程收尾用）。
 func stopFinishedSweepLocked() {
+	nextFinishedExpiry = time.Time{}
 	if liveSweepTimer != nil {
 		liveSweepTimer.Stop()
 		liveSweepTimer = nil

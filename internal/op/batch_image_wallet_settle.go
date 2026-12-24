@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/db"
@@ -18,6 +19,9 @@ var batchTerminalStatuses = []string{
 	model.BatchImageJobStatusCompleted, model.BatchImageJobStatusFailed,
 	model.BatchImageJobStatusCancelled, model.BatchImageJobStatusOutputDeleted,
 }
+
+// A legacy claim timestamp proves neither a debit nor a completed refund.
+const batchSettlementReady = "settled_at = -1 AND settlement_receipt IS NULL AND (charge_receipt IS NOT NULL OR (TRIM(legacy_evidence) <> '' AND legacy_debit IS NOT NULL AND legacy_paid IS NOT NULL))"
 
 // The caller supplies identity, never price, counts, role, wallet or status.
 // A single conditional write chooses the terminal winner. Its marker rolls
@@ -50,8 +54,8 @@ func batchImageSettleBilling(ctx context.Context, jobID int64, userID int, write
 			return err
 		}
 		now := time.Now()
-		res := tx.Model(&model.BatchImageJob{}).Where("id = ? AND status IN ? AND settled_at = 0", jobID, batchTerminalStatuses).
-			Updates(map[string]any{"settled_at": now.Unix(), "updated_at": now.Unix()})
+		res := tx.Model(&model.BatchImageJob{}).Where("id = ? AND status IN ?", jobID, batchTerminalStatuses).Where(batchSettlementReady).
+			Updates(map[string]any{"wallet_settled_at": now.Unix(), "updated_at": now.Unix(), "settlement_receipt": fmt.Sprintf("claim:%d", jobID)})
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
@@ -68,7 +72,7 @@ func batchImageSettleBilling(ctx context.Context, jobID int64, userID int, write
 			return found
 		}
 		hasQuota := found == nil
-		if hasQuota && (quota.UserID != userID || quota.SourceKind != "batch" || quota.SettledAt != 0) {
+		if hasQuota && (quota.UserID != userID || quota.SourceKind != "batch" || (job.ChargeReceipt != nil && quota.SettledAt != 0)) {
 			return fmt.Errorf("mismatched batch quota receipt")
 		}
 		success, failed, cancelled, err := batchItemCountsTx(tx, job.BatchID)
@@ -79,7 +83,10 @@ func batchImageSettleBilling(ctx context.Context, jobID int64, userID int, write
 		if err != nil {
 			return err
 		}
-		hold, frozen, known := settlementHold(job, quota, hasQuota)
+		hold, frozen, prior, err := settlementHold(job)
+		if err != nil {
+			return err
+		}
 		target := math.Min(hold, job.UnitPriceSnapshot*float64(units))
 		if !userQuotaValidCost(hold) || !userQuotaValidCost(target) {
 			return fmt.Errorf("invalid batch cost")
@@ -92,20 +99,24 @@ func batchImageSettleBilling(ctx context.Context, jobID int64, userID int, write
 			share := math.Min(job.UnitPriceSnapshot*float64(units)/job.QuotedHold, 1)
 			due = hold * (1 - share)
 		}
-		if due > 0 && userID > 0 {
+		if prior > due {
+			return fmt.Errorf("verified prior refund exceeds batch refund due")
+		}
+		remaining := due - prior
+		if remaining > 0 && userID > 0 {
 			if err := batchWalletReady(userID); err != nil {
 				return err
 			}
-			wallet, refunded, err = batchRefundTx(tx, job, due, frozen, known, now)
+			wallet, refunded, err = batchRefundTx(tx, job, remaining, frozen, now)
 			if err != nil {
 				return err
 			}
 		}
 		// gross retained = earned charge + unpaid refund obligation. Never
 		// turn an unrepresentable (or orphaned) refund into revenue/quota.
-		outstanding = due - refunded
+		outstanding = remaining - refunded
 		target = hold - due
-		if hasQuota {
+		if hasQuota && quota.SettledAt == 0 {
 			outcome := "completed"
 			if job.Status == model.BatchImageJobStatusFailed || job.Status == model.BatchImageJobStatusCancelled {
 				outcome = job.Status
@@ -118,7 +129,7 @@ func batchImageSettleBilling(ctx context.Context, jobID int64, userID int, write
 			}
 		}
 		if err := tx.Model(&job).Updates(map[string]any{
-			"settlement_receipt": batchActionID(job.BatchID, "settle"), "refunded_amount": refunded,
+			"settlement_receipt": batchActionID(job.BatchID, "settle"), "refunded_amount": prior + refunded,
 			"charged_amount": target, "refund_owed_amount": outstanding, "success_count": success, "fail_count": failed, "cancelled_count": cancelled,
 		}).Error; err != nil {
 			return err
@@ -143,23 +154,23 @@ func batchImageSettleBilling(ctx context.Context, jobID int64, userID int, write
 	return winner, nil
 }
 
-func settlementHold(job model.BatchImageJob, quota model.UserQuotaReceipt, hasQuota bool) (float64, UserBillingCharge, bool) {
-	if job.ChargeReceipt != nil {
-		return job.ActualDebit, UserBillingCharge{Amount: job.ActualDebit, Bucket: job.BillingBucket, WindowStart: job.BillingWindowEnd}, true
+func settlementHold(job model.BatchImageJob) (float64, UserBillingCharge, float64, error) {
+	debit, prior := job.ActualDebit, 0.0
+	if job.ChargeReceipt == nil {
+		if job.LegacyEvidence == nil || strings.TrimSpace(*job.LegacyEvidence) == "" || job.LegacyDebit == nil || job.LegacyPaid == nil || !userQuotaValidCost(*job.LegacyPaid) {
+			return 0, UserBillingCharge{}, 0, fmt.Errorf("historical wallet audit incomplete")
+		}
+		debit, prior = *job.LegacyDebit, *job.LegacyPaid
 	}
-	hold := maxFloat(job.HoldAmount, 0)
-	if hasQuota {
-		// Before 047, quota jobs copied client metadata verbatim. A matching
-		// billing_* key there is NOT evidence of an original wallet bucket.
-		return math.Min(hold, quota.Cost), UserBillingCharge{}, false
+	frozen := UserBillingCharge{Amount: debit, Bucket: job.BillingBucket, WindowStart: job.BillingWindowEnd}
+	if !userQuotaValidCost(frozen.Amount) || prior > frozen.Amount || (frozen.Amount > 0 &&
+		(frozen.Bucket != UserBillingBucketBalance && (frozen.Bucket != UserBillingBucketMonthly || frozen.WindowStart <= 0))) {
+		return 0, UserBillingCharge{}, 0, fmt.Errorf("invalid verified batch debit")
 	}
-	if frozen, ok := batchImageFrozenCharge(&job); ok {
-		return math.Min(hold, frozen.Amount), frozen, true
-	}
-	return hold, UserBillingCharge{}, false
+	return frozen.Amount, frozen, prior, nil
 }
 
-func batchRefundTx(tx *gorm.DB, job model.BatchImageJob, amount float64, charge UserBillingCharge, known bool, now time.Time) (*model.User, float64, error) {
+func batchRefundTx(tx *gorm.DB, job model.BatchImageJob, amount float64, charge UserBillingCharge, now time.Time) (*model.User, float64, error) {
 	user, err := batchWalletUser(tx, job.OwnerUserID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		log.Warnf("batch %s: refund not paid; owner deleted", job.BatchID)
@@ -170,37 +181,16 @@ func batchRefundTx(tx *gorm.DB, job model.BatchImageJob, amount float64, charge 
 	}
 	liveCard := user.MonthlyExpireAt > now.Unix() && user.MonthlyLimit > 0
 	bucket, reason := UserBillingBucketBalance, UserBillingBucketBalance
-	if known {
-		switch charge.Bucket {
-		case UserBillingBucketMonthly:
-			if liveCard && charge.WindowStart > now.Unix() && user.MonthlyResetAt == charge.WindowStart && user.MonthlyUsed >= amount {
-				bucket, reason = UserBillingBucketMonthly, UserBillingBucketMonthly
-			} else {
-				reason = "monthly_to_balance"
-			}
-		case UserBillingBucketBalance:
-		default:
-			return nil, 0, fmt.Errorf("invalid funded batch wallet bucket")
-		}
-	} else {
-		// Preserve the old no-snapshot contract, without trusting client
-		// metadata or minting more money than the historical hold.
-		if user.IsAdmin() {
-			return nil, 0, nil
-		}
-		if liveCard {
-			next := nextMonthlyReset(now).Unix()
-			if user.MonthlyResetAt <= now.Unix() || user.MonthlyResetAt > next {
-				if err := tx.Model(&user).Updates(map[string]any{"monthly_reset_at": next, "monthly_used": 0}).Error; err != nil {
-					return nil, 0, err
-				}
-				user.MonthlyResetAt, user.MonthlyUsed = next, 0
-			}
-			bucket, reason = UserBillingBucketMonthly, "legacy_monthly"
-			amount = math.Min(amount, user.MonthlyUsed)
+	switch charge.Bucket {
+	case UserBillingBucketMonthly:
+		if liveCard && charge.WindowStart > now.Unix() && user.MonthlyResetAt == charge.WindowStart && user.MonthlyUsed >= amount {
+			bucket, reason = UserBillingBucketMonthly, UserBillingBucketMonthly
 		} else {
-			reason = "legacy_balance"
+			reason = "monthly_to_balance"
 		}
+	case UserBillingBucketBalance:
+	default:
+		return nil, 0, fmt.Errorf("invalid funded batch wallet bucket")
 	}
 	before := batchSpendable(user, bucket)
 	fresh, actual, err := batchMoveWalletTx(tx, user, bucket, amount, false)

@@ -1293,6 +1293,7 @@
       "rescue": "自动救援",
       "retryRound": "第 {count} 轮重试",
       "reconnecting": "重连中",
+      "historyGap": "实时 · 记录有缺口",
       "requesting": "请求中",
       "stop": "终止请求",
       "stopSent": "已发送终止请求",

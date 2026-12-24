@@ -40,6 +40,8 @@ type RawProtocolOptions struct {
 	// PerCallBilling：成功但响应里没有任何 token 用量时，按模型价格行的 per_call
 	// 计一次费（与 /v1/videos、异步图片同一口径）。零值 = 改动前行为。
 	PerCallBilling bool
+	// Set from the original form: absent model parts are never added on the wire.
+	hasMultipartModel bool
 }
 
 func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
@@ -88,7 +90,7 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 			resp.Error(c, http.StatusBadRequest, "invalid multipart boundary")
 			return
 		}
-		m, s, perr := parseMultipartModelAndStreamWithDefault(bc, boundary, options.DefaultModel)
+		m, s, perr := parseMultipartModelAndStreamWithDefault(bc, boundary, options.DefaultModel, &options.hasMultipartModel)
 		if perr != nil {
 			resp.Error(c, http.StatusBadRequest, perr.Error())
 			return
@@ -125,6 +127,7 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 		resp.Error(c, status, message)
 		return
 	}
+	scope := originalDispatchScope(c, apiKeyID, userID, requestModel, routeResult, nil)
 	// 风控审查（next-1129b）：raw 协议是主链之外的独立转发入口（audio / embeddings /
 	// responses-compact / tts 等都在这里），全局/指定渠道范围必须同样覆盖。候选确定后读一次
 	// 设置并绑上这次请求的方案（bindPlan，不二次选档）；真正的判定在每个候选渠道的发包前。
@@ -300,17 +303,20 @@ runIterator:
 				forwardCompactCursor = shouldForwardRawProtocolResponsesCursor(ctx, iter, compactPreviousResponseID, channel.ID, usedKey.ID, clientSession.Source, apiKeyID, userID)
 			}
 			statusCode, written, usage, upstreamCT, upstreamResponseID, fwdErr := func() (int, bool, *imagesUsage, string, string, error) {
-				finishRuntimeAttempt := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
-				defer finishRuntimeAttempt()
-				// 并发位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
-				// 票交给实际发送层（rawProtocolAttemptWithGate）：本地 URL/body/头/HTTP client 构造失败
-				// 时票保持未封口，这个 defer 的 Release 会把 RPM/TPM 预占退还（本地失败零用量）；
-				// 真的派发（含上游 4xx/5xx/超时）才计一次。
+				ctx := standaloneAttemptContext(ctx, c, scope, usedKey, group.PlanRoute, triedReturnGroup, iter.Index() != 0 || keyIndex != 0 || gateRequeued)
+				// The send boundary seals the ticket; earlier failures refund the reservation.
 				if releaseGate != nil {
 					defer releaseGate.Release()
 				}
 				return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, clientSessionKey, forwardCompactCursor, releaseGate)
 			}()
+			if errors.Is(fwdErr, errRescuePlanRevoked) {
+				span.End(model.AttemptSkipped, 0, errRescuePlanRevoked.strategy)
+				denied := writeStandaloneDenial(c, requestModel)
+				metrics.setPublicError(publicFailureStatus, publicFailureCode)
+				metrics.Save(ctx, false, denied, append(allAttempts, iter.Attempts()...))
+				return
+			}
 			usedAt := time.Now().Unix()
 
 			if fwdErr == nil {

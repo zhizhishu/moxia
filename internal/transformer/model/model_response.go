@@ -141,6 +141,9 @@ type Usage struct {
 	PromptTokensDetails     *PromptTokensDetails     `json:"prompt_tokens_details"`
 	CompletionTokensDetails *CompletionTokensDetails `json:"completion_tokens_details"`
 
+	// Distinguish an explicitly reported zero from an absent completion count.
+	CompletionTokensReported bool `json:"-"`
+
 	// Output only. A detailed breakdown of the token count for each modality in the prompt.
 	PromptModalityTokenDetails []ModalityTokenCount `json:"-"`
 	// Output only. A detailed breakdown of the token count for each modality in the candidates.
@@ -173,6 +176,7 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	type usageAlias Usage
 	var aux struct {
 		usageAlias
+		CompletionTokens         *int64                   `json:"completion_tokens"`
 		InputTokens              *int64                   `json:"input_tokens"`
 		OutputTokens             *int64                   `json:"output_tokens"`
 		InputTokensDetails       *PromptTokensDetails     `json:"input_tokens_details"`
@@ -191,6 +195,11 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*u = Usage(aux.usageAlias)
+	u.CompletionTokensReported = (aux.CompletionTokens != nil && *aux.CompletionTokens == 0) ||
+		(aux.OutputTokens != nil && *aux.OutputTokens == 0)
+	if aux.CompletionTokens != nil {
+		u.CompletionTokens = *aux.CompletionTokens
+	}
 
 	if u.PromptTokens == 0 && aux.InputTokens != nil {
 		u.PromptTokens = *aux.InputTokens

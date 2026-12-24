@@ -15,7 +15,8 @@ import (
 
 // dbDumpVersion 3 起备份带方案 / 路由 / 计费 / 绑定九张表（见 model.DBDump）。
 // 3 只加数组、不改旧字段：v1、v2 备份照常导入，旧版本二进制拒收 v3（版本只单向前进）。
-const dbDumpVersion = 4
+// V5 preserves legacy debit/refund evidence; V4 writers must refuse it.
+const dbDumpVersion = 5
 
 func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DBDump, error) {
 	conn := db.GetDB().WithContext(ctx)

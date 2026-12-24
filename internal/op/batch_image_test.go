@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -273,9 +274,17 @@ func TestBatchImageUnsettledPredicateSkipsFullyRefunded(t *testing.T) {
 // map 形式会绕过 serializer 把 Go map 直接塞给驱动。
 func seedBatchImageBillingFreeze(t *testing.T, ctx context.Context, job model.BatchImageJob, hold float64, actual string) {
 	t.Helper()
+	debit, err := strconv.ParseFloat(actual, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := db.GetDB().WithContext(ctx).Model(&model.BatchImageJob{}).Where("id = ?", job.ID).
 		Updates(&model.BatchImageJob{
-			HoldAmount: hold,
+			HoldAmount:     hold,
+			BillingBucket:  UserBillingBucketBalance,
+			LegacyEvidence: new("fixture-audit:" + job.BatchID),
+			LegacyDebit:    &debit,
+			LegacyPaid:     new(float64),
 			Metadata: map[string]string{
 				BatchImageBillingBucketKey: UserBillingBucketBalance,
 				BatchImageBillingActualKey: actual,

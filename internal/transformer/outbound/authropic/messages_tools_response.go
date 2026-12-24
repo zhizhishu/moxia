@@ -334,6 +334,7 @@ func convertAnthropicUsage(usage *anthropicModel.Usage) *model.Usage {
 		AnthropicUsage:           true,
 	}
 
+	result.CompletionTokensReported = usage.OutputZeroReported
 	if usage.CacheReadInputTokens > 0 {
 		result.PromptTokensDetails = &model.PromptTokensDetails{
 			CachedTokens: usage.CacheReadInputTokens,

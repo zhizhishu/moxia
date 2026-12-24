@@ -1076,6 +1076,10 @@ func seedBatchImageJob(t *testing.T, ctx context.Context, unitPrice, hold float6
 		ChannelKeyID:      3,
 		ItemCount:         2,
 		HoldAmount:        hold,
+		BillingBucket:     op.UserBillingBucketBalance,
+		LegacyEvidence:    new("fixture-audit:" + op.BatchImageNewID()),
+		LegacyDebit:       &hold,
+		LegacyPaid:        new(float64),
 		UnitPriceSnapshot: unitPrice,
 		RequestJSON:       `{}`,
 	}

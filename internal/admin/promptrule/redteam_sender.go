@@ -9,6 +9,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/modeltest"
 	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
 )
 
 // One manual paid experiment at a time, shared by v1 and v2.
@@ -31,12 +32,24 @@ func (s *Service) SendRedTeam(ctx context.Context, channel model.Channel, upstre
 	sender.SetSimulatedPlanID(planID)
 	outcome, err := sender.Ask(ctx, ask)
 	for err != nil && modeltest.IsChannelGateBusy(err) {
-		if !modeltest.WaitChannelGateRoom(ctx, channel.ID, channel.RPMLimit, func() bool { return ctx.Err() != nil }) {
+		if !waitForRedTeamGateRoom(ctx, channel) {
 			break
 		}
 		outcome, err = sender.Ask(ctx, ask)
 	}
 	return outcome, err
+}
+
+// A backoff tick is not an admission. While the same gate is still full, keep
+// the observed local 429 instead of starting another relay request that could
+// expire before reaching admission. Ask still acquires the real ticket.
+func waitForRedTeamGateRoom(ctx context.Context, channel model.Channel) bool {
+	for modeltest.WaitChannelGateRoom(ctx, channel.ID, channel.RPMLimit, nil) {
+		if balancer.ChannelGateHasRoom(channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit) {
+			return ctx.Err() == nil
+		}
+	}
+	return false
 }
 
 func redTeamChannelOffersModel(channel model.Channel, name string) bool {

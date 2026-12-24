@@ -279,11 +279,14 @@ func TestPlanBEndToEnd(t *testing.T) {
 	}
 	stopSearch()
 	pool.SetMaxOpenConns(16)
+	busyBeforeExport := observer.busy.Load()
 	var ndjson bytes.Buffer
 	admin := model.User{Username: "plan-b-export-admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
 	must(db.GetDB().WithContext(ctx).Create(&admin).Error)
+	busyBeforeExportRead := observer.busy.Load()
 	viewer := RelayLogExportViewer{ActorUserID: admin.ID, IsAdmin: true}
 	must(RelayLogStreamExportNDJSON(ctx, &ndjson, nil, nil, 7, nil, false, viewer))
+	busyAfterExport := observer.busy.Load()
 	if bytes.Contains(ndjson.Bytes(), []byte(RelayLogBodySentinelPrefix)) {
 		t.Fatal("manifest in NDJSON")
 	}
@@ -341,6 +344,6 @@ func TestPlanBEndToEnd(t *testing.T) {
 		t.Fatal("full retention changed usage or left orphan storage")
 	}
 	if n := observer.busy.Load(); n != 0 {
-		t.Fatalf("observed %d transient SQLite busy/locked errors", n)
+		t.Fatalf("observed %d transient SQLite busy/locked errors (before export fixture=%d, fixture insert=%d, export=%d, after export=%d)", n, busyBeforeExport, busyBeforeExportRead-busyBeforeExport, busyAfterExport-busyBeforeExportRead, n-busyAfterExport)
 	}
 }

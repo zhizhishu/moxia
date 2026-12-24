@@ -124,7 +124,7 @@ export function LiveTab() {
     const tLog = useTranslations('log');
     const tToolbar = useTranslations('toolbar.popover.filter');
     const isAdmin = useAuthStore((state) => state.user?.role === 'admin');
-    const { states: requestStates, isConnected: requestStateConnected } = useRequestStateStream(true);
+    const { states: requestStates, isConnected: requestStateConnected, hasGap } = useRequestStateStream(true);
 
     const [userKeyFilter, setUserKeyFilter] = useState('');
     const [channelFilter, setChannelFilter] = useState('');
@@ -292,7 +292,7 @@ export function LiveTab() {
             {requestStateConnected ? (
                 <>
                     <span aria-hidden className="size-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse" />
-                    <span className="min-w-0 truncate">{tLog('autoRefresh.live')}</span>
+                    <span className="min-w-0 truncate">{hasGap ? tLog('live.historyGap') : tLog('autoRefresh.live')}</span>
                 </>
             ) : (
                 <>

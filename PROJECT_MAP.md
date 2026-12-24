@@ -62,7 +62,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
 - [key](web/src/components/modules/key/index.tsx) (24 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
 - [live-routing](web/src/components/modules/live-routing/index.tsx) (13 files): `routing/index`, `routing/types`, `user`
-- [log](web/src/components/modules/log/index.tsx) (47 files): `apikey`, `intervention`, `log`, `log-severity`,
+- [log](web/src/components/modules/log/index.tsx) (48 files): `apikey`, `intervention`, `log`, `log-severity`,
   `log/hooks/request-state-feed`, `media-task`, `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports
@@ -108,7 +108,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 - [intervention](web/src/api/endpoints/intervention.ts): 1 files, 5 URL patterns; `/api/v1/intervention/list`,
   `/api/v1/intervention/{expr}/abort`
   Static path matches: intervention
-- [log](web/src/api/endpoints/log.ts): 12 files, 12 URL patterns; `/api/v1/log/cleanup`, `/api/v1/log/clear`
+- [log](web/src/api/endpoints/log.ts): 13 files, 11 URL patterns; `/api/v1/log/cleanup`, `/api/v1/log/clear`
   Static path matches: log
 - [log-severity](web/src/api/endpoints/log-severity.ts): 1 files, 0 URL patterns; no URL literals found
 - [mcp](web/src/api/endpoints/mcp.ts): 1 files, 1 URL patterns; `/api/v1/mcp/stats`
@@ -338,9 +338,9 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
   HTTP adapters: log, log_export, log_facets, log_image
 - [migration](internal/admin/migration): `service.go`
   HTTP adapters: migration
-- [promptrule](internal/admin/promptrule): `redteam_config.go`, `redteam_mapping_test.go`, `redteam_policy_preview.go`, `redteam_run.go`,
-  `redteam_sender.go`, `redteam_v2_cases.go`, `redteam_v2_execute.go`, `redteam_v2_reviews.go`, `redteam_v2_runs.go`, `redteam_v2_types.go`,
-  `rules.go`, `service.go`
+- [promptrule](internal/admin/promptrule): `redteam_config.go`, `redteam_gate_wait_test.go`, `redteam_mapping_test.go`,
+  `redteam_policy_preview.go`, `redteam_run.go`, `redteam_sender.go`, `redteam_v2_cases.go`, `redteam_v2_execute.go`,
+  `redteam_v2_reviews.go`, `redteam_v2_runs.go`, `redteam_v2_types.go`, `rules.go`, `service.go`
   HTTP adapters: prompt_rule, redteam_lab, redteam_lab_v2
 - [report](internal/admin/report): `breakdown.go`, `overview.go`, `queries.go`, `usage.go`
   HTTP adapters: stats, usage_report
@@ -352,23 +352,23 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
 - [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
-- [internal/db](internal/db) (96 Go files, including tests): database setup and frozen migration set.
+- [internal/db](internal/db) (98 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (105 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (328 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (329 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (558 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (565 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (9 Go files, including tests): shared cache snapshots and narrow runtime ports.
   Subtrees: `auditconfig/`, `channeltype/`, `decisionbase/`
-- [internal/transformer](internal/transformer) (238 Go files, including tests): inbound/unified model/outbound protocol conversion.
+- [internal/transformer](internal/transformer) (242 Go files, including tests): inbound/unified model/outbound protocol conversion.
   Subtrees: `inbound/`, `model/`, `outbound/`
-- [internal/utils](internal/utils) (32 Go files, including tests): shared utility packages.
+- [internal/utils](internal/utils) (33 Go files, including tests): shared utility packages.
   Subtrees: `cache/`, `diff/`, `diskspace/`, `imageprobe/`, `log/`, `mime/`, `safe/`, `shutdown/`, `snowflake/`, `tokenizer/`, `xredact/`,
   `xsse/`, `xstrings/`, `xurl/`
 

@@ -1293,6 +1293,7 @@
       "rescue": "Automatic rescue",
       "retryRound": "Retry {count}",
       "reconnecting": "Reconnecting",
+      "historyGap": "Live · history gap",
       "requesting": "Requesting",
       "stop": "Stop request",
       "stopSent": "Stop requested",

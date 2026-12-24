@@ -39,6 +39,7 @@ type StateFrame struct {
 }
 
 type stateSubscription struct {
+	allow   func(*RequestState) bool
 	out     chan StateFrame
 	wake    chan struct{}
 	done    chan struct{}
@@ -77,6 +78,7 @@ func buildStateSnapshot(state *RequestState) *RequestState {
 		snapshot.OutputTokens = sample.Tokens
 		snapshot.OutputTokenSource = sample.Source
 		snapshot.FirstOutputMs = sample.FirstMs
+		snapshot.FirstOutputKnown = sample.FirstKnown
 	}
 	return &snapshot
 }
@@ -98,6 +100,10 @@ func liveStateFrameBytes(state *RequestState) int {
 
 // publishStateLocked 向所有 SSE/快照订阅者投递一帧（调用前必须已持有 stateMu）。
 func publishStateLocked(state *RequestState) {
+	state.RowVersion++
+	if len(stateWatchers) == 0 {
+		return
+	}
 	snapshot := buildStateSnapshot(state)
 	for sub := range stateWatchers {
 		sub.enqueueLocked(snapshot)
@@ -106,10 +112,14 @@ func publishStateLocked(state *RequestState) {
 
 // enqueueLocked 把一帧放进订阅者的待发队列（调用前必须已持有 stateMu）。
 func (sub *stateSubscription) enqueueLocked(snapshot *RequestState) {
-	if sub.closed {
+	if sub.closed || (sub.allow != nil && !sub.allow(snapshot)) {
 		return
 	}
 	cost := liveStateFrameBytes(snapshot)
+	if cost > maxPendingBytesPerSub {
+		sub.dropForResetLocked()
+		return
+	}
 	if position, ok := sub.index[snapshot.ID]; ok {
 		existing := sub.pending[position]
 		if stateIsTerminal(existing.Status) {

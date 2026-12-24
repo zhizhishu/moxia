@@ -237,18 +237,24 @@ type GeminiUsageMetadata struct {
 	// ThoughtsTokenCount is the number of tokens in the model's thoughts
 	ThoughtsTokenCount        int  `json:"thoughtsTokenCount,omitempty"`
 	ThoughtsTokenCountPresent bool `json:"-"`
+	CandidateCountReported    bool `json:"-"`
 }
 
 func (u *GeminiUsageMetadata) UnmarshalJSON(data []byte) error {
 	type alias GeminiUsageMetadata
 	var wire struct {
 		alias
-		Thoughts *int `json:"thoughtsTokenCount"`
+		Thoughts   *int `json:"thoughtsTokenCount"`
+		Candidates *int `json:"candidatesTokenCount"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
 	*u = GeminiUsageMetadata(wire.alias)
+	if wire.Candidates != nil {
+		u.CandidatesTokenCount = *wire.Candidates
+		u.CandidateCountReported = *wire.Candidates == 0
+	}
 	if wire.Thoughts != nil {
 		u.ThoughtsTokenCount = *wire.Thoughts
 		u.ThoughtsTokenCountPresent = true

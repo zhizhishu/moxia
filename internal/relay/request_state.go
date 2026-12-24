@@ -17,7 +17,9 @@ var (
 // RequestState 保存单个请求的实时状态，用于 SSE 推送"调用中"日志。
 // 仅在内存维护，不写数据库（终态仍由 op.RelayLogAdd 写 DB 审计日志）。
 type RequestState struct {
-	ID uint64 `json:"id"`
+	ID         uint64 `json:"id"`
+	RowVersion uint64 `json:"row_version,omitempty"`
+	removed    bool
 	// RequestID 是本请求**持久日志 ID** 的字符串形式（公开 request id）。
 	// 与 ID（进程内递增的控制/合并键）刻意分开：用户拿 wire/历史里的 request id
 	// 能对回这条正在跑或刚结束的实时行。没有持久 ID 时 omitempty 不下发。
@@ -84,6 +86,7 @@ type RequestState struct {
 	OutputTokens      int64  `json:"output_tokens,omitempty"`
 	OutputTokenSource string `json:"output_token_source,omitempty"`
 	FirstOutputMs     int64  `json:"first_output_ms,omitempty"`
+	FirstOutputKnown  bool   `json:"first_output_known,omitempty"`
 	RescueRounds      int    `json:"rescue_rounds,omitempty"`
 
 	// 全部尝试记录（供前端详情展开）
@@ -381,6 +384,7 @@ func (s *RequestState) freezeOutputLocked() {
 	if s.outputFrozen {
 		return
 	}
+	delete(liveTailDue, s)
 	s.outputFrozen = true
 	if s.progress == nil {
 		return
@@ -389,6 +393,7 @@ func (s *RequestState) freezeOutputLocked() {
 	s.OutputTokens = sample.Tokens
 	s.OutputTokenSource = sample.Source
 	s.FirstOutputMs = sample.FirstMs
+	s.FirstOutputKnown = sample.FirstKnown
 }
 
 // markBlocked 只记录审查拦截终态；不计入上游成功或故障。
@@ -444,6 +449,7 @@ func RedactRequestState(state *RequestState, isAdmin bool) *RequestState {
 func publicRequestState(snapshot *RequestState) *RequestState {
 	return &RequestState{
 		ID:                snapshot.ID,
+		RowVersion:        snapshot.RowVersion,
 		RequestID:         snapshot.RequestID,
 		Status:            snapshot.Status,
 		StartedAt:         snapshot.StartedAt,
@@ -463,6 +469,7 @@ func publicRequestState(snapshot *RequestState) *RequestState {
 		OutputTokens:      snapshot.OutputTokens,
 		OutputTokenSource: snapshot.OutputTokenSource,
 		FirstOutputMs:     snapshot.FirstOutputMs,
+		FirstOutputKnown:  snapshot.FirstOutputKnown,
 	}
 }
 

@@ -117,7 +117,7 @@ func TestSettleRefundsIntoFrozenMonthlyBucket(t *testing.T) {
 	}
 
 	job := seedFrozenBatchJob(t, ctx, ownerID, model.BatchImageJobStatusFailed, 1.0, charge.Amount,
-		op.BatchImageBillingMetadata(charge, charge.Amount))
+		op.BatchImageBillingMetadata(charge, charge.Amount), charge.WindowStart)
 	seedBatchImageItems(t, ctx, job.BatchID, 0, 1)
 
 	service := &Service{Settings: func(context.Context) Settings { return Settings{Enabled: true} }}
@@ -149,7 +149,7 @@ func TestSettleMonthlyRefundFallsBackToBalanceWhenWindowRolled(t *testing.T) {
 		Amount: charge.Amount, Bucket: op.UserBillingBucketMonthly, WindowStart: charge.WindowStart - 3600,
 	}
 	job := seedFrozenBatchJob(t, ctx, ownerID, model.BatchImageJobStatusFailed, 1.0, frozen.Amount,
-		op.BatchImageBillingMetadata(frozen, frozen.Amount))
+		op.BatchImageBillingMetadata(frozen, frozen.Amount), frozen.WindowStart)
 	seedBatchImageItems(t, ctx, job.BatchID, 0, 1)
 
 	service := &Service{Settings: func(context.Context) Settings { return Settings{Enabled: true} }}
@@ -299,11 +299,15 @@ func seedBatchImageMonthlyUser(t *testing.T, ctx context.Context, limit float64)
 //
 // 用结构体 Updates（而非 map）：metadata 走 gorm 的 json serializer，map 形式会绕过
 // serializer 把 Go map 直接交给驱动。
-func seedFrozenBatchJob(t *testing.T, ctx context.Context, ownerID int, status string, unitPrice, hold float64, metadata map[string]string) *model.BatchImageJob {
+func seedFrozenBatchJob(t *testing.T, ctx context.Context, ownerID int, status string, unitPrice, hold float64, metadata map[string]string, verifiedWindow ...int64) *model.BatchImageJob {
 	t.Helper()
 	job := seedBatchImageJob(t, ctx, unitPrice, hold, ownerID)
+	fields := model.BatchImageJob{Status: status, Metadata: metadata}
+	if len(verifiedWindow) != 0 {
+		fields.BillingBucket, fields.BillingWindowEnd = op.UserBillingBucketMonthly, verifiedWindow[0]
+	}
 	if err := db.GetDB().WithContext(ctx).Model(&model.BatchImageJob{}).Where("id = ?", job.ID).
-		Updates(&model.BatchImageJob{Status: status, Metadata: metadata}).Error; err != nil {
+		Updates(&fields).Error; err != nil {
 		t.Fatalf("freeze billing metadata: %v", err)
 	}
 	job.Status = status

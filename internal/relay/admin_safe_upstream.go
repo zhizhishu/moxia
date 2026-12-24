@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/utils/xredact"
 )
 
 // 上游侧文本的凭据遮蔽（B01）。
@@ -159,15 +160,34 @@ func debugOutboundHeaders(h http.Header, secrets []string) []dbmodel.RelayLogDeb
 	})
 }
 
-// Only the observer sees this projection. Keep the existing URL/transport
-// diagnostic policy separate from response-derived errors (MX10 C3).
+// Never hand a raw transport error to the process logger. Keep this dependency
+// per call so a test can observe the warning without replacing a global logger.
+func (ra *relayAttempt) warnTransportFailure(warnf func(string, ...any), stage string, err error) {
+	warnf("%s: %s", stage, loggedFailureMessage(err, configuredCredentials(ra.channel, ra.usedKey.ChannelKey)))
+}
+
+// Project only at observation sinks. Keep the original error and unwrap chain
+// for the judge, timeouts and retry decisions. Include the URL-encoded form of
+// exact credentials: a value containing a literal '#' or '&' stays one value.
 func loggedFailureMessage(err error, secrets []string) string {
-	var transport *url.Error
 	text := errSafeMessage(err)
-	if len(secrets) == 0 || errors.As(err, &transport) {
-		return text
+	if text == "" {
+		return ""
 	}
-	return adminSafeUpstreamText(text, secrets...)
+	var tr *url.Error
+	if errors.As(err, &tr) && tr.URL != "" {
+		text = strings.ReplaceAll(text, tr.URL, xredact.TransportURL(tr.URL))
+	}
+	if len(secrets) == 0 {
+		return adminSafeUpstreamText(text)
+	}
+	encoded := append([]string(nil), secrets...)
+	for _, secret := range secrets {
+		if escaped := url.QueryEscape(secret); escaped != secret {
+			encoded = append(encoded, escaped)
+		}
+	}
+	return adminSafeUpstreamText(text, encoded...)
 }
 
 func (m *imagesRelayMetrics) targetUpstream(channel *dbmodel.Channel, keyID int, selected string) {

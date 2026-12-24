@@ -196,6 +196,11 @@ func rawProtocolAttemptWithGate(
 	// starts writing, so there is no race on c.Writer. Comments do not commit real content,
 	// so a pre-content upstream failure below can still fail over (see the `written`-gated
 	// guards in the caller).
+	finish, err := beginStandaloneSend(req, channel.ID, options.dispatchModel(actualModel, isMultipart, jsonPayload), gateTicket)
+	if err != nil {
+		return 0, false, nil, "", "", err
+	}
+	defer finish()
 	var stopFirstByteKeepalive func()
 	// Scope the keepalive to responses-family SSE streaming ONLY:
 	//   - !BinaryResponse: never inject ":\n\n" into a non-SSE (audio/binary) body.
@@ -211,7 +216,6 @@ func rawProtocolAttemptWithGate(
 	// keepalive），下面只会走到真实 Do。封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径：
 	// 上游 4xx/5xx/超时都算一次）；上面任一本地失败都是零字节出门，票留给调用方 Release 退还。
 	// 响应体由下面的 defer respUp.Body.Close() 关闭，并发位在本次尝试返回（流已读完）后归还。
-	sealGateAdmissionBeforeSend(gateTicket, req)
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	debugCall.end(req, respUp, err)
 	if stopFirstByteKeepalive != nil {

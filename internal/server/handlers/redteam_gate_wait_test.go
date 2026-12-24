@@ -111,4 +111,7 @@ func TestRedTeamLabSendGateBusyUntilContextExpires(t *testing.T) {
 	if !modeltest.IsChannelGateBusy(err) {
 		t.Fatalf("error = %v, want local gate-busy (归因文案由调用方写「渠道限流（本地）」)", err)
 	}
+	if ctx.Err() != context.DeadlineExceeded || hits.Load() != 0 {
+		t.Fatalf("held gate: context = %v, upstream hits = %d; want deadline exceeded and zero hits", ctx.Err(), hits.Load())
+	}
 }

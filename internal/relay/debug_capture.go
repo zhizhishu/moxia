@@ -25,6 +25,7 @@ import (
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/utils/xredact"
 )
 
 // debugRecorder 在一次请求内共享（竞速的每个 racer 拿到的是 metrics 副本，
@@ -222,7 +223,7 @@ func (c *debugCall) end(req *http.Request, resp *http.Response, err error) {
 		method = req.Method
 		if req.URL != nil {
 			// URL 已去掉查询串里的渠道凭据：Gemini 一类渠道的 key 就在 query 上。
-			url = truncateUTF8(adminSafeUpstreamText(req.URL.String(), c.secrets...), dbmodel.RelayLogDebugMaxHeaderValue*2)
+			url = truncateUTF8(adminSafeUpstreamText(xredact.TransportURL(req.URL.String()), c.secrets...), dbmodel.RelayLogDebugMaxHeaderValue*2)
 		}
 		reqHeaders = debugOutboundHeaders(req.Header, headerSecrets)
 	}
@@ -235,7 +236,7 @@ func (c *debugCall) end(req *http.Request, resp *http.Response, err error) {
 	var errText string
 	if err != nil {
 		// 传输错误会带完整 URL（含 ?key=）与地址：上游侧文本，先遮蔽渠道凭据（B01）。
-		errText = truncateUTF8(adminSafeUpstreamText(err.Error(), c.secrets...), 1024)
+		errText = truncateUTF8(loggedFailureMessage(err, c.secrets), 1024)
 	}
 	c.d.mu.Lock()
 	c.rec.Method = method

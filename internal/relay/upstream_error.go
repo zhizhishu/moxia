@@ -112,7 +112,7 @@ func auditErrorMessage(err error, exactSecrets ...string) string {
 	if errors.As(err, &upErr) && upErr != nil {
 		return upErr.DetailedMessage(exactSecrets...)
 	}
-	return adminSafeUpstreamText(err.Error(), exactSecrets...)
+	return loggedFailureMessage(err, exactSecrets)
 }
 
 // A 429 or 5xx confirms an HTTP response, not whether the upstream ran the request.
