@@ -95,7 +95,7 @@ func TestRelayLogDiagnosticsRankings(t *testing.T) {
 			} else {
 				relayLogCacheLock.Lock()
 				saved := relayLogCache
-				relayLogCache = rows
+				relayLogCache = relayRingForTest(rows)
 				relayLogCacheLock.Unlock()
 				t.Cleanup(func() { relayLogCacheLock.Lock(); relayLogCache = saved; relayLogCacheLock.Unlock() })
 			}

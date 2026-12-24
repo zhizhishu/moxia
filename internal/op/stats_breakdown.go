@@ -49,7 +49,7 @@ func statsOldestLogTime(ctx context.Context) (int64, error) {
 		}
 	}
 	relayLogCacheLock.Lock()
-	for _, l := range relayLogCache {
+	for _, l := range relayLogCache.rows {
 		if l.Time > 0 && (result == 0 || l.Time < result) {
 			result = l.Time
 		}

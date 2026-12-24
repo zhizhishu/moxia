@@ -281,6 +281,40 @@ test('record: config_incomplete is recognised inside joined reasons (no executab
     assert.equal(recordView.recordCallState(record({ verdict: 'pass', reason: 'decisions: config_incomplete' })), 'notCalled');
 });
 
+// Exercise the page's actual picker callback, not the retired adapter or a copy of its save logic.
+test('RiskScope saves all six target sets, disables on off, and never re-enables implicitly', () => {
+    const { withPolicyScope } = load('src/components/common/policy-scope/scope-logic.ts');
+    const { RiskScope } = load('src/components/modules/risk-audit/risk-scope.tsx', {
+        'next-intl': { useTranslations: () => t },
+        '../../common/policy-scope': { PlanChannelScopePicker: 'live-picker', withPolicyScope },
+        '../../common/policy-scope/PlanMatrixGrid': { matrixCopyFor: () => ({}) },
+        './risk-fields': { Card: 'card', CardBody: 'body' },
+    });
+    const saves = [];
+    const state = { draft: config(), plans: PLANS, channels: CHANNELS, locale: 'en', saveScope: (next) => saves.push(next) };
+    const renderPicker = () => {
+        const children = RiskScope({ state }).props.children.props.children.props.children;
+        const picker = children.find((child) => child?.type === 'live-picker');
+        assert.ok(picker, 'scope card must delegate to the shared picker');
+        assert.equal(picker.props.value, state.draft, 'show the last saved selection');
+        return picker.props;
+    };
+    const targets = {
+        scope: 'channels', plan_ids: [3], channel_ids: [12], plan_channels: [{ plan_id: 3, channel_id: 12 }],
+        exclude_plan_ids: [7], exclude_channel_ids: [93], exclude_plan_channels: [{ plan_id: 3, channel_id: 34 }],
+    };
+    const original = state.draft;
+    renderPicker().onChange(targets);
+    assert.deepEqual(saves[0], { ...original, ...targets });
+    state.draft = saves[0];
+    renderPicker().onChange({ ...targets, scope: 'off' });
+    assert.deepEqual(saves[1], { ...original, ...targets, scope: 'off', enabled: false });
+    state.draft = saves[1];
+    renderPicker().onChange(targets);
+    assert.deepEqual(saves[2], { ...original, ...targets, enabled: false });
+    assert.equal(saves.length, 3, 'one write per action');
+});
+
 // ── 静态证据：触控 / 栅格 / 行数 / 禁 token ─────────────────────────────────
 
 const CHANGED_FILES = [
@@ -295,7 +329,7 @@ const CHANGED_FILES = [
     path.join('components', 'modules', 'risk-audit', 'rule-dialog.tsx'),
     path.join('components', 'modules', 'risk-audit', 'risk-cost.tsx'),
     path.join('components', 'modules', 'risk-audit', 'use-risk-audit-page.tsx'),
-    path.join('components', 'modules', 'risk-audit', 'channel-multiselect.tsx'),
+    path.join('components', 'common', 'policy-scope', 'ScopeSide.tsx'),
     path.join('components', 'modules', 'risk-audit', 'scope-draft.ts'),
     path.join('components', 'modules', 'risk-audit', 'record-view.ts'),
     path.join('components', 'modules', 'risk-audit', 'rule-draft.ts'),
@@ -304,7 +338,8 @@ const CHANGED_FILES = [
     path.join('components', 'modules', 'risk-audit', 'cost-series.ts'),
     path.join('components', 'modules', 'risk-audit', 'connectivity-glyph.tsx'),
     path.join('components', 'modules', 'risk-audit', 'risk-rule-controls.tsx'),
-    path.join('components', 'modules', 'risk-audit', 'scope-plan-matrix.tsx'),
+    path.join('components', 'common', 'policy-scope', 'PlanMatrixGrid.tsx'),
+    path.join('components', 'common', 'policy-scope', 'PlanChannelScopePicker.tsx'),
     path.join('components', 'modules', 'risk-audit', 'record-detail-sheet.tsx'),
 ];
 

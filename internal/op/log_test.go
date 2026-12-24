@@ -314,7 +314,7 @@ func TestRelayLogListSinceReturnsScopedLogsOldestFirst(t *testing.T) {
 func relayLogCacheLen() int {
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
-	return len(relayLogCache)
+	return relayLogCache.n
 }
 
 func relayLogDBCount(t *testing.T, ctx context.Context) int64 {
@@ -418,8 +418,8 @@ func TestRelayLogPendingQueueCapsAndDropsOldest(t *testing.T) {
 	}
 
 	relayLogCacheLock.Lock()
-	cached := len(relayLogCache)
-	oldest := relayLogCache[0].RequestModelName
+	cached := relayLogCache.n
+	oldest := relayLogCache.slot(0).row.RequestModelName
 	droppedAfter := relayLogPendingDropped
 	relayLogCacheLock.Unlock()
 
@@ -434,7 +434,7 @@ func TestRelayLogPendingQueueCapsAndDropsOldest(t *testing.T) {
 	}
 
 	relayLogCacheLock.Lock()
-	relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
+	relayLogCache = relayPendingRing{}
 	relayLogCacheLock.Unlock()
 }
 
@@ -448,7 +448,7 @@ func TestRelayLogQueueHealthReportsQueueState(t *testing.T) {
 	}
 
 	relayLogCacheLock.Lock()
-	relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
+	relayLogCache = relayPendingRing{}
 	relayLogCacheLock.Unlock()
 
 	for i := 0; i < 3; i++ {
@@ -486,7 +486,7 @@ func TestRelayLogQueueHealthReportsQueueState(t *testing.T) {
 	}
 
 	relayLogCacheLock.Lock()
-	relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
+	relayLogCache = relayPendingRing{}
 	relayLogCacheLock.Unlock()
 }
 
@@ -532,7 +532,7 @@ func TestRelayLogQueueHealthCountsWriteFailures(t *testing.T) {
 	relayLogCacheLock.Lock()
 	relayLogWriteFailures = failuresBefore
 	relayLogLastWriteFailureAt = 0
-	relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
+	relayLogCache = relayPendingRing{}
 	relayLogCacheLock.Unlock()
 }
 
@@ -541,25 +541,19 @@ func TestRelayLogQueueHealthCountsWriteFailures(t *testing.T) {
 func TestRelayLogRemoveFlushedKeepsUnflushedEntries(t *testing.T) {
 	setupRelayLogTest(t)
 
-	flushedBatch := []model.RelayLog{
-		{ID: 6001, Time: 6001, RequestModelName: "already-dropped-head"},
-		{ID: 6002, Time: 6002, RequestModelName: "flushed"},
-	}
-
 	relayLogCacheLock.Lock()
-	// 队头 6001 在 flush 在途时已被削掉, 队尾 6003 是 flush 之后新写入的
-	relayLogCache = append(relayLogCache[:0],
-		model.RelayLog{ID: 6002, Time: 6002, RequestModelName: "flushed"},
-		model.RelayLog{ID: 6003, Time: 6003, RequestModelName: "added-during-flush"},
-	)
+	relayLogCache.add(model.RelayLog{ID: 6001, Time: 6001, RequestModelName: "already-dropped-head"},
+		model.RelayLog{ID: 6002, Time: 6002, RequestModelName: "flushed"})
+	_, through := relayLogCache.batch()
+	relayLogCache.pop()
+	relayLogCache.add(model.RelayLog{ID: 6003, Time: 6003, RequestModelName: "added-during-flush"})
 	relayLogCacheLock.Unlock()
 
-	relayLogRemoveFlushed(flushedBatch)
+	relayLogRemoveFlushed(through)
 
 	relayLogCacheLock.Lock()
-	remaining := make([]model.RelayLog, len(relayLogCache))
-	copy(remaining, relayLogCache)
-	relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
+	remaining := relayLogCache.snapshot()
+	relayLogCache = relayPendingRing{}
 	relayLogCacheLock.Unlock()
 
 	if len(remaining) != 1 || remaining[0].ID != 6003 {
@@ -576,7 +570,7 @@ func TestRelayLogListDedupesCacheAndDBOverlap(t *testing.T) {
 	}
 
 	relayLogCacheLock.Lock()
-	relayLogCache = append(relayLogCache, duplicate)
+	relayLogCache.add(duplicate)
 	relayLogCacheLock.Unlock()
 
 	result, err := RelayLogList(ctx, nil, nil, 1, 10, nil)
@@ -606,7 +600,7 @@ func TestRelayLogListPaginatesAfterMergingCacheAndDB(t *testing.T) {
 	}
 
 	relayLogCacheLock.Lock()
-	relayLogCache = append(relayLogCache, dbLogs[3], dbLogs[4])
+	relayLogCache.add(dbLogs[3], dbLogs[4])
 	relayLogCacheLock.Unlock()
 
 	result, err := RelayLogList(ctx, nil, nil, 2, 2, nil)
@@ -618,7 +612,7 @@ func TestRelayLogListPaginatesAfterMergingCacheAndDB(t *testing.T) {
 	}
 
 	relayLogCacheLock.Lock()
-	relayLogCache = relayLogCache[:0]
+	relayLogCache = relayPendingRing{}
 	relayLogCacheLock.Unlock()
 
 	result, err = RelayLogList(ctx, nil, nil, 2, 2, nil)

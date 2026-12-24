@@ -71,7 +71,16 @@ func setupRaceTestRequest(t *testing.T, baseURL string) (*httptest.ResponseRecor
 		RaceMode:           true,
 		RaceKeyConcurrency: 2,
 	}
+	balancer.ResetScoped(channel.ID, 0, request.requestModel)
 	return recorder, request, channel
+}
+
+// singleChannelTestQueue uses the handler's contender builder with an explicit
+// empty prompt snapshot. Ordering, eligibility and per-key templates are real.
+func singleChannelTestQueue(req *relayRequest, channel *dbmodel.Channel, keys []dbmodel.ChannelKey) []raceContender {
+	item := dbmodel.GroupItem{ChannelID: channel.ID, ModelName: req.internalRequest.Model}
+	queue, _ := buildGroupRaceContenders(req.c.Request.Context(), req, item, channel, keys, routeGroupResult{}, "chat", nil)
+	return queue
 }
 
 func TestRaceEligibilityAndConcurrencyClamp(t *testing.T) {
@@ -79,19 +88,19 @@ func TestRaceEligibilityAndConcurrencyClamp(t *testing.T) {
 	ginContext, _ := gin.CreateTestContext(recorder)
 	ginContext.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	request := &relayRequest{c: ginContext, internalRequest: &transformerModel.InternalLLMRequest{Model: "gpt-4o"}}
-	channel := &dbmodel.Channel{RaceMode: true}
-	keys := []dbmodel.ChannelKey{{ID: 1}, {ID: 2}}
+	channel := &dbmodel.Channel{ID: 1455001, Enabled: true, RaceMode: true}
+	keys := []dbmodel.ChannelKey{{ID: 1, ChannelID: channel.ID, Enabled: true}, {ID: 2, ChannelID: channel.ID, Enabled: true}}
 
-	if !canChannelRace(request, channel, keys) {
+	if len(singleChannelTestQueue(request, channel, keys)) != 2 {
 		t.Fatal("expected eligible text request with two keys to race")
 	}
 	request.interventionKeyID = 1
-	if canChannelRace(request, channel, keys) {
+	if len(singleChannelTestQueue(request, channel, keys)) != 0 {
 		t.Fatal("manual intervention must force one selected key")
 	}
 	request.interventionKeyID = 0
 	ginContext.Request.URL.Path = "/v1/videos"
-	if canChannelRace(request, channel, keys) {
+	if len(singleChannelTestQueue(request, channel, keys)) != 0 {
 		t.Fatal("video requests must not race")
 	}
 	if clampRaceConcurrency(1) != 2 || clampRaceConcurrency(3) != 3 || clampRaceConcurrency(9) != 5 {
@@ -174,15 +183,12 @@ func TestChannelRaceFast200WinsAfter429(t *testing.T) {
 		{ID: 3, ChannelID: channel.ID, Enabled: true, ChannelKey: "slow"},
 	}
 
-	result, remainingKeys := runChannelRace(
-		request,
-		channel,
-		keys,
-		outbound.Get(outbound.OutboundTypeOpenAIChat),
-		"chat",
-		"",
-		0,
-	)
+	queue := singleChannelTestQueue(request, channel, keys)
+	wave, remainingKeys := nextRaceWave(queue, request.metrics)
+	if len(wave) != 3 {
+		t.Fatalf("first wave size = %d, want all three keys", len(wave))
+	}
+	result, winner := runGroupRace(request, queue, "chat", 0)
 	if err := ctx.Err(); err != nil {
 		t.Fatalf("race fixture hit its deadline: %v", err)
 	}
@@ -194,6 +200,9 @@ func TestChannelRaceFast200WinsAfter429(t *testing.T) {
 	}
 	if !strings.Contains(recorder.Body.String(), "recovered") {
 		t.Fatalf("winner response missing: %s", recorder.Body.String())
+	}
+	if winner == nil || winner.key.ID != 2 {
+		t.Fatalf("winner = %#v, want key 2", winner)
 	}
 	if request.metrics.ChannelKeyRemark != "winner" {
 		t.Fatalf("winner key remark = %q", request.metrics.ChannelKeyRemark)
@@ -223,18 +232,11 @@ func TestChannelRaceHedgeSkipsSecondKeyAfterFastWinner(t *testing.T) {
 
 	_, request, channel := setupRaceTestRequest(t, server.URL)
 	channel.RaceDelayMs = 200
-	result, _ := runChannelRace(
-		request,
-		channel,
-		[]dbmodel.ChannelKey{
-			{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "first"},
-			{ID: 2, ChannelID: channel.ID, Enabled: true, ChannelKey: "second"},
-		},
-		outbound.Get(outbound.OutboundTypeOpenAIChat),
-		"chat",
-		"",
-		0,
-	)
+	keys := []dbmodel.ChannelKey{
+		{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "first"},
+		{ID: 2, ChannelID: channel.ID, Enabled: true, ChannelKey: "second"},
+	}
+	result, _ := runGroupRace(request, singleChannelTestQueue(request, channel, keys), "chat", 0)
 	if !result.Success {
 		t.Fatalf("hedged race failed: %v", result.Err)
 	}
@@ -498,30 +500,44 @@ func TestPerRacerOutboundAdapterIsolation(t *testing.T) {
 }
 
 func TestChannelRaceAllFailedReturnsRemainingKeys(t *testing.T) {
+	var hits [3]atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		switch request.Header.Get("Authorization") {
+		case "Bearer one":
+			hits[0].Add(1)
+		case "Bearer two":
+			hits[1].Add(1)
+		case "Bearer three":
+			if hits[0].Load() != 1 || hits[1].Load() != 1 {
+				t.Error("tail key arrived before the first wave finished")
+			}
+			hits[2].Add(1)
+		default:
+			t.Error("unexpected key")
+		}
 		responseWriter.WriteHeader(http.StatusTooManyRequests)
 		_, _ = responseWriter.Write([]byte(`{"error":{"message":"busy"}}`))
 	}))
 	defer server.Close()
 
 	_, request, channel := setupRaceTestRequest(t, server.URL)
-	result, remainingKeys := runChannelRace(
-		request,
-		channel,
-		[]dbmodel.ChannelKey{
-			{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "one"},
-			{ID: 2, ChannelID: channel.ID, Enabled: true, ChannelKey: "two"},
-			{ID: 3, ChannelID: channel.ID, Enabled: true, ChannelKey: "three"},
-		},
-		outbound.Get(outbound.OutboundTypeOpenAIChat),
-		"chat",
-		"",
-		0,
-	)
-	if result.Success || result.StatusCode != http.StatusTooManyRequests {
+	keys := []dbmodel.ChannelKey{
+		{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "one"},
+		{ID: 2, ChannelID: channel.ID, Enabled: true, ChannelKey: "two"},
+		{ID: 3, ChannelID: channel.ID, Enabled: true, ChannelKey: "three"},
+	}
+	queue := singleChannelTestQueue(request, channel, keys)
+	wave, remainingKeys := nextRaceWave(queue, request.metrics)
+	if len(wave) != 2 || len(remainingKeys) != 1 || remainingKeys[0].key.ID != 3 {
+		t.Fatalf("wave size = %d, remainder = %#v, want 2 then key 3", len(wave), remainingKeys)
+	}
+	result, winner := runGroupRace(request, queue, "chat", 0)
+	if result.Success || result.Written || winner != nil || result.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("result = %#v, want 429 failure", result)
 	}
-	if len(remainingKeys) != 1 || remainingKeys[0].ID != 3 {
-		t.Fatalf("remaining keys = %#v, want key 3", remainingKeys)
+	for i := range hits {
+		if got := hits[i].Load(); got != 1 {
+			t.Fatalf("key %d dispatched %d times, want exactly once", i+1, got)
+		}
 	}
 }

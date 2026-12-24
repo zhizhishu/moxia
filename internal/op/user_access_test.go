@@ -276,7 +276,7 @@ func TestUserAccessRecordFromRelayLogAndPersist(t *testing.T) {
 	// （它们按 user_id 统计内存日志，新库里的用户 ID 会和这里的重复）。
 	t.Cleanup(func() {
 		relayLogCacheLock.Lock()
-		relayLogCache = nil
+		relayLogCache = relayPendingRing{}
 		relayLogCacheLock.Unlock()
 	})
 	now := time.Now().Unix()

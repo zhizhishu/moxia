@@ -22,44 +22,15 @@ func relayLogAddPending(relayLog model.RelayLog) {
 	rowBytes := relayLogPendingBytesOf(relayLog)
 
 	relayLogCacheLock.Lock()
-	// 自愈：有人（早期测试）直接把队列清空而没动计数器时，先对齐再入队。
-	if len(relayLogCache) == 0 && relayLogPendingBytes != 0 {
-		relayLogPendingBytes = 0
-	}
-	dropped := 0
-	reason := ""
-	if rowBytes > relayLogPendingByteBudget {
-		// Reject the incoming oversized row before it can evict valid pending logs.
-		dropped = 1
-		reason = relayLogDropReasonBytes
-	} else {
-		relayLogCache = append(relayLogCache, relayLog)
-		relayLogPendingBytes += rowBytes
-		for len(relayLogCache) > relayLogPendingMaxSize || relayLogPendingBytes > relayLogPendingByteBudget {
-			reason = relayLogDropReasonRows
-			if relayLogPendingBytes > relayLogPendingByteBudget {
-				reason = relayLogDropReasonBytes
-			}
-			relayLogPendingBytes -= relayLogPendingBytesOf(relayLogCache[0])
-			relayLogCache[0] = model.RelayLog{}
-			relayLogCache = relayLogCache[1:]
-			dropped++
-		}
-	}
-	if dropped > 0 {
-		// 重建底层数组而不是 reslice, 避免数组继续引用被丢日志的 Request/ResponseContent。
-		kept := make([]model.RelayLog, len(relayLogCache), relayLogPendingMaxSize+relayLogMaxSize)
-		copy(kept, relayLogCache)
-		relayLogCache = kept
-		relayLogPendingDropped += int64(dropped)
-	}
+	dropped, reason := relayLogCache.admit(relayLog, rowBytes)
+	relayLogPendingDropped += int64(dropped)
 	warn := false
 	if dropped > 0 && time.Since(relayLogDropWarnAt) >= relayLogDropWarnInterval {
 		relayLogDropWarnAt = time.Now()
 		warn = true
 	}
-	pending := len(relayLogCache)
-	pendingBytes := relayLogPendingBytes
+	pending := relayLogCache.n
+	pendingBytes := relayLogCache.bytes
 	totalDropped := relayLogPendingDropped
 	relayLogCacheLock.Unlock()
 
@@ -232,66 +203,10 @@ func relayLogEvidenceBytes(value any, depth int, remaining *int) int64 {
 	return n
 }
 
-// relayLogPendingBytesSyncLocked 把计数器按当前队列重算（调用方必须已持 relayLogCacheLock）。
-//
-// 只给三个地方用：① RelayLogClear 按 scope 过滤后；② 不落库模式裁剪后；
-// ③ 直接改写 relayLogCache 的测试。**禁止**在请求路径上无条件调用（O(n) 重算）。
-func relayLogPendingBytesSyncLocked() int64 {
-	var total int64
-	for i := range relayLogCache {
-		total += relayLogPendingBytesOf(relayLogCache[i])
-	}
-	relayLogPendingBytes = total
-	return total
-}
-
-// relayLogNextBatchLocked 从队头取一批待落库日志，按 payload 预算截断。
-//
-// 为什么要按字节截：flush 在解锁之后还持有一份快照，它和队列会同时存在（最多两份）。
-// 两边都按同一预算封顶，才能说清上界是"≤预算 pending + ≤预算 held batch"。
-// 入队路径已拒绝单条超预算的行；这里不放宽该不变量。
-// 调用方必须已持 relayLogCacheLock；纯内存前缀求和，无 I/O、无等待。
-func relayLogNextBatchLocked() []model.RelayLog {
-	batch := make([]model.RelayLog, 0, len(relayLogCache))
-	var batchBytes int64
-	for i := range relayLogCache {
-		rowBytes := relayLogPendingBytesOf(relayLogCache[i])
-		if batchBytes+rowBytes > relayLogPendingByteBudget {
-			break
-		}
-		batch = append(batch, relayLogCache[i])
-		batchBytes += rowBytes
-	}
-	return batch
-}
-
-// relayLogTrimCacheLocked 把队列裁到最多 keepSize 行，再按 payload 预算从队头继续丢
-// （至少留一行；单行自身就超预算时连它一起丢，以维持"≤预算"的不变量），
-// 最后按剩下的行重算计数器。调用方必须已持 relayLogCacheLock，且不要在请求路径上无条件调。
 func relayLogTrimCacheLocked(keepSize int) {
-	if keepSize < 0 {
-		keepSize = 0
+	for relayLogCache.n > max(keepSize, 0) || relayLogCache.bytes > relayLogPendingByteBudget {
+		relayLogCache.pop()
 	}
-	if len(relayLogCache) > keepSize {
-		trimmed := make([]model.RelayLog, keepSize, relayLogMaxSizeNoDB)
-		copy(trimmed, relayLogCache[len(relayLogCache)-keepSize:])
-		relayLogCache = trimmed
-	}
-	// Recount after the row cut before applying the byte budget.
-	relayLogPendingBytesSyncLocked()
-	for len(relayLogCache) > 1 && relayLogPendingBytes > relayLogPendingByteBudget {
-		relayLogPendingBytes -= relayLogPendingBytesOf(relayLogCache[0])
-		if relayLogPendingBytes < 0 {
-			relayLogPendingBytes = 0
-		}
-		relayLogCache[0] = model.RelayLog{}
-		relayLogCache = relayLogCache[1:]
-	}
-	if len(relayLogCache) == 1 && relayLogPendingBytes > relayLogPendingByteBudget {
-		relayLogCache[0] = model.RelayLog{}
-		relayLogCache = relayLogCache[:0]
-	}
-	relayLogPendingBytesSyncLocked()
 }
 
 // relayLogDropReason 记录一次淘汰是因为行数还是字节预算，只用于日志文案。

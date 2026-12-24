@@ -219,7 +219,7 @@ func relayUsagePending(start int64, match func(model.RelayLog) bool) (uint64, []
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
 	var pending []model.RelayLog
-	for _, l := range relayLogCache {
+	for _, l := range relayLogCache.rows {
 		if !match(l) || l.Time < start || relayLogExcludedFromModelTelemetry(l) || !statsLogCounted(l) {
 			continue
 		}

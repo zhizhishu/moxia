@@ -31,7 +31,7 @@ func setupOutputIncompleteTest(t *testing.T) context.Context {
 
 func clearRelayLogCacheForOutputIncompleteTest() {
 	relayLogCacheLock.Lock()
-	relayLogCache = nil
+	relayLogCache = relayPendingRing{}
 	relayLogCacheLock.Unlock()
 }
 
@@ -124,13 +124,13 @@ func TestRelayLogAddDerivesOutputIncompleteOnLiveCopy(t *testing.T) {
 
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
-	if len(relayLogCache) != 1 {
-		t.Fatalf("expected 1 cached relay log, got %d", len(relayLogCache))
+	if relayLogCache.n != 1 {
+		t.Fatalf("expected 1 cached relay log, got %d", relayLogCache.n)
 	}
-	if !relayLogCache[0].OutputIncomplete {
+	if !relayLogCache.slot(0).row.OutputIncomplete {
 		t.Fatal("RelayLogAdd must derive output_incomplete before the attempts are dropped")
 	}
-	if relayLogCache[0].Severity != model.ClassifyRelayLogSeverity(relayLogCache[0]) {
+	if relayLogCache.slot(0).row.Severity != model.ClassifyRelayLogSeverity(relayLogCache.slot(0).row) {
 		t.Fatal("the derivation must not disturb the severity bucket")
 	}
 }

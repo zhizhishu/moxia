@@ -100,6 +100,8 @@ func InitDB(dbType, dsn string, debug bool) error {
 		&model.RelayLogImage{},
 		&model.RelayLogBodyChunk{},
 		&model.RelayLogBodyRef{},
+		&model.RelayLogBodyWork{},
+		&model.RelayLogBodyCursor{},
 		// 🔴 日志搜索投影表与它的回填标记同样必须在这份名单里，理由与下面的检测表相同：
 		// 只靠 migrate/014 建表，等于把"表在不在"押在一次性迁移的执行历史上。
 		// 名单里有它，任何老库（014 记成已执行而表不在、表被删过、标记表是旧结构）
@@ -174,6 +176,9 @@ func InitDB(dbType, dsn string, debug bool) error {
 		return err
 	}
 	if dbType == "sqlite" {
+		if err := migrate.EnsureLogMeter(db); err != nil {
+			return err
+		}
 		if err := attachSQLiteReadPool(dsn, &gormConfig); err != nil {
 			return err
 		}

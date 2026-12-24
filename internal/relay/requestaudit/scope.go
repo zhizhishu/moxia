@@ -107,6 +107,7 @@ type OpenAIConfig struct {
 type PlanChannelTarget = policyscope.PlanChannelTarget
 
 type Config struct {
+	localMatcher    *localMatcher
 	Local           StageConfig    `json:"local,omitempty"`
 	Decision        DecisionConfig `json:"decision,omitempty"`
 	DecisionTimeout time.Duration  `json:"-"`

@@ -162,11 +162,11 @@ func TestAPIKeyUsageScopedToKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	relayLogCacheLock.Lock()
-	relayLogCache = append(relayLogCache, model.RelayLog{ID: 5, UserID: alice.ID, APIKeyID: k1.ID, Time: now.Unix(), RequestModelName: "m-a", Cost: 0.5})
+	relayLogCache.add(model.RelayLog{ID: 5, UserID: alice.ID, APIKeyID: k1.ID, Time: now.Unix(), RequestModelName: "m-a", Cost: 0.5})
 	relayLogCacheLock.Unlock()
 	t.Cleanup(func() {
 		relayLogCacheLock.Lock()
-		relayLogCache = relayLogCache[:0]
+		relayLogCache = relayPendingRing{}
 		relayLogCacheLock.Unlock()
 	})
 

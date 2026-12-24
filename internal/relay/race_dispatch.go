@@ -4,49 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"time"
-
-	dbmodel "github.com/zhizhishu/moxia/internal/model"
-	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
-
-// runChannelRace executes concurrent/hedged requests across up to N available keys of a
-// single channel. Original interface preserved: it races only the first clamped batch of
-// keys and returns the untouched remainder for the caller to try next.
-func runChannelRace(
-	parentReq *relayRequest,
-	channel *dbmodel.Channel,
-	keys []dbmodel.ChannelKey,
-	outAdapter model.Outbound,
-	requestEndpoint string,
-	capabilityKey string,
-	firstTokenTimeoutSec int,
-) (attemptResult, []dbmodel.ChannelKey) {
-	concurrency := clampRaceConcurrency(channel.RaceKeyConcurrency)
-	if concurrency > len(keys) {
-		concurrency = len(keys)
-	}
-	racerKeys := keys[:concurrency]
-	remainingKeys := keys[concurrency:]
-
-	delay := raceDelay(channel)
-	template := parentReq.internalRequest
-	runtimeModel := runtimeModelForChannel(channel, template)
-
-	contenders := make([]raceContender, 0, len(racerKeys))
-	for i, key := range racerKeys {
-		contenders = append(contenders, raceContender{
-			channel:         channel,
-			key:             key,
-			internalRequest: template,
-			delay:           time.Duration(i) * delay,
-			runtimeModel:    runtimeModel,
-			capabilityKey:   capabilityKey,
-		})
-	}
-
-	result, _ := runRaceContenders(parentReq, contenders, requestEndpoint, firstTokenTimeoutSec)
-	return result, remainingKeys
-}
 
 // nextRaceWave peels the next wave (≤ raceWaveGlobalCap) off an interleaved contender
 // queue, honouring each channel's configured per-channel cap (clampRaceConcurrency).

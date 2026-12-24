@@ -22,3 +22,16 @@ type RelayLogBodyRef struct {
 }
 
 func (RelayLogBodyRef) TableName() string { return "relay_log_body_refs" }
+
+// RelayLogBodyWork is a durable hint, never authorization to delete or rewrite.
+// A fresh database and an upgraded one both start with an empty hint index.
+type RelayLogBodyWork struct {
+	Kind    string `gorm:"primaryKey;size:12"`
+	WorkKey string `gorm:"primaryKey;size:64"`
+}
+
+type RelayLogBodyCursor struct {
+	Kind    string `gorm:"primaryKey;size:12"`
+	AfterPK string `gorm:"size:64;not null"`
+	HighPK  string `gorm:"size:64;not null"`
+}

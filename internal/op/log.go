@@ -61,15 +61,9 @@ const relayLogPendingByteBudget = 64 << 20
 // 取 2 KiB 是保守值：真正的短列合计不到 1 KiB，多算的部分当作安全余量。
 const relayLogPendingRowOverhead = 2048
 
-var relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
+var relayLogCache relayPendingRing
 
 var relayLogCacheLock sync.Mutex
-
-// relayLogPendingBytes 是 relayLogCache 的保守 payload 字节估值，由 relayLogCacheLock 保护
-// （不新增锁，所以入队/淘汰/清空/重算都在同一次临界区里完成，永不阻塞转发）。
-// 不变量：>= 0，且每次变更后等于 §relayLogPendingBytesOf 对队列的累加
-// （除接写 relayLogCache 的测试会通过 relayLogPendingBytesSyncLocked 重算对齐）。
-var relayLogPendingBytes int64
 
 var relayLogFlushLock sync.Mutex
 
@@ -158,14 +152,9 @@ func RelayLogAdd(ctx context.Context, relayLog model.RelayLog) error {
 
 	relayLogCacheLock.Lock()
 	// 不落库模式也计入同一份 payload 预算：它同样是内存里的一队列日志。
-	if len(relayLogCache) == 0 && relayLogPendingBytes != 0 {
-		relayLogPendingBytes = 0
-	}
-	relayLogCache = append(relayLogCache, relayLog)
-	relayLogPendingBytes += relayLogPendingBytesOf(relayLog)
-	if len(relayLogCache) >= relayLogMaxSizeNoDB || relayLogPendingBytes > relayLogPendingByteBudget {
+	relayLogCache.push(relayLog, relayLogPendingBytesOf(relayLog))
+	if relayLogCache.n >= relayLogMaxSizeNoDB || relayLogCache.bytes > relayLogPendingByteBudget {
 		// 如果未启用日志保存，移除最旧的日志，保留最新的日志用于实时查询。
-		// 重建底层数组而不是 reslice，避免数组持续引用旧日志的 Request/ResponseContent 导致内存无法回收。
 		// 行数裁剪之后若仍超字节预算，helper 会继续从队头丢。
 		relayLogTrimCacheLocked(relayLogMaxSizeNoDB / 2)
 	}
@@ -204,7 +193,7 @@ func RelayLogQueueHealthGet() (RelayLogQueueHealth, error) {
 	relayLogCacheLock.Lock()
 	health := RelayLogQueueHealth{
 		PersistenceEnabled: enabled,
-		PendingCount:       len(relayLogCache),
+		PendingCount:       relayLogCache.n,
 		DroppedTotal:       relayLogPendingDropped,
 		WriteFailureTotal:  relayLogWriteFailures,
 		LastWriteFailureAt: relayLogLastWriteFailureAt,

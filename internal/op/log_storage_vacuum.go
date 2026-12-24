@@ -49,6 +49,13 @@ func relayLogVacuumDetailed(ctx context.Context, opts incrementalVacuumOptions) 
 	}
 	defer dbVacuumMu.Unlock()
 	mode, inc, err := sqliteVacuumLockedWithOpts(ctx, opts)
+	if opts.background && mode == "incremental" {
+		// Never escalate an automatic incremental pass to a blocking checkpoint.
+		if inc.ReclaimedPages > 0 && ctx.Err() == nil {
+			passiveReclaimCheckpoint(ctx)
+		}
+		return mode, inc, err
+	}
 	if err != nil {
 		return mode, inc, err
 	}

@@ -81,9 +81,9 @@ func RelayLogGetByID(ctx context.Context, id int64, scope *model.RelayLogScope) 
 		return nil, gorm.ErrRecordNotFound
 	}
 	relayLogCacheLock.Lock()
-	for i := range relayLogCache {
-		if relayLogCache[i].ID == id {
-			item := relayLogCache[i]
+	for i := range relayLogCache.n {
+		if relayLogCache.slot(i).row.ID == id {
+			item := relayLogCache.slot(i).row
 			relayLogCacheLock.Unlock()
 			if !relayLogMatchScope(item, scope) {
 				return nil, gorm.ErrRecordNotFound
@@ -175,15 +175,24 @@ func RelayLogMarkAudited(ctx context.Context, logID int64, verdict string, score
 func relayLogApplyAuditToCache(logID int64, verdict string, score, findingN int, trigger, reportJSON string) {
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
-	for i := range relayLogCache {
-		if relayLogCache[i].ID != logID {
+	for i := range relayLogCache.n {
+		slot := relayLogCache.slot(i)
+		if slot.row.ID != logID {
 			continue
 		}
-		relayLogCache[i].ModelAuditVerdict = verdict
-		relayLogCache[i].ModelAuditScore = score
-		relayLogCache[i].ModelAuditFindingN = findingN
-		relayLogCache[i].ModelAuditTrigger = trigger
-		relayLogCache[i].ModelAuditReport = reportJSON
+		slot.row.ModelAuditVerdict = verdict
+		slot.row.ModelAuditScore = score
+		slot.row.ModelAuditFindingN = findingN
+		slot.row.ModelAuditTrigger = trigger
+		slot.row.ModelAuditReport = reportJSON
+		updated := relayLogPendingBytesOf(slot.row)
+		relayLogCache.bytes += updated - slot.bytes
+		slot.bytes = updated
+		if relayLogCache.bytes > relayLogPendingByteBudget {
+			// The updated owner already exists in the DB. Keep other pending
+			// rows rather than letting an oversized report block their flush.
+			relayLogCache.removeAt(i)
+		}
 		return
 	}
 }

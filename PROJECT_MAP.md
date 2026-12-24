@@ -74,7 +74,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [prompt](web/src/components/modules/prompt/index.tsx) (19 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (11 files): `access-plan`, `channel`, `redact`, `setting`
-- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (35 files): `access-plan`, `apikey`, `channel`, `decision-base`, `log`,
+- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (33 files): `access-plan`, `apikey`, `channel`, `decision-base`, `log`,
   `model`, `request-audit`, `request-audit-contract`, `request-audit-guard`, `request-audit-reply-guard`, `setting`
 - [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
   `update`, `user`
@@ -352,16 +352,16 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
 - [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
-- [internal/db](internal/db) (98 Go files, including tests): database setup and frozen migration set.
+- [internal/db](internal/db) (99 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (105 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (329 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (341 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (565 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (569 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (9 Go files, including tests): shared cache snapshots and narrow runtime ports.

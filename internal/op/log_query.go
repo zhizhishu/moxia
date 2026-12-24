@@ -35,7 +35,7 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 	// 获取缓存中符合条件的日志
 	relayLogCacheLock.Lock()
 	var cachedLogs []model.RelayLog
-	for _, log := range relayLogCache {
+	for _, log := range relayLogCache.rows {
 		if !relayLogMatchScope(log, scope) {
 			continue
 		}

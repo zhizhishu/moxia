@@ -29,21 +29,9 @@ func RelayLogClear(ctx context.Context, scope *model.RelayLogScope) error {
 	}
 	// 手动清空丢掉的待落库日志还没落库，按原行为直接丢弃、不折进汇总
 	// （生产上只有一个落库间隔的量；进程里换过库时队列可能属于别的库）。
-	if scope == nil || (scope.UserID == 0 && scope.APIKeyID == 0) {
-		relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
-		relayLogPendingBytes = 0
-	} else {
-		filtered := relayLogCache[:0]
-		for _, log := range relayLogCache {
-			if !relayLogMatchScope(log, scope) {
-				filtered = append(filtered, log)
-			}
-		}
-		clear(relayLogCache[len(filtered):])
-		relayLogCache = filtered
-		// 按 scope 只删了一部分：直接按剩下的行重算，避免减法漂移。
-		relayLogPendingBytesSyncLocked()
-	}
+	relayLogCache.retain(func(row model.RelayLog) bool {
+		return scope != nil && (scope.UserID != 0 || scope.APIKeyID != 0) && !relayLogMatchScope(row, scope)
+	})
 	relayLogCacheLock.Unlock()
 
 	for {
@@ -67,6 +55,8 @@ func RelayLogClear(ctx context.Context, scope *model.RelayLogScope) error {
 	// 清空是用户想立刻腾出空间：没了引用的图片马上删（只给正在落库的留一分钟）。
 	// 清扫开头会删掉指向已不存在日志的引用行，上面 Pluck 失败的分支也一样兜得住。
 	relayLogImageSweepLogged(ctx, relayLogImageClearGrace)
-	_, _, _ = RelayLogSweepOrphanBodyChunks(ctx, 5000)
+	// An explicit clear retains the historical immediate sweep (up to 5000
+	// matches), including orphans beyond the background patrol window.
+	_, _, _ = relayBodySweepBeforeLiveEviction(ctx, 5000)
 	return nil
 }

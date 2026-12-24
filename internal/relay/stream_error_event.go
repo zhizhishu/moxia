@@ -274,7 +274,7 @@ const (
 // ALREADY-committed stream (meaningful content was flushed, so the channel can no
 // longer be swapped): it writes the in-band error envelope in the client's inbound
 // protocol exactly once. Shared by the two committed-failure sites (relayAttempt
-// .attempt and runChannelRace's winner), which used to duplicate this switch — and
+// .attempt and the winning wave contender), which used to duplicate this switch — and
 // both of which silently dropped the failure for OpenAI chat inbound, leaving the
 // client a truncated stream with no error frame and no [DONE].
 //

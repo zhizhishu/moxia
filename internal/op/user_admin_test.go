@@ -249,11 +249,11 @@ func TestUserUsageRangeDailyAndTopModels(t *testing.T) {
 	}
 	// 还没落库的内存日志也要算进去。
 	relayLogCacheLock.Lock()
-	relayLogCache = append(relayLogCache, model.RelayLog{ID: 7, UserID: user.ID, Time: day(1), RequestModelName: "m-small", Cost: 0.5})
+	relayLogCache.add(model.RelayLog{ID: 7, UserID: user.ID, Time: day(1), RequestModelName: "m-small", Cost: 0.5})
 	relayLogCacheLock.Unlock()
 	t.Cleanup(func() {
 		relayLogCacheLock.Lock()
-		relayLogCache = relayLogCache[:0]
+		relayLogCache = relayPendingRing{}
 		relayLogCacheLock.Unlock()
 	})
 

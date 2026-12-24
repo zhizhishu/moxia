@@ -230,7 +230,7 @@ func TestStorageCanceledClearPreservesPending(t *testing.T) {
 	}
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
-	if len(relayLogCache) != 1 || relayLogCache[0].ID != 99001 || relayLogCache[0].RequestContent != "keep pending" {
+	if relayLogCache.n != 1 || relayLogCache.slot(0).row.ID != 99001 || relayLogCache.slot(0).row.RequestContent != "keep pending" {
 		t.Fatalf("canceled/busy clear changed pending rows: %+v", relayLogCache)
 	}
 }

@@ -49,11 +49,11 @@ func TestUserAndKeyUsageRetentionSnapshots(t *testing.T) {
 	}
 	relayLogCacheLock.Lock()
 	original := relayLogCache
-	relayLogCache = []model.RelayLog{
+	relayLogCache = relayRingForTest([]model.RelayLog{
 		rows[0], // Already persisted. Count it exactly once.
 		{ID: 12, Time: day(0), UserID: user.ID, APIKeyID: a, BillingModel: "alpha", InputTokens: 7, OutputTokens: 1, Cost: 0.75},
 		{ID: 13, Time: day(0), UserID: user.ID, APIKeyID: b, ErrorStrategy: statsNotCountedMarker, Cost: 1024},
-	}
+	})
 	relayLogCacheLock.Unlock()
 	t.Cleanup(func() {
 		relayLogCacheLock.Lock()

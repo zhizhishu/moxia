@@ -3,7 +3,6 @@ package op
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +15,11 @@ var relayBodyColumns = [3]string{"request_content", "upstream_request_body", "re
 
 const relayBodyProjection = "id, request_content, upstream_request_body, response_content"
 
-func relayBodyLegacyPage(ctx context.Context, read *gorm.DB, upper int64, limit int, octet bool) ([]model.RelayLog, error) {
+func relayBodyLegacyQuery(read *gorm.DB, ids []int64, octet bool) *gorm.DB {
+	return relayBodyLegacyFilter(read, octet).Where("id IN ?", ids)
+}
+
+func relayBodyLegacyFilter(read *gorm.DB, octet bool) *gorm.DB {
 	var terms []string
 	var args []any
 	for _, col := range relayBodyColumns {
@@ -28,13 +31,7 @@ func relayBodyLegacyPage(ctx context.Context, read *gorm.DB, upper int64, limit 
 		terms = append(terms, "("+relayLogColumnBytesSQL(col, octet)+" >= ? AND "+prefix+" <> ?)")
 		args = append(args, RelayLogBodyChunkThreshold, len(RelayLogBodySentinelPrefix), RelayLogBodySentinelPrefix)
 	}
-	query := read.WithContext(ctx).Select(relayBodyProjection).Where("id > 0")
-	if upper > 0 {
-		query = query.Where("id < ?", upper)
-	}
-	var rows []model.RelayLog
-	err := query.Where("("+strings.Join(terms, " OR ")+")", args...).Order("id DESC").Limit(limit).Find(&rows).Error
-	return rows, err
+	return read.Model(&model.RelayLog{}).Where("("+strings.Join(terms, " OR ")+")", args...)
 }
 
 // All compression happens before opening the transaction. The second read under
@@ -165,48 +162,62 @@ func RelayLogCompactLegacyBodies(ctx context.Context, maxRows int, maxDuration t
 	if err != nil {
 		return
 	}
-	var upper int64
+	if err = relayBodyPatrol(work, bodyWorkLegacy, relayBodyPatrolPage, octet); err != nil {
+		return
+	}
 	first := true
-	for compactedRows < maxRows {
-		rows, e := relayBodyLegacyPage(work, read, upper, min(16, maxRows-compactedRows), octet)
-		if e != nil || len(rows) == 0 {
+	for examined := 0; examined < maxRows; {
+		keys, e := relayBodyWorkKeys(read.WithContext(work), bodyWorkLegacy, min(8, maxRows-examined))
+		if e != nil || len(keys) == 0 {
 			return compactedRows, savedBytes, e
 		}
-		upper = rows[len(rows)-1].ID
-		for batch := range slices.Chunk(rows, 8) {
-			if !first {
-				timer := time.NewTimer(15 * time.Millisecond)
-				select {
-				case <-work.Done():
-					timer.Stop()
-					return compactedRows, savedBytes, work.Err()
-				case <-timer.C:
-				}
-			}
-			first = false
-			next, chunks, refs := relayLogPrepareBatchBodies(batch, time.Now().Unix())
-			// Don't invalidate capacity-cleanup's already selected victims.
-			// Lock order is always maintenance, write transaction, cache.
-			if !relayLogStorageMutationMu.TryLock() {
-				return compactedRows, savedBytes, nil
-			}
-			e = func() error {
-				defer relayLogStorageMutationMu.Unlock()
-				n, delta, writeErr := relayBodyCompactBatch(work, batch, next, chunks, refs)
-				if n > 0 {
-					compactedRows += n
-					savedBytes += delta
-					relayLogStorageCache.Lock()
-					relayLogStorageCache.generation++
-					clear(relayLogStorageCache.entries)
-					relayLogStorageCache.Unlock()
-				}
-				return writeErr
-			}()
-			if e != nil {
-				return compactedRows, savedBytes, e
+		ids, e := relayBodyIDs(keys)
+		if e != nil {
+			return compactedRows, savedBytes, e
+		}
+		var batch []model.RelayLog
+		e = relayBodyLegacyQuery(read.WithContext(work), ids, octet).Select(relayBodyProjection).Order("id").Find(&batch).Error
+		if e != nil {
+			return compactedRows, savedBytes, e
+		}
+		if !first {
+			timer := time.NewTimer(15 * time.Millisecond)
+			select {
+			case <-work.Done():
+				timer.Stop()
+				return compactedRows, savedBytes, work.Err()
+			case <-timer.C:
 			}
 		}
+		first = false
+		next, chunks, refs := relayLogPrepareBatchBodies(batch, time.Now().Unix())
+		if !relayLogStorageMutationMu.TryLock() {
+			return compactedRows, savedBytes, nil
+		}
+		e = func() error {
+			defer relayLogStorageMutationMu.Unlock()
+			n, delta, writeErr := relayBodyCompactBatch(work, batch, next, chunks, refs)
+			if n > 0 {
+				compactedRows += n
+				savedBytes += delta
+				relayLogStorageCache.Lock()
+				relayLogStorageCache.generation++
+				clear(relayLogStorageCache.entries)
+				relayLogStorageCache.Unlock()
+			}
+			return writeErr
+		}()
+		if e != nil {
+			return compactedRows, savedBytes, e
+		}
+		// Ack only after commit. A crash between commit and ack just rechecks
+		// the now-inline/sentinel predicate instead of rewriting the row twice.
+		if e = db.WriteTx(work, func(tx *gorm.DB) error {
+			return relayBodyAck(tx, bodyWorkLegacy, keys)
+		}); e != nil {
+			return compactedRows, savedBytes, e
+		}
+		examined += len(keys)
 	}
 	return
 }

@@ -108,15 +108,14 @@ func modelRankLogs(ctx context.Context) ([]model.RelayLog, error) {
 	}
 
 	seen := make(map[int64]struct{}, len(dbLogs))
-	logs := make([]model.RelayLog, 0, len(dbLogs)+len(relayLogCache))
+	logs := make([]model.RelayLog, 0, len(dbLogs))
 	for _, relayLog := range dbLogs {
 		seen[relayLog.ID] = struct{}{}
 		logs = append(logs, relayLog)
 	}
 
 	relayLogCacheLock.Lock()
-	cachedLogs := make([]model.RelayLog, len(relayLogCache))
-	copy(cachedLogs, relayLogCache)
+	cachedLogs := relayLogCache.snapshot()
 	relayLogCacheLock.Unlock()
 
 	for _, relayLog := range cachedLogs {

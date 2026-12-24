@@ -327,8 +327,7 @@ func logAnomalyLogs(ctx context.Context, since int64) ([]model.RelayLog, error) 
 	}
 
 	relayLogCacheLock.Lock()
-	cachedLogs := make([]model.RelayLog, len(relayLogCache))
-	copy(cachedLogs, relayLogCache)
+	cachedLogs := relayLogCache.snapshot()
 	relayLogCacheLock.Unlock()
 
 	seen := make(map[int64]struct{}, len(dbLogs))

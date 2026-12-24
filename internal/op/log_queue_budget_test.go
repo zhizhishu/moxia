@@ -23,15 +23,13 @@ import (
 func resetRelayLogQueueForTest(t *testing.T) {
 	t.Helper()
 	relayLogCacheLock.Lock()
-	relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
-	relayLogPendingBytes = 0
+	relayLogCache = relayPendingRing{}
 	relayLogPendingDropped = 0
 	relayLogDropWarnAt = time.Time{}
 	relayLogCacheLock.Unlock()
 	t.Cleanup(func() {
 		relayLogCacheLock.Lock()
-		relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
-		relayLogPendingBytes = 0
+		relayLogCache = relayPendingRing{}
 		relayLogCacheLock.Unlock()
 	})
 }
@@ -40,7 +38,7 @@ func resetRelayLogQueueForTest(t *testing.T) {
 func pendingSnapshot() (int, int64) {
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
-	return len(relayLogCache), relayLogPendingBytes
+	return relayLogCache.n, relayLogCache.bytes
 }
 
 func pendingBytesSumOf(t *testing.T) int64 {
@@ -48,8 +46,8 @@ func pendingBytesSumOf(t *testing.T) int64 {
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
 	var total int64
-	for i := range relayLogCache {
-		total += relayLogPendingBytesOf(relayLogCache[i])
+	for i := range relayLogCache.n {
+		total += relayLogPendingBytesOf(relayLogCache.slot(i).row)
 	}
 	return total
 }
@@ -175,8 +173,8 @@ func TestRelayLogPendingBudgetEvictsOldestByBytes(t *testing.T) {
 	}
 	// 保留的是最新的那几行（队头被丢）。
 	relayLogCacheLock.Lock()
-	newestKept := relayLogCache[len(relayLogCache)-1].ID
-	oldestKept := relayLogCache[0].ID
+	newestKept := relayLogCache.slot(relayLogCache.n - 1).row.ID
+	oldestKept := relayLogCache.slot(0).row.ID
 	relayLogCacheLock.Unlock()
 	if newestKept != rows {
 		t.Fatalf("最新一行应保留，实际最新保留 ID=%d", newestKept)
@@ -214,7 +212,7 @@ func TestRelayLogPendingBudgetKeepsRowRuleForSmallRows(t *testing.T) {
 	}
 	relayLogCacheLock.Lock()
 	dropped := relayLogPendingDropped
-	newest := relayLogCache[len(relayLogCache)-1].ID
+	newest := relayLogCache.slot(relayLogCache.n - 1).row.ID
 	relayLogCacheLock.Unlock()
 	if dropped != 100 {
 		t.Fatalf("应丢 100 条，实际 %d", dropped)
@@ -254,12 +252,11 @@ func TestRelayLogNextBatchCapsSnapshotToBudget(t *testing.T) {
 
 	// 直接摆队列（走 production 入队会被预算淘汰，这里要的是"满队列"的形状）。
 	relayLogCacheLock.Lock()
-	relayLogCache = make([]model.RelayLog, 0, 48)
+	relayLogCache = relayPendingRing{}
 	for i := 0; i < 40; i++ {
-		relayLogCache = append(relayLogCache, model.RelayLog{ID: int64(i + 1), ResponseContent: strings.Repeat("b", 2<<20)})
+		relayLogCache.add(model.RelayLog{ID: int64(i + 1), ResponseContent: strings.Repeat("b", 2<<20)})
 	}
-	relayLogPendingBytesSyncLocked()
-	batch := relayLogNextBatchLocked()
+	batch, _ := relayLogCache.batch()
 	relayLogCacheLock.Unlock()
 
 	if len(batch) == 0 {
@@ -294,7 +291,7 @@ func TestRelayLogPendingBudgetHoldsWhileFlusherInFlight(t *testing.T) {
 	// 模拟在途 flush 已经取走的那一份。
 	relayLogAddPending(model.RelayLog{ID: 1, ResponseContent: strings.Repeat("p", 1<<20)})
 	relayLogCacheLock.Lock()
-	held := relayLogNextBatchLocked()
+	held, _ := relayLogCache.batch()
 	relayLogCacheLock.Unlock()
 	var heldBytes int64
 	for i := range held {
@@ -402,11 +399,10 @@ func TestRelayLogTrimRecountsBeforeByteCut(t *testing.T) {
 	row := strings.Repeat("x", 1<<20)
 	relayLogCacheLock.Lock()
 	for i := 0; i < 100; i++ {
-		relayLogCache = append(relayLogCache, model.RelayLog{ID: int64(i + 1), ResponseContent: row})
+		relayLogCache.add(model.RelayLog{ID: int64(i + 1), ResponseContent: row})
 	}
-	relayLogPendingBytesSyncLocked()
 	relayLogTrimCacheLocked(50)
-	rows, first, bytes := len(relayLogCache), relayLogCache[0].ID, relayLogPendingBytes
+	rows, first, bytes := relayLogCache.n, relayLogCache.slot(0).row.ID, relayLogCache.bytes
 	relayLogCacheLock.Unlock()
 	if rows != 50 || first != 51 || bytes > relayLogPendingByteBudget || bytes != pendingBytesSumOf(t) {
 		t.Fatalf("row cut over-evicted or drifted: rows=%d first=%d bytes=%d", rows, first, bytes)
@@ -419,12 +415,12 @@ func TestRelayLogScopedClearReleasesBackingReferences(t *testing.T) {
 	relayLogAddPending(model.RelayLog{ID: 9201, UserID: 2, ResponseContent: "keep"})
 	relayLogAddPending(model.RelayLog{ID: 9202, UserID: 1, ResponseContent: strings.Repeat("private", 1024)})
 	relayLogCacheLock.Lock()
-	backing := relayLogCache
+	backing := relayLogCache.slot(1)
 	relayLogCacheLock.Unlock()
 	if err := RelayLogClear(ctx, &model.RelayLogScope{UserID: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if backing[1].ID != 0 || backing[1].ResponseContent != "" {
+	if backing.row.ID != 0 || backing.row.ResponseContent != "" {
 		t.Fatal("scoped clear retained the removed row beyond slice length")
 	}
 	if rows, bytes := pendingSnapshot(); rows != 1 || bytes != pendingBytesSumOf(t) {

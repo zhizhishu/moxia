@@ -8,7 +8,6 @@ import (
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
-	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 竞速输家的渠道 RPM 口径（fix-1128 件1）：上游已经成功回了 2xx、只是被赢家取消的
@@ -16,21 +15,28 @@ import (
 // 比上游真实看到的低，上限会被竞速悄悄打穿。
 func TestChannelRaceCountsRPMForCanceled2xxLoser(t *testing.T) {
 	// 输家（Bearer loser）立刻把 2xx 头刷出来、正文等测试收尾才放行：注定在内容
-	// 探测阶段被赢家取消，但上游那次请求已经成功返回。赢家（Bearer fast）慢 50ms，
-	// 保证输家的 2xx 头一定先到、其探测一定处于被取消的窗口内，结果确定性成立。
-	releaseBody := make(chan struct{})
+	// 探测阶段被赢家取消；赢家收到输家已刷出 2xx 的信号后才答复，不靠 sleep 猜到达顺序。
+	releaseBody, loserFlushed := make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") == "Bearer loser" {
 			responseWriter.Header().Set("Content-Type", "application/json")
 			responseWriter.WriteHeader(http.StatusOK)
-			if flusher, ok := responseWriter.(http.Flusher); ok {
-				flusher.Flush()
+			if err := http.NewResponseController(responseWriter).Flush(); err != nil {
+				t.Errorf("flush loser headers: %v", err)
+				return
 			}
+			close(loserFlushed)
 			<-releaseBody
 			_, _ = responseWriter.Write([]byte(`{"id":"loser","choices":[{"message":{"role":"assistant","content":"late"},"finish_reason":"stop"}]}`))
 			return
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-loserFlushed:
+		case <-time.After(10 * time.Second):
+			t.Error("loser never flushed a 2xx response")
+			responseWriter.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
 		responseWriter.Header().Set("Content-Type", "application/json")
 		_, _ = responseWriter.Write([]byte(`{"id":"race-win","choices":[{"message":{"role":"assistant","content":"fast"},"finish_reason":"stop"}]}`))
 	}))
@@ -41,18 +47,11 @@ func TestChannelRaceCountsRPMForCanceled2xxLoser(t *testing.T) {
 	t.Cleanup(balancer.ResetChannelGates)
 
 	_, request, channel := setupRaceTestRequest(t, server.URL)
-	result, _ := runChannelRace(
-		request,
-		channel,
-		[]dbmodel.ChannelKey{
-			{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "loser"},
-			{ID: 2, ChannelID: channel.ID, Enabled: true, ChannelKey: "fast"},
-		},
-		outbound.Get(outbound.OutboundTypeOpenAIChat),
-		"chat",
-		"",
-		0,
-	)
+	keys := []dbmodel.ChannelKey{
+		{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "loser"},
+		{ID: 2, ChannelID: channel.ID, Enabled: true, ChannelKey: "fast"},
+	}
+	result, _ := runGroupRace(request, singleChannelTestQueue(request, channel, keys), "chat", 0)
 	if !result.Success {
 		t.Fatalf("race failed: %v", result.Err)
 	}
@@ -80,18 +79,11 @@ func TestChannelRaceDoesNotCountFailedLoserTowardRPM(t *testing.T) {
 	t.Cleanup(balancer.ResetChannelGates)
 
 	_, request, channel := setupRaceTestRequest(t, server.URL)
-	result, _ := runChannelRace(
-		request,
-		channel,
-		[]dbmodel.ChannelKey{
-			{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "failing"},
-			{ID: 2, ChannelID: channel.ID, Enabled: true, ChannelKey: "fast"},
-		},
-		outbound.Get(outbound.OutboundTypeOpenAIChat),
-		"chat",
-		"",
-		0,
-	)
+	keys := []dbmodel.ChannelKey{
+		{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "failing"},
+		{ID: 2, ChannelID: channel.ID, Enabled: true, ChannelKey: "fast"},
+	}
+	result, _ := runGroupRace(request, singleChannelTestQueue(request, channel, keys), "chat", 0)
 	if !result.Success {
 		t.Fatalf("race failed: %v", result.Err)
 	}

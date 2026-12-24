@@ -42,6 +42,7 @@ func (s *auditSnapshot) resolve(raw string, readErr error) *requestaudit.Config 
 		}
 		return s.cfg
 	}
+	cfg.PrepareLocalRules()
 	s.cfg = cfg
 	return cfg
 }

@@ -41,7 +41,7 @@ func TestRelayLogDeepPageMatchesFullMergeSort(t *testing.T) {
 	}
 	relayLogCacheLock.Lock()
 	saved := relayLogCache
-	relayLogCache = append([]model.RelayLog(nil), cached...)
+	relayLogCache = relayRingForTest(cached)
 	relayLogCacheLock.Unlock()
 	t.Cleanup(func() {
 		relayLogCacheLock.Lock()

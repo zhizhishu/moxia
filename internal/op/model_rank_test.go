@@ -70,7 +70,7 @@ func TestModelRequestRankGroupsByRequestedModelIncludingCache(t *testing.T) {
 	}
 
 	relayLogCacheLock.Lock()
-	relayLogCache = append(relayLogCache, model.RelayLog{
+	relayLogCache.add(model.RelayLog{
 		ID:               4002,
 		Time:             now,
 		RequestModelName: "glm-5.1",

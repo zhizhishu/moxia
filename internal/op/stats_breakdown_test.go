@@ -181,11 +181,11 @@ func TestStatsAggregateDedupesPendingAgainstDB(t *testing.T) {
 	outside := model.RelayLog{ID: 503, Time: now.AddDate(0, 0, -2).Unix(), UserID: 7, RequestModelName: "m", Cost: 8, Severity: model.RelayLogSeveritySuccess}
 	notCounted := model.RelayLog{ID: 504, Time: now.Unix(), UserID: 7, RequestModelName: "m", Cost: 16, ErrorStrategy: model.RelayLogErrorStrategyLocalValidation}
 	relayLogCacheLock.Lock()
-	relayLogCache = append(relayLogCache, stored, pendingOnly, outside, notCounted)
+	relayLogCache.add(stored, pendingOnly, outside, notCounted)
 	relayLogCacheLock.Unlock()
 	t.Cleanup(func() {
 		relayLogCacheLock.Lock()
-		relayLogCache = relayLogCache[:0]
+		relayLogCache = relayPendingRing{}
 		relayLogCacheLock.Unlock()
 	})
 

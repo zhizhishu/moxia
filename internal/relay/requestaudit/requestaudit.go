@@ -196,22 +196,6 @@ func (a *Auditor) resolveMethod(m *MethodOutcome) bool {
 	return false
 }
 
-// matchLiterals 本地字面匹配：子串、不区分大小写（中文无大小写、英文用户预期
-// 不敏感）。只识别明确定义的词条，不做正则/语义猜测。返回命中的词条。
-func matchLiterals(sample string, literals []string) []string {
-	lowered := strings.ToLower(sample)
-	hits := make([]string, 0, 1)
-	for _, literal := range literals {
-		if literal == "" {
-			continue
-		}
-		if strings.Contains(lowered, strings.ToLower(literal)) {
-			hits = append(hits, literal)
-		}
-	}
-	return hits
-}
-
 // RequestInput carries a full body, a raw sample, or an uncovered reason.
 type RequestInput struct {
 	Body               []byte
@@ -245,13 +229,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 	unauditedReasons := make([]string, 0, 2)
 
 	// ── 阶段 1：本地字面规则（零上游、零调用数）──
-	localRules := make([]Rule, 0, len(rules))
-	for _, r := range rules {
-		if len(r.Literals) > 0 {
-			localRules = append(localRules, r)
-		}
-	}
-	if cfg.Local.Mode != ModeOff && len(localRules) > 0 {
+	if local := cfg.localRules(); local != nil && len(local.rules) > 0 {
 		started := a.now()
 		method := MethodOutcome{Method: MethodLocal, Audited: true, Model: ""}
 		if sampleUnavailable {
@@ -260,20 +238,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			method.Reason = "uncovered input: " + input.Uncovered
 			unauditedReasons = append(unauditedReasons, "local: "+method.Reason)
 		}
-		text := string(sample)
-		blocked := false
-		for _, r := range localRules {
-			hits := matchLiterals(text, r.Literals)
-			if len(hits) == 0 {
-				continue
-			}
-			// 字面命中是确定事件不是概率：按 1.0 记，阈值恒过。
-			out.Findings = append(out.Findings, Finding{Method: MethodLocal, RuleID: r.ID, Name: r.Name, Action: r.Action, Probability: 1.0})
-			if r.Action == ActionBlock {
-				blocked = true
-			}
-		}
-		method.Blocked = blocked
+		out.Findings, method.Blocked = local.find(string(sample))
 		method.applyMode(cfg.Local.Mode, len(out.Findings) > 0)
 		method.DurationMs = a.now().Sub(started).Milliseconds()
 		out.Methods = append(out.Methods, method)

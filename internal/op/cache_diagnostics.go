@@ -123,11 +123,10 @@ func cacheDiagnosticLogs(ctx context.Context) ([]model.RelayLog, error) {
 	RelayLogHydrateBodiesBestEffort(ctx, dbLogs)
 
 	// Snapshot the in-memory cache under the lock BEFORE sizing logs, so the capacity hint
-	// reads the local copy's length instead of len(relayLogCache) unlocked (a data race the
+	// reads the local copy's length instead of relayLogCache.n unlocked (a data race the
 	// background flusher now makes reachable — it reassigns the slice header off-request).
 	relayLogCacheLock.Lock()
-	cachedLogs := make([]model.RelayLog, len(relayLogCache))
-	copy(cachedLogs, relayLogCache)
+	cachedLogs := relayLogCache.snapshot()
 	relayLogCacheLock.Unlock()
 
 	seen := make(map[int64]struct{}, len(dbLogs))

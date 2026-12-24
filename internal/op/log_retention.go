@@ -56,7 +56,7 @@ func RelayLogSaveDBTask(ctx context.Context) error {
 
 	// 如果未启用日志保存，检查缓存大小，如果超过限制则清理旧日志
 	relayLogCacheLock.Lock()
-	if len(relayLogCache) > relayLogMaxSizeNoDB || relayLogPendingBytes > relayLogPendingByteBudget {
+	if relayLogCache.n > relayLogMaxSizeNoDB || relayLogCache.bytes > relayLogPendingByteBudget {
 		relayLogTrimCacheLocked(relayLogMaxSizeNoDB / 2)
 	}
 	relayLogCacheLock.Unlock()

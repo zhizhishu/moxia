@@ -37,6 +37,33 @@ func TestAuditAndDecisionSnapshotsPreserveHealthyValues(t *testing.T) {
 	}
 }
 
+func TestLocalRuleSnapshotReload(t *testing.T) {
+	const first = `{"enabled":true,"rules":[{"id":"r","name":"first","action":"warn","literals":["old"]}]}`
+	const second = `{"enabled":true,"rules":[{"id":"r","name":"second","action":"block","literals":["new"]}]}`
+	var s auditSnapshot
+	old := s.resolve(first, nil)
+	if old != s.resolve(first, nil) {
+		t.Fatal("identical config replaced the snapshot")
+	}
+	current := s.resolve(second, nil)
+	if current == old || s.resolve("{", nil) != current || s.resolve("", errors.New("read")) != current {
+		t.Fatal("snapshot replacement or retention failed")
+	}
+	a := requestaudit.NewAuditor(nil, nil)
+	check := func(cfg *requestaudit.Config, sample, name string, blocked bool) {
+		t.Helper()
+		out := a.Audit(t.Context(), cfg, 0, "", []byte(sample))
+		if out.Blocked != blocked || name == "" && len(out.Findings) != 0 ||
+			name != "" && (len(out.Findings) != 1 || out.Findings[0].Name != name) {
+			t.Fatalf("%q: got %+v, want %q/%t", sample, out, name, blocked)
+		}
+	}
+	check(old, "OLD", "first", false)
+	check(old, "NEW", "", false)
+	check(current, "OLD", "", false)
+	check(current, "NEW", "second", true)
+}
+
 func TestObservedStagesStoreTheirOwnSample(t *testing.T) {
 	recorder := captureAuditRecords(t)
 	useAuditHookMocks(t, auditHookDecisions(.95), auditHookModeration(true))

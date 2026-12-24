@@ -97,7 +97,7 @@ func relayLogStorageMeasured(ctx context.Context, scope *model.RelayLogScope) (r
 				measureCtx, cancel := context.WithTimeout(context.Background(), relayLogStorageMeasureTimeout)
 				defer cancel()
 				includeIndex := copiedScope == nil || (copiedScope.UserID == 0 && copiedScope.APIKeyID == 0)
-				measurement, queryErr := relayLogMeasureStorage(measureCtx, readConn, copiedScope, includeIndex)
+				measurement, queryErr := relayLogMeasureForCache(measureCtx, readConn, copiedScope, includeIndex)
 				ttl := relayLogStorageTTL
 				if queryErr != nil {
 					ttl = 15 * time.Second
@@ -140,8 +140,7 @@ func relayLogStorageInfoBounded(ctx context.Context, scope *model.RelayLogScope)
 
 	// 未落库的缓存也算进"已用"：它们迟早进 DB，漏算会让上限永远滞后一步。
 	relayLogCacheLock.Lock()
-	cachedLogs := make([]model.RelayLog, len(relayLogCache))
-	copy(cachedLogs, relayLogCache)
+	cachedLogs := relayLogCache.snapshot()
 	relayLogCacheLock.Unlock()
 	for _, relayLog := range cachedLogs {
 		if !relayLogMatchScope(relayLog, scope) {

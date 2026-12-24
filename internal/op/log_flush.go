@@ -25,11 +25,11 @@ func relayLogFlushToDB(ctx context.Context) error {
 		return relayLogRetryError
 	}
 	relayLogCacheLock.Lock()
-	if len(relayLogCache) == 0 {
+	if relayLogCache.n == 0 {
 		relayLogCacheLock.Unlock()
 		return nil
 	}
-	batch := relayLogNextBatchLocked()
+	batch, through := relayLogCache.batch()
 	relayLogCacheLock.Unlock()
 
 	writeErr := relayLogCheckDiskBudget(ctx, batch)
@@ -79,7 +79,7 @@ func relayLogFlushToDB(ctx context.Context) error {
 			relayLogCacheLock.Lock()
 			relayLogPendingDropped += int64(len(batch))
 			relayLogCacheLock.Unlock()
-			relayLogRemoveFlushed(batch)
+			relayLogRemoveFlushed(through)
 		}
 		return writeErr
 	}
@@ -96,7 +96,7 @@ func relayLogFlushToDB(ctx context.Context) error {
 			log.Warnf("relay log projections not written: %v", err)
 		}
 	}
-	relayLogRemoveFlushed(batch)
+	relayLogRemoveFlushed(through)
 	return nil
 }
 
@@ -141,37 +141,12 @@ func relayLogPermanentWriteError(err error) bool {
 	return strings.Contains(message, "constraint failed") || strings.Contains(message, "value too long") || strings.Contains(message, "data too long")
 }
 
-// ID-based removal preserves new entries when the head was evicted during I/O.
-func relayLogRemoveFlushed(batch []model.RelayLog) {
-	flushed := make(map[int64]struct{}, len(batch))
-	for _, relayLog := range batch {
-		flushed[relayLog.ID] = struct{}{}
-	}
-
+// The batch is a FIFO prefix; newer admissions (even replays of the same ID)
+// cannot be mistaken for an old slot after wraparound.
+func relayLogRemoveFlushed(through uint64) {
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
-	if len(relayLogCache) == 0 {
-		return
-	}
-	capHint := len(relayLogCache) - len(flushed)
-	if capHint < relayLogMaxSize {
-		capHint = relayLogMaxSize
-	}
-	remaining := make([]model.RelayLog, 0, capHint)
-	removedBytes := int64(0)
-	for _, relayLog := range relayLogCache {
-		if _, ok := flushed[relayLog.ID]; ok {
-			// 只扣实际被移除的行：flush 在途期间队头可能已被淘汰，那部分已经扣过了。
-			removedBytes += relayLogPendingBytesOf(relayLog)
-			continue
-		}
-		remaining = append(remaining, relayLog)
-	}
-	relayLogCache = remaining
-	relayLogPendingBytes -= removedBytes
-	if relayLogPendingBytes < 0 {
-		relayLogPendingBytes = 0
-	}
+	relayLogCache.finish(through)
 }
 
 func relayLogFlushNotify() {

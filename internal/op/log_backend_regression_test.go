@@ -48,7 +48,7 @@ func TestRelayLogLockedWriteRetainsAndRetries(t *testing.T) {
 		t.Fatalf("expected actual SQLite lock error, got %v", err)
 	}
 	relayLogCacheLock.Lock()
-	pending, failures := len(relayLogCache), relayLogWriteFailures
+	pending, failures := relayLogCache.n, relayLogWriteFailures
 	relayLogCacheLock.Unlock()
 	if pending != 1 {
 		t.Fatalf("lost locked row: pending=%d", pending)
@@ -102,7 +102,7 @@ func TestRelayLogPartialBatchReplayIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	relayLogCacheLock.Lock()
-	relayLogCache = rows
+	relayLogCache = relayRingForTest(rows)
 	relayLogCacheLock.Unlock()
 	if err := relayLogFlushToDB(ctx); err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestRelayLogPoisonBatchRollsBackAndCountsDrops(t *testing.T) {
 	relayLogCacheLock.Lock()
 	before := relayLogPendingDropped
 	for i := 0; i < 101; i++ {
-		relayLogCache = append(relayLogCache, model.RelayLog{ID: int64(73000 + i), Time: 1})
+		relayLogCache.add(model.RelayLog{ID: int64(73000 + i), Time: 1})
 	}
 	relayLogCacheLock.Unlock()
 	if err := relayLogFlushToDB(ctx); err == nil {
@@ -138,8 +138,8 @@ func TestRelayLogPoisonBatchRollsBackAndCountsDrops(t *testing.T) {
 	}
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
-	if len(relayLogCache) != 0 || relayLogPendingDropped-before != 101 {
-		t.Fatalf("pending=%d drops=%d", len(relayLogCache), relayLogPendingDropped-before)
+	if relayLogCache.n != 0 || relayLogPendingDropped-before != 101 {
+		t.Fatalf("pending=%d drops=%d", relayLogCache.n, relayLogPendingDropped-before)
 	}
 }
 

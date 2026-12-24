@@ -11,35 +11,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
-// canChannelRace reports whether the channel and request qualify for multi-key racing.
-func canChannelRace(req *relayRequest, channel *dbmodel.Channel, availableKeys []dbmodel.ChannelKey) bool {
-	if req == nil || channel == nil {
-		return false
-	}
-	if !channel.RaceMode {
-		return false
-	}
-	if req.interventionKeyID > 0 {
-		return false
-	}
-	if len(availableKeys) < 2 {
-		return false
-	}
-	if req.internalRequest == nil {
-		return false
-	}
-	if req.internalRequest.IsEmbeddingRequest() {
-		return false
-	}
-	if req.internalRequest.IsImageGenerationRequest() {
-		return false
-	}
-	if isVideoRequest(req) {
-		return false
-	}
-	return true
-}
-
 // isVideoRequest checks if the request is for video generation or manipulation.
 func isVideoRequest(req *relayRequest) bool {
 	if req == nil || req.c == nil || req.c.Request == nil {

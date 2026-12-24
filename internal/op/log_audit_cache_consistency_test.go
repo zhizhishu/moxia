@@ -64,18 +64,12 @@ func seedCachedLogWith(t *testing.T, id int64, verdict string, score int, report
 
 	// 把它放进内存缓存 —— 模拟"这条日志正是刚产生、还热在缓存里的那条"。
 	relayLogCacheLock.Lock()
-	relayLogCache = append(relayLogCache, row)
+	relayLogCache.add(row)
 	relayLogCacheLock.Unlock()
 
 	t.Cleanup(func() {
 		relayLogCacheLock.Lock()
-		kept := relayLogCache[:0]
-		for _, item := range relayLogCache {
-			if item.ID != row.ID {
-				kept = append(kept, item)
-			}
-		}
-		relayLogCache = kept
+		relayLogCache.retain(func(item model.RelayLog) bool { return item.ID != row.ID })
 		relayLogCacheLock.Unlock()
 		_ = db.GetDB().WithContext(context.Background()).Delete(&model.RelayLog{}, row.ID).Error
 	})
@@ -126,13 +120,7 @@ func TestAuditMarkSurvivesAfterCacheEviction(t *testing.T) {
 
 	// 模拟缓存被挤出。
 	relayLogCacheLock.Lock()
-	kept := relayLogCache[:0]
-	for _, item := range relayLogCache {
-		if item.ID != id {
-			kept = append(kept, item)
-		}
-	}
-	relayLogCache = kept
+	relayLogCache.retain(func(item model.RelayLog) bool { return item.ID != id })
 	relayLogCacheLock.Unlock()
 
 	got, err := RelayLogGetByID(ctx, id, nil)
@@ -164,13 +152,7 @@ const retiredProbeReport = `{"verdict":"high","score":67,"disclaimer":"x",` +
 func evictCachedLog(t *testing.T, id int64) {
 	t.Helper()
 	relayLogCacheLock.Lock()
-	kept := relayLogCache[:0]
-	for _, item := range relayLogCache {
-		if item.ID != id {
-			kept = append(kept, item)
-		}
-	}
-	relayLogCache = kept
+	relayLogCache.retain(func(item model.RelayLog) bool { return item.ID != id })
 	relayLogCacheLock.Unlock()
 }
 
@@ -261,10 +243,10 @@ func assertCacheReportUnchanged(t *testing.T, id int64, want string) {
 	t.Helper()
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
-	for i := range relayLogCache {
-		if relayLogCache[i].ID == id {
-			if relayLogCache[i].ModelAuditReport != want {
-				t.Fatalf("读详情改写了缓存里的报告副本\n got  %s\n want %s", relayLogCache[i].ModelAuditReport, want)
+	for i := range relayLogCache.n {
+		if relayLogCache.slot(i).row.ID == id {
+			if relayLogCache.slot(i).row.ModelAuditReport != want {
+				t.Fatalf("读详情改写了缓存里的报告副本\n got  %s\n want %s", relayLogCache.slot(i).row.ModelAuditReport, want)
 			}
 			return
 		}

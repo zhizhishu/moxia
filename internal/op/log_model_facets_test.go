@@ -101,12 +101,11 @@ func relayLogModelFacetSeed(t *testing.T, ctx context.Context) []model.RelayLog 
 func relayLogModelFacetSeedCache(t *testing.T, rows []model.RelayLog) {
 	t.Helper()
 	relayLogCacheLock.Lock()
-	relayLogCache = append([]model.RelayLog(nil), rows...)
+	relayLogCache = relayRingForTest(rows)
 	relayLogCacheLock.Unlock()
 	t.Cleanup(func() {
 		relayLogCacheLock.Lock()
-		relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
-		relayLogPendingBytes = 0
+		relayLogCache = relayPendingRing{}
 		relayLogCacheLock.Unlock()
 	})
 }

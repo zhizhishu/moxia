@@ -113,7 +113,7 @@ func TestCacheDiagnosticsIncludesRecentRelayLogCache(t *testing.T) {
 	setupRelayLogTest(t)
 
 	relayLogCacheLock.Lock()
-	relayLogCache = append(relayLogCache, model.RelayLog{
+	relayLogCache.add(model.RelayLog{
 		ID:               6201,
 		Time:             time.Now().Unix(),
 		UserID:           9,

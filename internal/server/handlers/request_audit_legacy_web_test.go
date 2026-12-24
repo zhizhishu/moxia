@@ -93,7 +93,6 @@ const stub = {
         btnPrimary: '',
     },
     '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
-    './channel-multiselect': { ChannelMultiSelect: () => null },
     './rule-dialog': { RuleDialog: () => null },
     '../log/Item': { LogCard: () => null },
     '../navbar/nav-store': { useNavStore: { getState: () => ({ setActiveItem() {} }) } },

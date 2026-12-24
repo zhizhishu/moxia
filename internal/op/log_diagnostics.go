@@ -292,9 +292,9 @@ type diagnosticEvent struct {
 func diagnosticEvents(o RelayLogDiagnosticsOptions, scope *model.RelayLogScope) []diagnosticEvent {
 	relayLogCacheLock.Lock()
 	defer relayLogCacheLock.Unlock()
-	rows := make([]diagnosticEvent, 0, len(relayLogCache))
-	for i := range relayLogCache {
-		l := &relayLogCache[i]
+	rows := make([]diagnosticEvent, 0, relayLogCache.n)
+	for i := range relayLogCache.n {
+		l := &relayLogCache.slot(i).row
 		if l.Time < o.StartTime || l.Time > o.EndTime || (o.ChannelID > 0 && l.ChannelId != o.ChannelID) || !relayLogMatchScope(*l, scope) {
 			continue
 		}

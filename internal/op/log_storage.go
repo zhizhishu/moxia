@@ -73,7 +73,11 @@ func relayLogColumnBytesSQL(column string, hasOctetLength bool) string {
 //	len(RequestContent) + len(UpstreamRequestBody) + len(ResponseContent) + len(Error) +
 //	json.Marshal(Attempts) 的长度 + json.Marshal(DebugInfo) 的长度 + 256
 func relayLogBytesSQL(hasOctetLength bool) string {
-	col := func(name string) string { return relayLogColumnBytesSQL(name, hasOctetLength) }
+	return relayLogMainBytesExpr("", hasOctetLength)
+}
+
+func relayLogMainBytesExpr(prefix string, hasOctetLength bool) string {
+	col := func(name string) string { return relayLogColumnBytesSQL(prefix+name, hasOctetLength) }
 	// attempts 是 JSON 序列化列，DB 里存的就是序列化后的文本，直接量它即可。
 	return "(" + col("request_model_name") +
 		" + " + col("request_endpoint") +
@@ -115,6 +119,8 @@ var errLogStorageCalculating = errors.New("log storage calculation in progress")
 
 type relayLogStorageMeasurement struct {
 	MainBytes, IndexBytes, ChunkBytes, OrphanBytes, Rows, Upper int64
+	MeterSerial                                                 int64
+	MeterToken                                                  string
 	Generation                                                  uint64
 }
 
@@ -156,10 +162,14 @@ func relayLogStorageMutation(ctx context.Context) (func(), error) {
 }
 
 func relayLogIndexBytesSQL(hasOctetLength bool) string {
+	return relayLogIndexBytesExpr("", hasOctetLength)
+}
+
+func relayLogIndexBytesExpr(prefix string, hasOctetLength bool) string {
 	columns := []string{"user_name", "request_api_key_name", "request_model_name", "actual_model_name", "upstream_response_model", "channel_name", "request_endpoint", "request_path", "session_key", "error", "error_code", "request_user_agent"}
 	parts := make([]string, 0, len(columns))
 	for _, column := range columns {
-		parts = append(parts, relayLogColumnBytesSQL(column, hasOctetLength))
+		parts = append(parts, relayLogColumnBytesSQL(prefix+column, hasOctetLength))
 	}
 	return "(" + strings.Join(parts, "+") + "+256)"
 }
@@ -270,11 +280,13 @@ func relayLogMeasureStorage(ctx context.Context, conn *gorm.DB, scope *model.Rel
 }
 
 func relayLogStoredBytes(ctx context.Context, scope *model.RelayLogScope) (int64, int64, error) {
-	result, err := relayLogMeasureStorage(ctx, db.GetReadDB(), scope, false)
+	// Manual cleanup reports main+chunk (not projection) both before and after.
+	reader := db.GetReadDB()
+	result, err := relayLogMeasureForCache(ctx, reader, scope, scope == nil && db.IsSQLite(reader))
 	return result.MainBytes + result.ChunkBytes, result.Rows, err
 }
 
 func relayLogSearchIndexBytes(ctx context.Context) (int64, error) {
-	result, err := relayLogMeasureStorage(ctx, db.GetReadDB(), nil, true)
+	result, err := relayLogMeasureForCache(ctx, db.GetReadDB(), nil, true)
 	return result.IndexBytes, err
 }

@@ -75,6 +75,18 @@ func acquireSQLiteWrite(ctx context.Context) (func(), error) {
 	}
 }
 
+// TrySQLiteMaintenanceWrite takes one idle writer slot without joining the
+// queue. A foreground sender already waiting on sqliteWriteSem gets the next
+// slot on release. Callers must release after one bounded microtransaction.
+func TrySQLiteMaintenanceWrite() (release func(), ok bool) {
+	select {
+	case sqliteWriteSem <- struct{}{}:
+		return func() { <-sqliteWriteSem }, true
+	default:
+		return nil, false
+	}
+}
+
 type sqliteWriteHeldKey struct{}
 
 type writeScope struct {

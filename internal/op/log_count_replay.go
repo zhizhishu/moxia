@@ -34,7 +34,7 @@ func RelayLogCount(ctx context.Context, startTime, endTime *int, scope *model.Re
 	defer relayLogCacheLock.Unlock()
 
 	var total int64
-	for _, log := range relayLogCache {
+	for _, log := range relayLogCache.rows {
 		if !relayLogMatchScope(log, scope) {
 			continue
 		}
@@ -108,7 +108,7 @@ func RelayLogSeverityCounts(ctx context.Context, startTime, endTime *int, scope 
 
 	counts := model.RelayLogSeverityCounts{}
 	userProjection := scope != nil && scope.UserProjection
-	for _, relayLog := range relayLogCache {
+	for _, relayLog := range relayLogCache.rows {
 		if !relayLogMatchScope(relayLog, scope) {
 			continue
 		}
@@ -176,7 +176,7 @@ func RelayLogListSinceRange(ctx context.Context, sinceID int64, limit int, scope
 
 	result := make([]model.RelayLog, 0, limit)
 	relayLogCacheLock.Lock()
-	for _, relayLog := range relayLogCache {
+	for _, relayLog := range relayLogCache.rows {
 		if relayLog.ID <= sinceID || !relayLogMatchScope(relayLog, scope) || !matchTime(relayLog) {
 			continue
 		}

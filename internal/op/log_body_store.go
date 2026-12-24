@@ -64,6 +64,9 @@ func relayLogDeleteBodyRefsTx(tx *gorm.DB, logIDs []int64) error {
 		return nil
 	}
 	for batch := range slices.Chunk(logIDs, 500) {
+		if err := relayBodyMarkDetached(tx, batch); err != nil {
+			return err
+		}
 		if err := tx.Where("log_id IN ?", batch).Delete(&model.RelayLogBodyRef{}).Error; err != nil {
 			return err
 		}
@@ -96,7 +99,8 @@ func relayBodyGCReadCommitted(tx *gorm.DB) error {
 	return nil
 }
 
-func RelayLogSweepOrphanBodyChunks(ctx context.Context, maxChunks int) (deletedChunks int, freedBytes int64, err error) {
+// Capacity eviction needs an exhaustive anti-join, not an empty sample page.
+func relayBodySweepBeforeLiveEviction(ctx context.Context, maxChunks int) (deletedChunks int, freedBytes int64, err error) {
 	if !relayLogBodyTableReady(db.GetDB()) {
 		return
 	}
@@ -104,10 +108,8 @@ func RelayLogSweepOrphanBodyChunks(ctx context.Context, maxChunks int) (deletedC
 		maxChunks = 1000
 	}
 	read := db.GetReadDB().WithContext(ctx)
-	const noOwner = "NOT EXISTS (SELECT 1 FROM relay_logs WHERE relay_logs.id = relay_log_body_refs.log_id)"
-	const noRef = "NOT EXISTS (SELECT 1 FROM relay_log_body_refs WHERE relay_log_body_refs.hash = relay_log_body_chunks.hash)"
 	var ids []int64
-	err = read.Model(&model.RelayLogBodyRef{}).Where(noOwner).Order("id").Limit(maxChunks).Pluck("id", &ids).Error
+	err = read.Model(&model.RelayLogBodyRef{}).Where(bodyNoOwner).Order("id").Limit(maxChunks).Pluck("id", &ids).Error
 	if err != nil {
 		return
 	}
@@ -121,14 +123,14 @@ func RelayLogSweepOrphanBodyChunks(ctx context.Context, maxChunks int) (deletedC
 				Order("log_id, hash").Pluck("id", &locked).Error; e != nil || len(locked) == 0 {
 				return e
 			}
-			return tx.Where("id IN ?", locked).Where(noOwner).Delete(&model.RelayLogBodyRef{}).Error
+			return tx.Where("id IN ?", locked).Where(bodyNoOwner).Delete(&model.RelayLogBodyRef{}).Error
 		})
 		if err != nil {
 			return
 		}
 	}
 	var candidates []string
-	err = read.Model(&model.RelayLogBodyChunk{}).Where(noRef).Order("hash").Limit(maxChunks).Pluck("hash", &candidates).Error
+	err = read.Model(&model.RelayLogBodyChunk{}).Where(bodyNoRef).Order("hash").Limit(maxChunks).Pluck("hash", &candidates).Error
 	if err != nil {
 		return
 	}
@@ -146,7 +148,7 @@ func RelayLogSweepOrphanBodyChunks(ctx context.Context, maxChunks int) (deletedC
 				return e
 			}
 			var e error
-			n, b, e = relayBodyDeleteLocked(tx, locked, noRef)
+			n, b, e = relayBodyDeleteLocked(tx, locked, bodyNoRef)
 			return e
 		})
 		if err != nil {
@@ -154,6 +156,25 @@ func RelayLogSweepOrphanBodyChunks(ctx context.Context, maxChunks int) (deletedC
 		}
 		deletedChunks += n
 		freedBytes += b
+	}
+	// A capped ref scan can leave additional chunks pinned by stale refs.
+	// Even if few chunks were freed, defer eviction until the backlog clears.
+	if len(ids) == maxChunks {
+		var left []int64
+		err = read.Model(&model.RelayLogBodyRef{}).Where(bodyNoOwner).Limit(1).Pluck("id", &left).Error
+		if err != nil || len(left) != 0 {
+			if err == nil {
+				err = fmt.Errorf("relay body: orphan refs remain; defer capacity eviction")
+			}
+			return
+		}
+	}
+	if len(candidates) == maxChunks && deletedChunks < maxChunks {
+		var left []string
+		err = read.Model(&model.RelayLogBodyChunk{}).Where(bodyNoRef).Limit(1).Pluck("hash", &left).Error
+		if err == nil && len(left) != 0 {
+			err = fmt.Errorf("relay body: orphan chunks remain; defer capacity eviction")
+		}
 	}
 	return
 }

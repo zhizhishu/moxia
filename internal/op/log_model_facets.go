@@ -276,10 +276,10 @@ func relayLogModelFacetsMemory(startTime, endTime *int, scoped *model.RelayLogSc
 	q string, useActual bool) []RelayLogModelFacetItem {
 	needle := strings.ToLower(strings.TrimSpace(q))
 	relayLogCacheLock.Lock()
-	counts := make(map[string]int64, len(relayLogCache))
-	sources := make(map[string]uint8, len(relayLogCache))
-	for i := range relayLogCache {
-		row := relayLogCache[i]
+	counts := make(map[string]int64, relayLogCache.n)
+	sources := make(map[string]uint8, relayLogCache.n)
+	for i := range relayLogCache.n {
+		row := relayLogCache.slot(i).row
 		if startTime != nil && endTime != nil && (row.Time < int64(*startTime) || row.Time > int64(*endTime)) {
 			continue
 		}

@@ -407,7 +407,6 @@ function pageHarness(configOverrides = {}) {
         '@/components/modules/channel/channel-utils': { getSelectedChannelModels: (channel) => channel.selected_models ?? [] },
         '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
         'lucide-react': new Proxy({}, { get: (_, name) => name }),
-        './channel-multiselect': { ChannelMultiSelect: 'ChannelMultiSelect' },
     };
     const { useRiskAuditPage } = load('src/components/modules/risk-audit/use-risk-audit-page.tsx', mocks);
     const { renderOpenAIMethodCard } = load('src/components/modules/risk-audit/risk-methods.tsx', mocks);

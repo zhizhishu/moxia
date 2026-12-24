@@ -212,8 +212,8 @@ func statsAggregate(ctx context.Context, by string, spec statsAggSpec, rng Stats
 // disappear between the aggregate and the deduplication read.
 func statsPendingCandidates(rng StatsRange, allow func(model.RelayLog) bool) []model.RelayLog {
 	relayLogCacheLock.Lock()
-	candidates := make([]model.RelayLog, 0, len(relayLogCache))
-	for _, l := range relayLogCache {
+	candidates := make([]model.RelayLog, 0, relayLogCache.n)
+	for _, l := range relayLogCache.rows {
 		if l.Time < rng.Start || l.Time >= rng.End || !statsLogCounted(l) {
 			continue
 		}

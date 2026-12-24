@@ -136,7 +136,7 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 	if err != nil || maxBytes <= 0 {
 		return 0, err
 	}
-	measured, err := relayLogStorageMeasured(ctx, nil)
+	measured, err := relayLogQuotaMeasurement(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -145,13 +145,13 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 	if remaining > maxBytes && measured.ChunkBytes > 0 {
 		// Existing garbage is not a reason to evict live rows. Sweep it first
 		// and discard the stale measurement before making destructive decisions.
-		n, freed, sweepErr := RelayLogSweepOrphanBodyChunks(ctx, 2000)
+		n, freed, sweepErr := relayBodySweepBeforeLiveEviction(ctx, 2000)
 		relayLogInvalidateFreedChunks(freed)
 		if sweepErr != nil || n == 2000 {
 			return 0, sweepErr
 		}
 		if freed > 0 {
-			measured, err = relayLogStorageMeasured(ctx, nil)
+			measured, err = relayLogQuotaMeasurement(ctx)
 			if err != nil {
 				return 0, err
 			}
@@ -164,7 +164,8 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 	}
 	mainSQL, indexSQL := relayLogBytesSQL(hasOctetLength), relayLogIndexBytesSQL(hasOctetLength)
 	var deleted int64
-	for remaining > maxBytes && measured.Rows-deleted > 1 {
+	liveRows := measured.Rows
+	for remaining > maxBytes && liveRows > 1 {
 		pageCtx, release, err := relayLogStorageScanContext(ctx)
 		if err != nil {
 			return deleted, err
@@ -182,19 +183,24 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 		}
 		relayLogStorageCache.activeMutations++
 		relayLogStorageCache.Unlock()
-		limit := int(min(int64(relayLogDeleteChunk), measured.Rows-deleted-1))
+		limit := int(min(int64(relayLogDeleteChunk), liveRows-1))
 		ids, removed, err := relayLogDeleteCandidates(pageCtx, limit, measured.Upper, remaining-maxBytes, mainSQL, indexSQL, measured.ChunkBytes > 0)
 		release() // release the scan slot before acquiring the writer gate
 		committed := false
 		if err == nil && len(ids) > 0 {
 			err = statsRollupWrite(func() error {
-				return db.WriteTx(ctx, func(tx *gorm.DB) error { return relayLogDeleteBatchTx(tx, ids) })
+				return db.WriteTx(ctx, func(tx *gorm.DB) error {
+					if err := meterCheckForDelete(tx, measured); err != nil {
+						return err
+					}
+					return relayLogDeleteBatchTx(tx, ids)
+				})
 			})
 			committed = err == nil
 		}
 		var deferNextBatch bool
 		if committed && measured.ChunkBytes > 0 {
-			n, freed, sweepErr := RelayLogSweepOrphanBodyChunks(ctx, len(ids)*64)
+			n, freed, sweepErr := relayBodySweepBeforeLiveEviction(ctx, len(ids)*64)
 			removed += freed
 			// Finish orphan work next pass before authorizing any more live evictions.
 			deferNextBatch = sweepErr != nil || n == len(ids)*64
@@ -216,12 +222,28 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 		}
 		remaining -= removed
 		deleted += int64(len(ids))
+		liveRows -= int64(len(ids))
 		if deferNextBatch {
 			return deleted, ctx.Err()
 		}
-		if remaining > maxBytes && measured.Rows-deleted > 1 {
+		if remaining > maxBytes && liveRows > 1 {
 			if err := relayLogPauseDelete(ctx); err != nil {
 				return deleted, err
+			}
+			if measured.MeterSerial != 0 {
+				// Reconcile our committed deletions/GC before spending another byte.
+				next, err := relayLogMeasureMeter(ctx, db.GetReadDB())
+				if err != nil {
+					return deleted, err
+				}
+				// The new total includes concurrent appends. If the high-water
+				// advanced, end this pass rather than spend their bytes now.
+				if next.Upper > measured.Upper || next.Rows > liveRows {
+					return deleted, nil
+				}
+				measured = next
+				liveRows = measured.Rows
+				remaining = measured.MainBytes + measured.IndexBytes + measured.ChunkBytes - measured.OrphanBytes
 			}
 		}
 	}

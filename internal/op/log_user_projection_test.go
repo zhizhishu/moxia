@@ -49,7 +49,7 @@ func TestRelayLogUserProjectionPaths(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		relayLogCacheLock.Lock()
-		relayLogCache = nil
+		relayLogCache = relayPendingRing{}
 		relayLogCacheLock.Unlock()
 	})
 	// Migrations are registered once per process, so later test DBs need their
@@ -134,7 +134,7 @@ func TestRelayLogUserProjectionPaths(t *testing.T) {
 					t.Fatal(err)
 				}
 				relayLogCacheLock.Lock()
-				relayLogCache = append([]model.RelayLog(nil), rows...)
+				relayLogCache = relayRingForTest(rows)
 				relayLogCacheLock.Unlock()
 			}
 			for _, tc := range cases {

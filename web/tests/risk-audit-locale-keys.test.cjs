@@ -3,8 +3,7 @@
 // Run from web/: node --test tests/risk-audit-locale-keys.test.cjs
 //
 // 范围卡 / 总览卡 / 记录卡新增（和改动）的词条契约：
-//   - riskAudit.channelsClear（根路径）三语都在：channel-multiselect 的「清空」按钮一直引用它，
-//     之前语言包里缺这个键、且取错层级，运行时会露 key 名；
+//   - 保留 riskAudit.channelsClear 历史根键；现役范围卡的移除动作走 scope.remove。
 //   - 下面 NEW_KEYS 全部三语齐全、非空白、占位符三语一致；
 //   - 改过的键（CHANGED_KEYS）也要三语齐全（值由 language 侧定稿，这里只钉存在与占位符）。
 //
@@ -94,17 +93,22 @@ test('every new riskAudit key exists in all three locales and is non-empty', () 
     }
 });
 
-test('channelsClear specifically: root key (not under decision) exists so the clear button never shows a raw key', () => {
+test('legacy channelsClear stays at the root; the live scope picker uses translated removal labels', () => {
     for (const name of LOCALES) {
         const value = at(parsed[name], 'riskAudit.channelsClear');
         assert.equal(typeof value, 'string', `${name}: riskAudit.channelsClear 缺失`);
         assert.ok(String(value).trim(), `${name}: riskAudit.channelsClear 不能是空白`);
         assert.equal(at(parsed[name], 'riskAudit.decision.channelsClear'), undefined,
-            `${name}: 清空按钮已改用根路径，不该再依赖 decision.channelsClear`);
+            `${name}: 旧键不该移入 decision.channelsClear`);
     }
-    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'modules', 'risk-audit', 'channel-multiselect.tsx'), 'utf8');
+    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'modules', 'risk-audit', 'risk-scope.tsx'), 'utf8');
     assert.match(source, /useTranslations\('riskAudit'\)/, '组件命名空间必须在 riskAudit 根');
-    assert.match(source, /t\('channelsClear'\)/, '清空按钮取根路径 key');
+    assert.match(source, /remove: \(name\) => t\('scope\.remove', \{ name \}\)/);
+    assert.match(source, /<PlanChannelScopePicker\b[\s\S]*?\bcopy=\{scopeCopy\(state\.locale, t\)\}/);
+    const side = fs.readFileSync(path.join(__dirname, '../src/components/common/policy-scope/ScopeSide.tsx'), 'utf8');
+    assert.match(side, /removeLabel=\{copy\.remove\(label\(ref\)\)\}/);
+    const chip = fs.readFileSync(path.join(__dirname, '../src/components/common/policy-scope/ScopeChip.tsx'), 'utf8');
+    assert.match(chip, /aria-label=\{removeLabel\}/);
 });
 
 test('changed keys still exist in all three locales', () => {

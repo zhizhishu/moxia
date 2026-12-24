@@ -19,14 +19,11 @@ package op
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
-	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/db"
-	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 	"gorm.io/gorm"
 )
@@ -67,10 +64,11 @@ var (
 type incrementalVacuumOptions struct {
 	ChunkPages, MaxPages, CheckpointEveryPages int64
 	BatchPause, MaxDuration                    time.Duration
+	background                                 bool
 }
 
 type incrementalVacuumResult struct {
-	Mode                                                string
+	Mode, stop                                          string
 	InitialFree, RemainingFree, ReclaimedPages, Batches int64
 	NeedsFull, HitBudget, StoppedBusy, StoppedCancel    bool
 }
@@ -128,6 +126,9 @@ func relayLogIncrementalVacuumBatched(parent context.Context, opts incrementalVa
 		return res, err
 	}
 	res.RemainingFree = res.InitialFree
+	if opts.background {
+		return microReclaim(ctx, opts, false, res, regularReclaimBatch)
+	}
 	chunk := opts.ChunkPages
 	if chunk <= 0 {
 		chunk = incrementalVacuumChunkPages
@@ -204,136 +205,6 @@ func sqliteIncrementalVacuumBatch(conn *gorm.DB, pages int64) error {
 		return err
 	}
 	return drainIncrementalRows(rows)
-}
-
-// Each background pass releases the single SQLite writer connection *before*
-// sleeping. Never put a 25ms pause or the entire maintenance budget inside the
-// writer gate; never retry a foreground lock. Cap the burst even on fast disks.
-func runLowPriorityReclaim(parent context.Context, initial int64) (int64, int64, string) {
-	ctx, cancel := context.WithTimeout(parent, incrementalVacuumAutoMaxDuration)
-	defer cancel()
-	var moved int64
-	after := initial
-	stop := "budget"
-	for charged, limit := int64(0), min(int64(16384), incrementalVacuumAutoMaxPages); charged < limit; {
-		if enabled, err := SettingGetBool(model.SettingKeyRelayLogReclaimEnabled); err != nil || !enabled {
-			stop = "disabled"
-			break
-		}
-		n := min(int64(2048), limit-charged)
-		step, err := lowPriorityReclaimBatch(ctx, n)
-		if err != nil {
-			return moved, after, reclaimStop(err)
-		}
-		if step.free >= 0 {
-			after = step.free
-		}
-		moved += step.moved
-		charged += n
-		if step.stop != "" {
-			stop = step.stop
-			break
-		}
-		if charged >= limit {
-			break
-		}
-		timer := time.NewTimer(25 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return moved, after, reclaimStop(ctx.Err())
-		case <-timer.C:
-		}
-	}
-	if moved > 0 && ctx.Err() == nil {
-		// No TRUNCATE or RESTART and no wait for a scarce pooled connection.
-		ck, done := context.WithTimeout(ctx, 250*time.Millisecond)
-		err := sqliteWALCheckpointPassive(ck)
-		done()
-		if err != nil {
-			stop = "checkpoint_" + reclaimStop(err)
-		}
-	}
-	return moved, after, stop
-}
-
-type reclaimBatchStep struct {
-	free, moved int64
-	stop        string
-}
-
-func lowPriorityReclaimBatch(ctx context.Context, limit int64) (step reclaimBatchStep, err error) {
-	step.free = -1
-	pool, err := db.GetDB().DB()
-	if err != nil {
-		return step, err
-	}
-	stats := pool.Stats()
-	if stats.MaxOpenConnections > 0 && stats.InUse >= stats.MaxOpenConnections {
-		return step, ErrDBCompactBusy
-	}
-	acquireCtx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
-	conn, err := pool.Conn(acquireCtx)
-	cancel()
-	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return step, ErrDBCompactBusy
-		}
-		return step, err
-	}
-	defer conn.Close()
-	var original int
-	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&original); err != nil {
-		return step, err
-	}
-	// A canceled Exec may have applied the PRAGMA. Restore even on that path;
-	// never return altered connection state to a foreground request.
-	defer func() {
-		restore, done := context.WithTimeout(context.Background(), time.Second)
-		defer done()
-		if _, e := conn.ExecContext(restore, fmt.Sprintf("PRAGMA busy_timeout=%d", original)); e != nil {
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		}
-	}()
-	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout=0"); err != nil {
-		return step, err
-	}
-	// A single transaction per chunk gives an attributable before/after sample.
-	// If a reader cannot upgrade to writer, SQLITE_BUSY aborts without replay.
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return step, err
-	}
-	defer tx.Rollback()
-	var mode, before, total int64
-	if err := tx.QueryRowContext(ctx, "SELECT auto_vacuum, freelist_count, page_count FROM pragma_auto_vacuum, pragma_freelist_count, pragma_page_count").Scan(&mode, &before, &total); err != nil {
-		return step, err
-	}
-	if mode != 2 || !incrementalReclaimDue(before, total) {
-		return reclaimBatchStep{free: before, stop: "ineligible"}, nil
-	}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", min(limit, before)))
-	if err != nil {
-		return step, err
-	}
-	if err := drainIncrementalRows(rows); err != nil {
-		return step, err
-	}
-	var after, pages int64
-	if err := tx.QueryRowContext(ctx, "SELECT freelist_count, page_count FROM pragma_freelist_count, pragma_page_count").Scan(&after, &pages); err != nil {
-		return step, err
-	}
-	if err := tx.Commit(); err != nil {
-		return step, err // no credit for an unconfirmed commit
-	}
-	step.free, step.moved = after, max(int64(0), before-after)
-	switch {
-	case !incrementalReclaimDue(after, pages):
-		step.stop = "below_threshold"
-	case step.moved == 0:
-		step.stop = "no_progress"
-	}
-	return step, nil
 }
 
 func drainIncrementalRows(rows *sql.Rows) error {
