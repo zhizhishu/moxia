@@ -73,14 +73,18 @@ export function ModelMappingEditor({ rows, onChange, catalog, t, idPrefix }: Edi
                                 <div className="col-span-2 min-w-0 space-y-1 break-all text-xs leading-5 text-muted-foreground sm:col-span-4">
                                     {row.client.trim() && row.upstream.trim() && (
                                         <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                            <span className="min-w-0">{row.client.trim()} → {row.upstream.trim()}</span>
                                             {info?.live && <ChannelPlanBadges plans={info.plans} plansLoaded />}
-                                            <span>{t('mapPending', { status: info?.live ? 'live' : paused ? 'paused' : 'pending' })}</span>
+                                            <span>{t('mapPending', { status: info?.live ? 'live' : info?.saved === false ? 'draft' : paused ? 'paused' : 'pending' })}</span>
                                         </div>
                                     )}
-                                    {info?.warnings.map((key) => <p key={key} className="text-amber-700 dark:text-amber-400">{t(key)}</p>)}
+                                    {info?.warnings.map((key) => (
+                                        <p key={key} className={key === 'mapDuplicate' || key === 'mapCase'
+                                            ? 'text-amber-700 dark:text-amber-400' : undefined}>
+                                            {t(key)}
+                                        </p>
+                                    ))}
                                     {info?.peers.map(({ id, name, upstream, conflict }) => (
-                                        <p key={id} className={conflict ? 'rounded-lg bg-amber-500/10 px-2 py-1 text-amber-700 dark:text-amber-400' : undefined}>
+                                        <p key={id}>
                                             {t(conflict ? 'mapConflict' : 'mapPeer', { id, name, model: upstream })}
                                         </p>
                                     ))}

@@ -15,6 +15,7 @@ type QuickStartCopy = {
     scopeLabel: string;
     scopeGlobal: string;
     scopeChannels: string;
+    scopeTargets: string;
     engineLabel: string;
     engineDecisions: string;
     engineOpenAI: string;
@@ -25,6 +26,7 @@ type QuickStartCopy = {
     presetKept: string;
     savedLive: string;
     blocked: string;
+    blockedTargets: string;
     action: string;
     dismiss: string;
 };
@@ -33,31 +35,34 @@ type QuickStartCopy = {
 const COPY: Record<PresetLocale, QuickStartCopy> = {
     zh_hans: {
         title: '推荐配置',
-        scopeLabel: '范围', scopeGlobal: '全站生效', scopeChannels: '沿用指定渠道',
+        scopeLabel: '范围', scopeGlobal: '全站生效', scopeChannels: '沿用指定渠道', scopeTargets: '沿用指定范围及规则对象',
         engineLabel: '审查方法', engineDecisions: '决策模型', engineOpenAI: 'OpenAI 审查', engineLocal: '本地词条（不发请求）', engineNone: '没有可用渠道',
         auto: '自动识别', presetLabel: '规则包', presetKept: '保留现有规则',
         savedLive: '启用后将替换当前草稿。',
         blocked: '请先选好模型或启用一条本地规则。',
+        blockedTargets: '请确认规则对象、排除范围及可用审查方法。',
         action: '用推荐配置开启审查',
         dismiss: '暂时不用',
     },
     zh_hant: {
         title: '推薦設定',
-        scopeLabel: '範圍', scopeGlobal: '全站生效', scopeChannels: '沿用指定渠道',
+        scopeLabel: '範圍', scopeGlobal: '全站生效', scopeChannels: '沿用指定渠道', scopeTargets: '沿用指定範圍及規則對象',
         engineLabel: '審查方法', engineDecisions: '決策模型', engineOpenAI: 'OpenAI 審查', engineLocal: '本地詞條（不發請求）', engineNone: '沒有可用渠道',
         auto: '自動識別', presetLabel: '規則包', presetKept: '保留現有規則',
         savedLive: '啟用後將取代目前草稿。',
         blocked: '請先選好模型或啟用一條本地規則。',
+        blockedTargets: '請確認規則對象、排除範圍及可用審查方法。',
         action: '用推薦設定開啟審查',
         dismiss: '暫時不用',
     },
     en: {
         title: 'Recommended setup',
-        scopeLabel: 'Scope', scopeGlobal: 'All traffic', scopeChannels: 'Current channel scope',
+        scopeLabel: 'Scope', scopeGlobal: 'All traffic', scopeChannels: 'Current channel scope', scopeTargets: 'Current scope and rule targets',
         engineLabel: 'Audit method', engineDecisions: 'Decisions model', engineOpenAI: 'OpenAI moderation', engineLocal: 'Local literals (no call)', engineNone: 'No usable channel',
         auto: 'auto-detected', presetLabel: 'Rule pack', presetKept: 'Keep existing rules',
         savedLive: 'Enabling this replaces your draft.',
         blocked: 'Choose a model or enable a local rule first.',
+        blockedTargets: 'Check rule targets, exclusions and available audit methods.',
         action: 'Enable with these settings',
         dismiss: 'Not now',
     },
@@ -88,21 +93,22 @@ export function RiskQuickStart({ state }: { state: RiskAuditState }) {
     useEffect(() => {
         if (dismissedInSession()) setDismissed(true);
     }, []);
-    if (requestAuditEffective(state.draft) || dismissed) return null;
+    if (state.error || requestAuditEffective(state.draft) || dismissed) return null;
 
     const plan = buildQuickStartConfig(state.draft, state.channels, locale);
     const pending = state.setSetting.isPending;
     const pack = plan.packId ? RULE_PRESET_PACKS.find((item) => item.id === plan.packId) : undefined;
     const decisions = plan.decisionsChannel;
     const openai = plan.openaiChannel;
-    const hasLocalLiteral = plan.nextConfig.rules.some((rule) => rule.enabled && (rule.literals ?? []).some((literal) => literal.trim() !== ''));
+    const targeted = plan.nextConfig.rules.some((rule) => rule.targets !== undefined);
+    const hasLocalLiteral = (!targeted || plan.canEnable) && plan.nextConfig.rules.some((rule) => rule.enabled && (rule.literals ?? []).some((literal) => literal.trim() !== ''));
     const engine = decisions
         ? `${copy.engineDecisions} #${decisions.id} ${decisions.name} · ${decisions.model}${decisions.autoPicked ? ` · ${copy.auto}` : ''}`
         : openai
             ? `${copy.engineOpenAI} #${openai.id} ${openai.name} · ${openai.model}${openai.autoPicked ? ` · ${copy.auto}` : ''}`
             : hasLocalLiteral ? copy.engineLocal : copy.engineNone;
     const badges = [
-        { label: copy.scopeLabel, detail: plan.nextConfig.scope === 'global' ? copy.scopeGlobal : copy.scopeChannels },
+        { label: copy.scopeLabel, detail: plan.nextConfig.scope === 'global' ? copy.scopeGlobal : targeted ? copy.scopeTargets : copy.scopeChannels },
         { label: copy.engineLabel, detail: engine },
         { label: copy.presetLabel, detail: pack ? `${pack.title[locale]} · +${plan.addedRuleCount}` : copy.presetKept },
     ];
@@ -143,12 +149,12 @@ export function RiskQuickStart({ state }: { state: RiskAuditState }) {
                 <p className="mt-4 min-w-0 break-words text-xs text-muted-foreground">{copy.savedLive}</p>
             ) : null}
             {plan.canEnable ? null : (
-                <p role="status" className="mt-2 min-w-0 break-words text-xs leading-5 text-muted-foreground">{copy.blocked}</p>
+                <p role="status" className="mt-2 min-w-0 break-words text-xs leading-5 text-muted-foreground">{targeted ? copy.blockedTargets : copy.blocked}</p>
             )}
             <div className="mt-4 flex min-w-0 max-w-full flex-col gap-2 sm:flex-row sm:justify-end">
                 <button
                     type="button"
-                    onClick={() => state.saveConfig(plan.nextConfig)}
+                    onClick={() => { if (plan.canEnable && !pending) state.saveConfig(plan.nextConfig); }}
                     disabled={!plan.canEnable || pending}
                     className={cn(btnPrimary, 'min-h-11 w-full min-w-0 justify-center sm:w-auto')}
                 >

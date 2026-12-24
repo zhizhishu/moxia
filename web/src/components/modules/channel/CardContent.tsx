@@ -28,6 +28,7 @@ import { channelProtectionFields, getSelectedChannelModels } from './channel-uti
 import { normalizePlanIds, samePlanIds } from './channel-plan-utils';
 import { mappingPatch, readMappingFields } from './form/model-mapping';
 import { buildChannelCloakPayload, normalizeCloakFastMode } from './form/helpers';
+import { captureKeyEditBase, keyEditBaseChanged, keyEditRows, keyEditPatch } from './key-edit-snapshot';
 
 export function CardContent({ channel, stats }: { channel: Channel; stats: StatsMetricsFormatted }) {
     const { setIsOpen } = useMorphingDialog();
@@ -43,6 +44,9 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
     };
     const mappingSnapshot = readMappingFields(channel);
     const mappingBase = useRef(mappingSnapshot);
+    const keyBase = useRef(captureKeyEditBase(channel));
+    const [keyConflictSeen, setKeyConflictSeen] = useState(false);
+    const keyConflict = keyConflictSeen || (isEditing && keyEditBaseChanged(keyBase.current, channel));
     const [formData, setFormData] = useState<ChannelFormData>({
         name: channel.name,
         type: channel.type,
@@ -68,17 +72,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         ...cloakSnapshot,
         channel_proxy: channel.channel_proxy ?? '',
         param_override: channel.param_override ?? '',
-        keys: channel.keys.length > 0
-            ? channel.keys.map((k) => ({
-                id: k.id,
-                enabled: k.enabled,
-                channel_key: k.channel_key,
-                status_code: k.status_code,
-                last_use_time_stamp: k.last_use_time_stamp,
-                total_cost: k.total_cost,
-                remark: k.remark,
-            }))
-            : [{ enabled: true, channel_key: '', remark: '' }],
+        keys: keyEditRows(keyBase.current),
         model: channel.model,
         custom_model: channel.custom_model,
         discovered_models: channel.discovered_models ?? [],
@@ -95,8 +89,10 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         ...mappingSnapshot, access_plan_ids: normalizePlanIds(channel.access_plan_ids),
     });
     const t = useTranslations('channel.detail');
+    const conflictT = useTranslations('modelAudit.wave1.match');
     const isMobile = useIsMobile();
     const titleRef = useRef<HTMLDivElement>(null);
+    const keyConflictRef = useRef<HTMLParagraphElement>(null);
     // 从详情点「编辑」时，弹窗可能还停在详情页底部；切到编辑后回到顶部，先看到名称等常用字段。
     useEffect(() => {
         if (!isEditing) return;
@@ -104,6 +100,11 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
         el?.scrollTo({ top: 0 });
     }, [isEditing]);
+    useEffect(() => {
+        if (!isEditing || !keyConflict) return;
+        setKeyConflictSeen(true);
+        keyConflictRef.current?.scrollIntoView({ block: 'nearest' });
+    }, [isEditing, keyConflict]);
 
 
     const baseUrlsEqual = (a: Channel['base_urls'] | undefined, b: Channel['base_urls'] | undefined) =>
@@ -113,7 +114,10 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
 
     const handleUpdate = (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        const req: UpdateChannelRequest = { id: channel.id };
+        if (keyConflict) { setKeyConflictSeen(true); return; }
+        const keyEdit = keyEditPatch(keyBase.current, formData.keys ?? [], channel);
+        if (keyEdit.conflict) { setKeyConflictSeen(true); return; }
+        const req: UpdateChannelRequest = { id: channel.id, ...keyEdit.patch };
 
         // only send changed fields to avoid accidental clears
         if (formData.name !== channel.name) req.name = formData.name;
@@ -219,32 +223,6 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         // 方案绑定是整集合替换：空数组也是有效意图（清空绑定），所以按列表比差异、有差异就整个发。
         if (!samePlanIds(formData.access_plan_ids, channel.access_plan_ids)) req.access_plan_ids = normalizePlanIds(formData.access_plan_ids);
 
-        const originalKeys = channel.keys;
-        const originalByID = new Map(originalKeys.map((k) => [k.id, k]));
-        const nextKeys = formData.keys ?? [];
-
-        const nextIDs = new Set(nextKeys.filter((k) => typeof k.id === 'number').map((k) => k.id as number));
-        const keys_to_delete = originalKeys.filter((k) => !nextIDs.has(k.id)).map((k) => k.id);
-
-        const keys_to_add = nextKeys
-            .filter((k) => !k.id && k.channel_key.trim())
-            .map((k) => ({ enabled: k.enabled, channel_key: k.channel_key, remark: k.remark ?? '' }));
-
-        const keys_to_update = nextKeys
-            .filter((k) => typeof k.id === 'number' && originalByID.has(k.id as number))
-            .map((k) => {
-                const orig = originalByID.get(k.id as number)!;
-                const u: { id: number; enabled?: boolean; channel_key?: string; remark?: string } = { id: k.id as number };
-                if (k.enabled !== orig.enabled) u.enabled = k.enabled;
-                if (k.channel_key !== orig.channel_key) u.channel_key = k.channel_key;
-                if ((k.remark ?? '') !== orig.remark) u.remark = k.remark ?? '';
-                return Object.keys(u).length > 1 ? u : null;
-            })
-            .filter((u) => u !== null) as Array<{ id: number; enabled?: boolean; channel_key?: string; remark?: string }>;
-
-        if (keys_to_add.length > 0) req.keys_to_add = keys_to_add;
-        if (keys_to_update.length > 0) req.keys_to_update = keys_to_update;
-        if (keys_to_delete.length > 0) req.keys_to_delete = keys_to_delete;
 
         updateChannel.mutate(req, {
             onSuccess: () => {
@@ -404,8 +382,12 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                 }
                                 // 进入编辑时重新取快照；编辑期间的轮询不能让旧映射变成待提交的改动。
                                 mappingBase.current = mappingSnapshot;
+                                const snapshot = captureKeyEditBase(channel);
+                                keyBase.current = snapshot;
+                                setKeyConflictSeen(false);
                                 setFormData((prev) => ({
                                     ...prev, ...channelProtectionFields(channel), ...mappingSnapshot, ...cloakSnapshot,
+                                    keys: keyEditRows(snapshot),
                                     probe_enabled: channel.probe_enabled ?? false, probe_daily_cap: channel.probe_daily_cap ?? 0,
                                     probe_max_failures: channel.probe_max_failures ?? 0, probe_model: channel.probe_model ?? '',
                                     access_plan_ids: normalizePlanIds(channel.access_plan_ids),
@@ -433,13 +415,16 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                     </div>
                 </div>
                 <div hidden={!isEditing}>
+                    {keyConflict && <p ref={keyConflictRef} role="alert" className="mb-4 text-sm text-destructive">
+                        {t('sections.keys')} · {conflictT('version_conflict')} · {t('actions.cancel')} → {t('actions.edit')}
+                    </p>}
                     <ChannelForm
                         formData={formData}
                         onFormDataChange={setFormData}
                         onSubmit={handleUpdate}
-                        isPending={updateChannel.isPending}
+                        isPending={updateChannel.isPending || keyConflict}
                         submitText={t('actions.save')}
-                        pendingText={t('actions.saving')}
+                        pendingText={keyConflict ? conflictT('version_conflict') : t('actions.saving')}
                         onCancel={() => {
                             setIsEditing(false);
                         }}
@@ -468,10 +453,10 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                     <Button
                         type="submit"
                         form={`channel-edit-form-${channel.id}`}
-                        disabled={updateChannel.isPending}
+                        disabled={updateChannel.isPending || keyConflict}
                         className="h-12 flex-1 rounded-2xl"
                     >
-                        {updateChannel.isPending ? t('actions.saving') : t('actions.save')}
+                        {keyConflict ? conflictT('version_conflict') : updateChannel.isPending ? t('actions.saving') : t('actions.save')}
                     </Button>
                 </div>
             )}

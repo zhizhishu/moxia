@@ -48,9 +48,9 @@ type DecisionUsage struct {
 type decisionsResponse struct {
 	Usage   *DecisionUsage `json:"usage"`
 	Answers []struct {
-		Name        string  `json:"name"`
-		ID          string  `json:"id"`
-		Probability float64 `json:"probability"`
+		Name        string   `json:"name"`
+		ID          string   `json:"id"`
+		Probability *float64 `json:"probability"`
 	} `json:"answers"`
 }
 
@@ -152,6 +152,10 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 				}
 			}
 			out = make(map[string]float64, len(parsed.Answers))
+			var seen map[string]bool
+			if sc.strictScores {
+				seen = make(map[string]bool, len(parsed.Answers))
+			}
 			for i, a := range parsed.Answers {
 				// 认题优先 name（= 规则 ID），老上游只回 id 时退到 id。真实报文允许
 				// name:null；此时只有答案条数与题目数完全相等才按顺序对齐，条数不等
@@ -167,7 +171,20 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 				if key == "" {
 					continue
 				}
-				out[key] = a.Probability
+				if sc.strictScores {
+					duplicate := seen[key]
+					seen[key] = true
+					// A missing/null score or two competing answers is not a zero.
+					if duplicate || a.Probability == nil || *a.Probability < 0 || *a.Probability > 1 {
+						delete(out, key)
+						continue
+					}
+				}
+				var score float64 // Retain legacy decoding for unscoped callers.
+				if a.Probability != nil {
+					score = *a.Probability
+				}
+				out[key] = score
 			}
 			return resp.StatusCode, nil
 		}

@@ -1,5 +1,5 @@
 // requestaudit 的设置形状（Config/Rule/OpenAIConfig）、读取侧规范化（ParseConfig）
-// 与「要不要审」的唯一判据（AuditsTarget）。
+// 与公共范围（AuditsTarget）；逐规则请求范围见 rule_targets.go。
 //
 // 从 requestaudit.go 拆出来只为守住单文件 ≤500 行（Track 4 加了方案维度范围）：
 // 判官逻辑（Auditor/AuditRequest）与指纹缓存仍在 requestaudit.go。
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/policyscope"
+	"github.com/zhizhishu/moxia/internal/snapshot/auditconfig"
 )
 
 // 审查范围三档（next-1129b 第 6 件）：哪一类业务渠道要审，与「决策模型渠道」
@@ -34,31 +35,13 @@ const (
 
 var ErrInvalidConfig = errors.New("invalid request audit configuration")
 
-type Rule struct {
-	AlwaysReview bool    `json:"always_review,omitempty"`
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	Enabled      bool    `json:"enabled"`
-	Instructions string  `json:"instructions"`
-	Action       string  `json:"action"`    // block | warn
-	Threshold    float64 `json:"threshold"` // 命中概率达到该值即触发；默认 0.8
-	// Literals 本地字面词条（next-1130 第 3 笔，可缺省）：规则写法二选一——
-	// 填了词条的规则先在本地阶段做字面匹配（子串、不区分大小写），命中即按
-	// action 触发，不等决策模型；instructions 非空的规则仍送决策模型解释。
-	// 两者都填 = 本地先筛一遍、决策模型再评一遍；都空 = 坏规则（ParseConfig 拒）。
-	// 只识别明确定义的字面词，绝不做正则/语义猜测，也禁止把已有自然语言规则
-	// 暗中改成关键词（用户拍板）。
-	Literals []string `json:"literals,omitempty"`
-}
+// Rule shares the save-side wire decoder so an explicit null target cannot
+// turn into a legacy shared rule on one side of the configuration boundary.
+type Rule auditconfig.Rule
+type RuleTargets = auditconfig.RuleTargets
 
 func (r *Rule) UnmarshalJSON(raw []byte) error {
-	type plain Rule
-	value := plain{Enabled: true, Action: ActionBlock, Threshold: 0.8}
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return err
-	}
-	*r = Rule(value)
-	return nil
+	return (*auditconfig.Rule)(r).UnmarshalJSON(raw)
 }
 
 const (
@@ -210,7 +193,7 @@ func parseConfig(raw string, runtime bool) (*Config, error) {
 		return cfg, nil
 	}
 	if err := json.Unmarshal([]byte(raw), cfg); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+		return nil, fmt.Errorf("%w: %s", ErrInvalidConfig, strings.ReplaceAll(err.Error(), "auditconfig.", "requestaudit."))
 	}
 	// 决策模型可选：只去空白，空串留给 relay 层补默认值，不在此处校验必填。
 	cfg.Model = strings.TrimSpace(cfg.Model)

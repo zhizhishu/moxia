@@ -44,7 +44,8 @@ import { KeyFamilyPicker, type KeyFamilyMode } from './key-family-picker';
 import { KeyCreatedPanel } from './key-created-panel';
 import { ModelsField } from './key-models-field';
 import { KeyUsageTab } from './key-usage-tab';
-import { KeyStatusPill, inputCls } from './bits';
+import { KeyStatusPill, keyEditInputCls } from './bits';
+import { useKeyDialogFrame } from './key-dialog-frame';
 
 export type KeyDrawerTab = 'settings' | 'usage';
 const EXPIRE_PRESETS = [1, 30, 90];
@@ -131,11 +132,12 @@ type DialogFields = Omit<KeyDrawerProps, 'open' | 'onOpenChange'> & { onClose: (
 // 编辑 / 新建 API Key：左栏这把 Key 本身，右栏它能用什么（模型、方案），钱和期限沉到底栏。key=null 是「新建」。
 // 风控审查的两个旧字段已退役（next-1129b）：不显示、不从草稿取、不按旧对象回传（见 lib/key-save.ts）。
 export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, lockedUser, onCreated, onDelete, onGuide, onViewLogs }: KeyDrawerProps) {
+    const frame = useKeyDialogFrame(open, !apiKey);
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             {open && (
-                // 居中用 inset-0 + m-auto（不用 translate）：手机定高（dvh-2rem）、桌面 sm:h-fit，中间区用 flex-auto 拿固有高度。
-                <DialogContent showCloseButton={false} aria-describedby={undefined} data-key-dialog
+                // 无 VisualViewport 时仍有 dvh 定高；桌面沿用固有高度与无 transform 的居中。
+                <DialogContent {...frame} showCloseButton={false} aria-describedby={undefined} data-key-dialog
                     className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[min(1040px,calc(100vw-3rem))]"
                 >
                     <DialogBody
@@ -247,6 +249,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
 
     return (
         <>
+            <div data-key-scroll className="min-h-0 min-w-0 flex-auto overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] max-md:[overflow-wrap:anywhere] md:contents">
             <DialogHead apiKey={apiKey} spent={spent} nowSec={nowSec} isAdmin={isAdmin} onClose={onClose} />
             {apiKey && (
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3 sm:px-6">
@@ -256,7 +259,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                         : <button type="button" data-compact="true" className={cn(btn, 'h-8')} onClick={() => onGuide(apiKey)}><BookOpen className="size-4" />{t('guide')}</button>}
                 </div>
             )}
-            <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pt-5 pb-6 sm:px-6">
+            <div className="min-h-0 min-w-0 flex-auto px-4 pt-4 pb-6 sm:px-6 md:overflow-y-auto md:overscroll-contain md:pt-5">
                 <div key={apiKey ? tab : 'new'} className="animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
                 {apiKey && tab === 'usage' ? (
                     <KeyUsageTab apiKey={apiKey} range={range} spent={spent} nowSec={nowSec} onViewLogs={() => onViewLogs(apiKey)} />
@@ -268,7 +271,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                                     <div className="grid grid-cols-4 items-start gap-3">
                                         <label className={cn('col-span-4 block min-w-0', (isAdmin || lockedUser) && 'sm:col-span-2')}>
                                             <div className={label}>{t('name')}</div>
-                                            <input className={cn(inputCls, 'min-w-0')} value={draft.name} maxLength={100} placeholder={t('namePlaceholder')} onChange={(e) => set({ name: e.target.value })} autoFocus={!apiKey} />
+                                            <input data-key-name className={keyEditInputCls} value={draft.name} maxLength={100} placeholder={t('namePlaceholder')} onChange={(e) => set({ name: e.target.value })} />
                                         </label>
                                         {lockedUser ? (
                                             <div className="col-span-4 block min-w-0 sm:col-span-2">
@@ -287,6 +290,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                                                     id="key-owner"
                                                     ariaLabel={t('owner')}
                                                     className="w-full min-w-0"
+                                                    contentClassName="max-md:[&_input]:text-base"
                                                     value={draft.userID === undefined ? '' : String(draft.userID)}
                                                     onValueChange={(value) => changeOwner(Number(value))}
                                                     options={users.map((u) => ({ value: String(u.id), label: u.role === 'admin' ? `${u.username}（${t('roleAdmin')}）` : u.username, keywords: `${u.username} #${u.id}` }))}
@@ -318,9 +322,9 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                                     onModels={(models) => set({ models })}
                                 />
                                 <section className="rounded-2xl bg-surface-region p-4" data-slot="region">
-                                    <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
+                                    <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
                                         <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('plans')}<HelpTip content={isAdmin ? t('plansTip') : t('plansTipUser')} /></h4>
-                                        {isAdmin && <span className="shrink-0 text-xs text-muted-foreground">{t('plansHint')}</span>}
+                                        {isAdmin && <span className="min-w-0 text-xs text-muted-foreground">{t('plansHint')}</span>}
                                     </div>
                                     {isAdmin ? (
                                         <PlanPicker
@@ -334,7 +338,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                                             {(apiKey?.access_plans ?? []).length === 0
                                                 ? <span className="text-xs text-muted-foreground">{t('plansAuto')}</span>
                                                 : apiKey!.access_plans!.map((p) => (
-                                                    <Pill key={p.id} tone={p.id === (apiKey!.default_access_plan_id || apiKey!.access_plans![0].id) ? 'pri' : 'outline'}>{p.display_name?.trim() || p.slug}</Pill>
+                                                    <Pill key={p.id} className="max-md:whitespace-normal max-md:[overflow-wrap:anywhere]" tone={p.id === (apiKey!.default_access_plan_id || apiKey!.access_plans![0].id) ? 'pri' : 'outline'}>{p.display_name?.trim() || p.slug}</Pill>
                                                 ))}
                                         </div>
                                     )}
@@ -360,8 +364,9 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                 )}
                 </div>
             </div>
+            </div>
             {(!apiKey || tab === 'settings') && (
-                <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-4 sm:px-6">
+                <div data-key-actions className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-2 sm:px-6 md:py-4">
                     {apiKey && <button type="button" className={btnDanger} onClick={() => onDelete(apiKey)}><Trash2 className="size-4" />{t('delete')}</button>}
                     <button type="button" className={cn(btn, 'ml-auto')} onClick={onClose}>{t('cancel')}</button>
                     <button type="button" className={btnPrimary} disabled={pending} onClick={save}>
@@ -378,10 +383,10 @@ function DialogHead({ apiKey, spent, nowSec, isAdmin, onClose }: { apiKey: APIKe
     const t = useTranslations('keys.drawer');
     const rel = useRelTime();
     return (
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-5 sm:px-6">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-2 sm:px-6 md:py-5">
             <div className="min-w-0">
-                <DialogTitle className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-lg font-semibold">{apiKey ? apiKey.name : t('createTitle')}</span>
+                <DialogTitle tabIndex={-1} className="flex min-w-0 items-center gap-2 outline-none">
+                    <span className="min-w-0 truncate text-lg font-semibold" title={apiKey?.name}>{apiKey ? apiKey.name : t('createTitle')}</span>
                     {apiKey && <KeyStatusPill status={keyStatus(apiKey, spent, nowSec)} />}
                 </DialogTitle>
                 <div className="mt-1 truncate text-xs text-muted-foreground">
@@ -431,9 +436,9 @@ function CapField({ cap, capOk, capNum, spent, showSpent, onChange, className }:
         <div className={className}>
             <div className={label}>{t('cap')}<HelpTip content={t('capTip')} /></div>
             <div className="flex items-center gap-2">
-                <label className={cn('flex h-9 min-w-0 flex-1 items-center gap-1 rounded-xl border border-input bg-background px-3 text-sm focus-within:border-ring max-sm:min-h-11', !capOk && 'border-destructive')}>
+                <label className={cn('flex h-11 min-w-0 flex-1 items-center gap-1 rounded-xl border border-input bg-background px-3 text-sm focus-within:border-ring md:h-9', !capOk && 'border-destructive')}>
                     <span className="text-muted-foreground">$</span>
-                    <input inputMode="decimal" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" value={cap} placeholder={t('capPlaceholder')} onChange={(e) => onChange(normalizeMoneyInput(e.target.value))} />
+                    <input inputMode="decimal" className="h-full min-h-0 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm" value={cap} placeholder={t('capPlaceholder')} onChange={(e) => onChange(normalizeMoneyInput(e.target.value))} />
                 </label>
                 <button type="button" className={cn(chip, 'h-9', unlimited && chipOn)} onClick={() => onChange('')}>{t('noCap')}</button>
             </div>
@@ -467,7 +472,7 @@ function ExpiryField({ expireAt, nowSec, onChange, className }: { expireAt: numb
             <div className="flex flex-wrap items-center gap-2">
                 <input
                     type="datetime-local"
-                    className={cn(inputCls, 'w-auto min-w-[13rem] flex-1', e.kind === 'past' && 'border-destructive')}
+                    className={cn(keyEditInputCls, 'basis-full md:w-auto md:min-w-[13rem] md:flex-1', e.kind === 'past' && 'border-destructive')}
                     value={unixToLocalInput(expireAt)}
                     min={unixToLocalInput(nowSec)}
                     onChange={(ev) => onChange(localInputToUnix(ev.target.value))}

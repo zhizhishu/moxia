@@ -357,17 +357,33 @@ func stringField(value any) string {
 
 // userTextUnits 与最新轮提取共用协议清洗规则，不能把无文本的对话回退成含系统提示的 JSON。
 func userTextUnits(body []byte) ([]string, bool) {
+	return decisionUserTextUnits(body, false)
+}
+
+func decisionUserTextUnits(body []byte, requireCurrentText bool) ([]string, bool) {
 	root, ok := decodeJSONObject(body)
 	if !ok {
 		return nil, false
 	}
 	var units []string
+	latestNonText := false
+	finish := func() ([]string, bool) {
+		if requireCurrentText && latestNonText {
+			// A prior user's text is not a review of a new media-only turn.
+			return nil, true
+		}
+		return units, true
+	}
 	appendText := func(content any) {
 		if content == nil {
 			return
 		}
-		if t := probeModerationContent(content).Text; strings.TrimSpace(t) != "" {
-			units = append(units, t)
+		probe := probeModerationContent(content)
+		if strings.TrimSpace(probe.Text) != "" {
+			units = append(units, probe.Text)
+			latestNonText = false
+		} else if len(probe.Images) > 0 || len(probe.Uncovered) > 0 {
+			latestNonText = true
 		}
 	}
 	if messages, ok := root["messages"].([]any); ok {
@@ -377,7 +393,7 @@ func userTextUnits(body []byte) ([]string, bool) {
 				appendText(cleanUserContent(m["content"]))
 			}
 		}
-		return units, true
+		return finish()
 	}
 	if raw := root["input"]; raw != nil {
 		switch v := raw.(type) {
@@ -401,7 +417,7 @@ func userTextUnits(body []byte) ([]string, bool) {
 		default:
 			return nil, false
 		}
-		return units, true
+		return finish()
 	}
 	if contents, ok := root["contents"].([]any); ok {
 		for _, item := range contents {
@@ -411,7 +427,7 @@ func userTextUnits(body []byte) ([]string, bool) {
 				appendText(cleanGeminiParts(entry["parts"]))
 			}
 		}
-		return units, true
+		return finish()
 	}
 	return nil, false
 }

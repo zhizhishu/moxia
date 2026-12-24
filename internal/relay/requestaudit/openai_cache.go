@@ -76,6 +76,7 @@ func (a *Auditor) auditModeration(ctx context.Context, cfg *Config, input Reques
 	if cacheable {
 		digest := evalDigest(oc, escalate)
 		key = sha256.Sum256(append(digest[:], moderationInput.Text...))
+		key = scopedDigest(key, input.PolicyScope)
 		if a.openai.passed.has(key, a.now()) {
 			method.Audited = true
 			return method, false

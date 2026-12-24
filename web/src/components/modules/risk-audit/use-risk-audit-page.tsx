@@ -62,6 +62,7 @@ const SAVE_ISSUE_KEY: Record<Exclude<RequestAuditSaveIssue, null>, string> = {
     noMethod: 'noMethodRequired',
     scopeOff: 'scope.needScope',
     scopeEmpty: 'scope.needInclude',
+    invalidRulePolicy: 'saveFailed',
 };
 
 /** 渠道类型 8 / 9（与后端 OutboundType 对齐）：这里只比数字，不把运行时 ChannelType 拖进 hook。 */
@@ -170,8 +171,13 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
     const channelModels = modelOptions.filter((o) => !o.disabled).map((o) => o.value);
     const openaiModels = openaiModelOptions.filter((o) => !o.disabled).map((o) => o.value);
     const saveConfigRaw = (update: ConfigUpdate, successMessage?: string, onSaved?: () => void) => {
-        const next = saveQueue.enqueue(configUpdater(update), draft, (value, done) => setSetting.mutate(
-            { key: REQUEST_AUDIT_SETTING_KEY, value: serializeRequestAuditConfig(value, Boolean(baseRaw)) },
+        if (error) return;
+        const candidate = saveQueue.peek(configUpdater(update), draft);
+        let payload: string;
+        try { payload = serializeRequestAuditConfig(candidate, Boolean(baseRaw)); }
+        catch (err) { toast.error(t('saveFailed'), { description: (err as Error).message }); return; }
+        const next = saveQueue.enqueue(() => candidate, draft, (_value, done) => setSetting.mutate(
+            { key: REQUEST_AUDIT_SETTING_KEY, value: payload },
             {
                 onSuccess: () => { done(true); onSaved?.(); toast.success(successMessage ?? t('saved')); },
                 onError: (mutateError) => {
@@ -248,21 +254,21 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
     };
     const saveScope = (next: RequestAuditConfig): boolean => {
         const saved = saveConfig(next);
-        if (!saved) setDraft(next);
+        if (!saved && !error && requestAuditSaveIssue(next) !== 'invalidRulePolicy') setDraft(next);
         return saved;
     };
     const applyPresetPack = (packId: PresetPackId, locale: string = pageLocale): number => {
-        const { rules, added } = mergePresetPack(draft.rules, packId, locale);
-        if (added === 0) return 0;
-        saveConfig({ ...draft, rules });
-        return added;
+        const latest = saveQueue.peek((prev) => prev, draft);
+        const { rules, added } = mergePresetPack(latest.rules, packId, locale);
+        return added && saveConfig({ ...latest, rules }) ? added : 0;
     };
     const upsertRule = (next: RequestAuditRule) => {
         const originalId = editing?.mode === 'edit' ? editing.rule.id : null;
-        const rules = originalId
-            ? draft.rules.map((rule) => (rule.id === originalId ? next : rule))
-            : [...draft.rules, next];
-        saveConfig({ ...draft, rules }, t('rules.saved', { name: next.name || next.id }), () => {
+        // Missing policy keys in older editors inherit the latest queued rule.
+        // Explicit own undefined from the scoped editor clears only that key.
+        saveConfig((prev) => ({ ...prev, rules: originalId
+            ? prev.rules.map((rule) => rule.id === originalId ? { ...rule, ...next } : rule)
+            : [...prev.rules, next] }), t('rules.saved', { name: next.name || next.id }), () => {
             setEditing((current) => current === editing ? null : current);
         });
     };

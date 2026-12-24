@@ -1,28 +1,68 @@
 package relay
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
 	"github.com/zhizhishu/moxia/internal/requestctx"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // request_audit_plan_scope.go — 让「发包前审查」的 gate 认方案的薄接线（Track 4）。
 //
-// 审查范围现在有两维：业务渠道 + 访问方案。方案的唯一真值是这次请求**已经解析过**的那
+// 定向规则检查用户、业务渠道与访问方案。方案的唯一真值是这次请求**已经解析过**的那
 // 一份（鉴权出口 requestctx.AccessPlanResolutionOf 的结果，或 selectRouteGroup 返回的
 // routeResult.AccessPlan）。这里只读，绝不二次选档：再解一次就可能按 A 档放行、按 B 档审。
 //
 // 方案与用户 ID 都只在第一次生效（已有非零不覆盖）且互相独立：planID 已经绑定时仍会补
-// userID，所以同一请求内换渠道、换 Key、救援换家都按同一个方案判定；范围仍只决定 gate，
-// 不进指纹缓存键（见 requestaudit.fingerprint）。调用点都在发包前的主 goroutine 上，不加锁。
+// userID，所以同一请求内换渠道、换 Key、救援换家都按同一个方案判定。
+// 旧配置不进指纹缓存键，定向配置带独立的策略域。绑定先于任何候选的审查。
 
-// auditsChannel 报告这个业务渠道要不要审（范围判定，不触发决策调用）：
-// 除业务渠道外还要看「这一档」（方案维度范围，见 requestaudit.AuditsTarget）。
+// newRequestAuditPlan 按已解析的配置造一份请求级快照；不审时返回 nil。
+func newRequestAuditPlan(cfg *requestaudit.Config, apiKeyID int) *requestAuditPlan {
+	return buildRequestAuditPlan(cfg, cfg, apiKeyID)
+}
+
+func buildRequestAuditPlan(source, cfg *requestaudit.Config, apiKeyID int) *requestAuditPlan {
+	if !requestAuditSnapshotEnabled(cfg) {
+		return nil
+	}
+	// 三种方法任一可用即进链（Fusion 15:50 阻断修复）：入口不再只看决策模型——
+	// 决策渠道+模型 / OpenAI 方法块 / 本地字面规则，任一成立都要审。各方法在链内
+	// 按自己的开关执行：决策渠道缺失只跳过决策阶段，OpenAI 块缺省只跳过 OpenAI 阶段。
+	model := strings.TrimSpace(cfg.Model)
+	decisionsReady := cfg.ChannelID > 0 && model != ""
+	hasLocal := false
+	for _, r := range cfg.Rules {
+		if r.Enabled && len(r.Literals) > 0 {
+			hasLocal = true
+			break
+		}
+	}
+	// 一种方法都不可用也不返回 nil（用户 11-29 升级裁定）：多半是旧配置「启用+模型留空」
+	// 升级而来——审查链照常进，决策方法逐笔记 unaudited/config_incomplete（见
+	// Auditor.AuditRequest 阶段 3 前段），绝不能静默跳过。
+	if !decisionsReady && cfg.OpenAI == nil && !hasLocal && !cfg.IntentionalSkip() {
+		log.Warnf("request audit enabled but no method ready (decisions/openai/local), recording config_incomplete unaudited")
+	}
+	p := &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID}
+	if cfg.HasTargetRules() {
+		p.targetVersion = auditTargetVersions.version(source, cfg)
+	}
+	return p
+}
+
+// auditsChannel checks scope before sampling any client input.
 func (p *requestAuditPlan) auditsChannel(channelID int) bool {
 	if p == nil || p.cfg == nil {
 		return false
 	}
-	return p.cfg.AuditsTarget(p.planID, channelID)
+	if p.targetVersion == 0 {
+		return p.cfg.AuditsTarget(p.planID, channelID)
+	}
+	return p.cfg.AppliesTo(p.userID, p.planID, channelID)
 }
 
 // bindPlan 补设一次请求级方案 ID 与来源用户 ID，返回同一份快照（nil 快照原样返回，

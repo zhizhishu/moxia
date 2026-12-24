@@ -1,6 +1,7 @@
 import type { RequestAuditConfig, RequestAuditRule } from '../../../api/endpoints/request-audit';
+import { hasReachableRuleTarget, publicIncludes, rulePolicyError } from '../../../api/endpoints/request-audit-rule-policy';
 
-// 开源规则预设（纯数据 + 纯函数）：只 import type request-audit 的形状，不引 React / next-intl / ChannelType，
+// 开源规则预设（纯数据 + 纯函数）：只引纯策略校验及类型，不引 React / next-intl / ChannelType，
 // 因此 node:test 能直接 load 本文件。
 // gateway_essential 的三条规则 ID 与 gpt-load（OWASP 口径）对齐，instructions 逐字取自
 // reference/repos/gpt-load-learning/internal/requestaudit/audit.go 同名规则（含全部 Do not flag 边界）；
@@ -138,17 +139,12 @@ export function mergePresetPack(existingRules: readonly RequestAuditRule[], pack
 const DECISIONS_CHANNEL_TYPE = 8;
 const MODERATION_CHANNEL_TYPE = 9;
 
-/** 「包含」是否真有可序列化的项：正整数方案/渠道，或两个 ID 都是正整数的方案内渠道。 */
-function hasInclude(config: RequestAuditConfig): boolean {
-    return config.plan_ids.some((id) => Number.isInteger(id) && id > 0)
-        || config.channel_ids.some((id) => Number.isInteger(id) && id > 0)
-        || config.plan_channels.some((pair) => Number.isInteger(pair.plan_id) && pair.plan_id > 0 && Number.isInteger(pair.channel_id) && pair.channel_id > 0);
-}
-
-/** 一键开启的范围：off / 无效的 channels 都等于谁都不审，一律落 global；有效 channels 原样保留。 */
+/** 旧无对象配置保留全局兜底；有规则对象则仅按明确的范围启用。 */
 function quickStartScope(current: RequestAuditConfig): RequestAuditConfig['scope'] {
+    // 即使对象为空/不合法/规则被禁用，显式对象也不是「没有指定范围」；不得兜底成全站。
+    if (current.scope !== 'global' && current.rules.some((rule) => rule.targets !== undefined)) return 'channels';
     if (current.scope !== 'global' && current.scope !== 'channels') return 'global';
-    return current.scope === 'channels' && !hasInclude(current) ? 'global' : current.scope;
+    return current.scope === 'channels' && !publicIncludes(current, false) ? 'global' : current.scope;
 }
 
 /** 渠道可用的模型名：探测模型优先（trim 后非空），否则第一条去空白后非空的已选模型。 */
@@ -198,26 +194,35 @@ function pickOpenAI(current: RequestAuditConfig, channels: readonly QuickStartCh
 /**
  * 一键开启推荐审查：先定两种远端方法（复用已选齐的，缺的自动挑），
  * 决策模型没有可用指令规则时补 gateway_essential，两种远端方法都不可用时退回本地字面规则包；
- * 其余情况不碰现有规则。半填的方法（0/'' 或 null）会清掉，范围 off/无效 channels 归到 global，
+ * 半填方法仍清掉；仅无对象的旧 off/无效 channels 归 global，显式对象保持定向，
  * 阈值、保留天数、包含/排除、现有规则都原样带回。canEnable 只认真正能跑的：决策要有启用+非空指令规则，
  * 本地要有启用+非空字面词条，OpenAI 只要有完整渠道+模型即可；ID 全撞在禁用规则上时不假装能开。
  */
 export function buildQuickStartConfig(current: RequestAuditConfig, channels: readonly QuickStartChannelLike[], locale?: string): QuickStartPlan {
+    const scope = quickStartScope(current);
+    const targeted = current.rules.some((rule) => rule.targets !== undefined);
+    const invalidPolicy = rulePolicyError(current.rules);
+    const common = scope === 'global' || publicIncludes(current, true);
+    const rulesOnly = targeted && !common;
+    const applicable = (rules: RequestAuditRule[]) => invalidPolicy ? [] : targeted
+        ? rules.filter((rule) => rule.targets ? hasReachableRuleTarget(rule.targets, current) : common) : rules;
     const decisionsChannel = pickDecisions(current, channels);
     const openaiChannel = pickOpenAI(current, channels);
-    const hasInstructionRule = current.rules.some((rule) => rule.enabled && rule.instructions.trim() !== '');
-    const fallbackPack: PresetPackId | null = decisionsChannel && !hasInstructionRule
+    const hasInstructionRule = applicable(current.rules).some((rule) => rule.enabled && rule.instructions.trim() !== '');
+    // 纯规则对象范围内公共预设不可运行；OpenAI 前置只在公共/启用对象匹配时可用。
+    const fallbackPack: PresetPackId | null = rulesOnly || invalidPolicy ? null : decisionsChannel && !hasInstructionRule
         ? 'gateway_essential'
         : !decisionsChannel && !openaiChannel ? 'local_fast_shield' : null;
     const merged = fallbackPack ? mergePresetPack(current.rules, fallbackPack, locale) : { rules: [...current.rules], added: 0 };
 
-    const scope = quickStartScope(current);
+    const runnableRules = applicable(merged.rules);
+    const targetScope = runnableRules.some((rule) => rule.enabled && rule.targets !== undefined);
     const runnable = {
-        decisions: Boolean(decisionsChannel) && merged.rules.some((rule) => rule.enabled && rule.instructions.trim() !== ''),
-        openai: Boolean(openaiChannel),
-        local: merged.rules.some((rule) => rule.enabled && (rule.literals ?? []).some((literal) => literal.trim() !== '')),
+        decisions: (!targeted || current.decision?.mode !== 'off') && Boolean(decisionsChannel) && runnableRules.some((rule) => rule.enabled && rule.instructions.trim() !== ''),
+        openai: (!targeted || (current.openai?.mode !== 'off' && (common || targetScope))) && Boolean(openaiChannel),
+        local: (!targeted || current.local?.mode !== 'off') && runnableRules.some((rule) => rule.enabled && (rule.literals ?? []).some((literal) => literal.trim() !== '')),
     };
-    const canEnable = scope !== 'off' && (runnable.decisions || runnable.openai || runnable.local);
+    const canEnable = !invalidPolicy && scope !== 'off' && (runnable.decisions || runnable.openai || runnable.local);
 
     const nextConfig: RequestAuditConfig = {
         ...current,
@@ -228,6 +233,7 @@ export function buildQuickStartConfig(current: RequestAuditConfig, channels: rea
         channel_id: decisionsChannel?.id ?? 0,
         model: decisionsChannel?.model ?? '',
         openai: openaiChannel ? {
+            ...(targeted ? { mode: current.openai?.mode, gray: current.openai?.gray } : {}),
             channel_id: openaiChannel.id,
             model: openaiChannel.model,
             ...(current.openai?.category_thresholds ? { category_thresholds: { ...current.openai.category_thresholds } } : {}),
@@ -236,8 +242,8 @@ export function buildQuickStartConfig(current: RequestAuditConfig, channels: rea
 
     return {
         nextConfig,
-        decisionsChannel,
-        openaiChannel,
+        decisionsChannel: targeted && !runnable.decisions ? undefined : decisionsChannel,
+        openaiChannel: targeted && !runnable.openai ? undefined : openaiChannel,
         packId: fallbackPack,
         addedRuleCount: merged.added,
         scopeChanged: scope !== current.scope,

@@ -11,6 +11,7 @@ import { Bar, Pill, Tip } from '@/components/modules/user/components/ui-bits';
 import { expiryState, formatSpendPct, inspectKeyFamilies, keyModels, maskKey, spendState, type KeyFamily, type KeyStatus } from '../lib/key-filters';
 
 export const inputCls = 'flex h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring disabled:opacity-60';
+export const keyEditInputCls = cn(inputCls, 'min-w-0 max-w-full text-base max-md:min-h-11 md:text-sm');
 
 /**
  * 「这把 Key 到底用过没有」的判定来源：统计里有请求 / token 用量就算用过，哪怕 Key 上的

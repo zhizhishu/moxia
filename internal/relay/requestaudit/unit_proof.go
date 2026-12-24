@@ -66,7 +66,8 @@ func (a *Auditor) prepareDecision(input RequestInput, rules []Rule, model string
 	if input.Uncovered != "" || input.SampleOnly || input.MultipartBoundary != "" {
 		return decisionInput{sample: Sample(input.Body), incomplete: input.SampleOnly || len(input.Body) > MaxSampleBytes}
 	}
-	units, chat := userTextUnits(input.Body)
+	retainContext := input.PolicyScope != "" && needsReviewContext(rules)
+	units, chat := decisionUserTextUnits(input.Body, retainContext)
 	if !chat {
 		sample, cut := excerpt(string(input.Body), MaxSampleBytes)
 		return decisionInput{sample: []byte(sample), incomplete: cut}
@@ -74,7 +75,14 @@ func (a *Auditor) prepareDecision(input RequestInput, rules []Rule, model string
 	if len(units) == 0 {
 		return decisionInput{}
 	}
-	domain := fingerprint(nil, rules, model, channelID)
+	domain := scopedDigest(fingerprint(nil, rules, model, channelID), input.PolicyScope)
+	// A proof that the preceding request was safe alone cannot explain what the
+	// current follow-up refers to. Keep two real user turns as context; older
+	// unproved units remain review targets, and no assistant/tool data is added.
+	keepFrom := len(units) - 1
+	if retainContext {
+		keepFrom -= 2
+	}
 	now := a.now()
 	kept := units[:0]
 	var keys [][32]byte
@@ -83,7 +91,7 @@ func (a *Auditor) prepareDecision(input RequestInput, rules []Rule, model string
 		h.Write(domain[:])
 		h.Write([]byte(unit))
 		key := [32]byte(h.Sum(nil))
-		if i != len(units)-1 && a.proofs.has(key, now) {
+		if i < keepFrom && a.proofs.has(key, now) {
 			continue
 		}
 		kept = append(kept, unit)

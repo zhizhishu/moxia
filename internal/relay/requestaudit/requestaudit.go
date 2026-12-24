@@ -99,7 +99,7 @@ const (
 	MethodDecisions = "decisions"
 )
 
-// MethodOutcome 只记录执行过的方法；失败记 Audited=false 和 Reason，不阻断后续方法。
+// MethodOutcome 只记录执行过的方法；故障记未审和原因，不伪造违规命中。
 type MethodOutcome struct {
 	Observed                          bool     `json:"observed,omitempty"`
 	Sample                            string   `json:"-"`
@@ -122,7 +122,7 @@ type MethodOutcome struct {
 }
 
 type Outcome struct {
-	Audited  bool      `json:"audited"` // false=未审查（fail-open 放行）：所有该跑的方法全未审
+	Audited  bool      `json:"audited"` // false=所有方法均未审；是否允许转发单独由 Blocked 表达。
 	Blocked  bool      `json:"blocked"`
 	CacheHit bool      `json:"cache_hit"`
 	Findings []Finding `json:"findings,omitempty"`
@@ -142,6 +142,8 @@ type SampleContext struct {
 	Sample    []byte
 	Model     string
 	Usage     *DecisionUsage
+	// Local decoding policy, never sent to the upstream.
+	strictScores bool
 }
 
 type Question struct {
@@ -198,6 +200,9 @@ func (a *Auditor) resolveMethod(m *MethodOutcome) bool {
 
 // RequestInput carries a full body, a raw sample, or an uncovered reason.
 type RequestInput struct {
+	// PolicyScope is the opaque identity of a relay-selected targeted policy.
+	// Empty means legacy: do not partition verdicts, proofs or moderation passes.
+	PolicyScope        string
 	Body               []byte
 	MultipartBoundary  string
 	MultipartAudioFile bool // The multipart form's file field is audio by endpoint contract.
@@ -215,13 +220,15 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 // AuditRequest 按「本地规则 → OpenAI → 决策模型」顺序执行（next-1130 第 3 笔，用户拍板）。
 // 任一方法明确阻断立即短路（后续方法不跑、没有调用数）；告警继续。某方法超时/
 // 429/不可解析只记该方法「未审」并继续后续方法；全部该跑的方法都未审才整体
-// fail-open（Audited=false 放行）。channelID/model 是决策方法的渠道与模型
+// fail-open（Audited=false 放行）；仅定向禁止规则显式要求 on_error=block 时，
+// 其决策无法确认会终止转发，但不会作为该方法的违规命中。channelID/model 是决策方法的渠道与模型
 // （OpenAI 方法的渠道/模型在 cfg.OpenAI 里）。
 func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, model string, input RequestInput) Outcome {
 	if cfg == nil || !cfg.Enabled {
 		return Outcome{Audited: true}
 	}
 	rules := cfg.activeRules()
+	input.PolicyScope = effectiveReviewScope(input.PolicyScope, rules, cfg.Decision)
 	sample := Sample(input.Body)
 	sampleUnavailable := input.Uncovered != "" && !input.SampleOnly
 	out := Outcome{Audited: true}
@@ -277,6 +284,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 	// 的 decisions 行（零调用、零 tokens），其他已配置方法在上面照常执行。
 	method := MethodOutcome{Method: MethodDecisions, Model: model, ChannelID: channelID}
 	if len(nlRules) > 0 && !a.resolveMethod(&method) {
+		out.Blocked = requiredReviewMissing(input.PolicyScope, cfg.Decision.Mode, nlRules, &method, false)
 		out.Methods = append(out.Methods, method)
 		unauditedReasons = append(unauditedReasons, "decisions: "+method.Reason)
 	} else if len(nlRules) > 0 {
@@ -285,7 +293,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 		decision := audit.sample
 		method.Sample = string(decision)
 		before := len(out.Findings)
-		fp := fingerprint(decision, nlRules, method.UpstreamModel, channelID)
+		fp := scopedDigest(fingerprint(decision, nlRules, method.UpstreamModel, channelID), input.PolicyScope)
 		if sampleUnavailable {
 			method.Uncovered = []string{input.Uncovered}
 			method.Reason = "uncovered input: " + input.Uncovered
@@ -293,12 +301,14 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			method.Reason = "no auditable user text (uncovered)"
 		} else if verdicts, ok := a.cache.get(fp, a.now()); ok && !audit.incomplete {
 			out.CacheHit = true
-			applyVerdicts(&out, &method, nlRules, verdicts)
+			applyVerdicts(&out, &method, nlRules, verdicts, input.PolicyScope != "")
 		} else if a.caller == nil {
 			method.Reason = "no caller"
 		} else {
 			var usage DecisionUsage
-			verdicts, called, err := a.caller(ctx, SampleContext{Timeout: cfg.DecisionTimeout, ChannelID: channelID, Sample: decision, Model: method.UpstreamModel, Usage: &usage}, buildQuestions(nlRules))
+			sc := SampleContext{Timeout: cfg.DecisionTimeout, ChannelID: channelID, Sample: decision,
+				Model: method.UpstreamModel, Usage: &usage, strictScores: input.PolicyScope != ""}
+			verdicts, called, err := a.caller(ctx, sc, buildQuestions(nlRules))
 			// caller 自报是否真正发出（Fusion 16:20 中-6）：超时/非 200 但已派发也计调用 1。
 			method.Called = called
 			if err != nil {
@@ -310,7 +320,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 					usage.InputTokens = estInputTokens(len(decision))
 					method.Estimated = true
 				}
-				applyVerdicts(&out, &method, nlRules, verdicts)
+				applyVerdicts(&out, &method, nlRules, verdicts, sc.strictScores)
 				if len(method.Uncovered) == 0 && !audit.incomplete && method.Audited {
 					a.cache.put(fp, verdicts, method.Blocked, a.now())
 					if len(out.Findings) == 0 && len(unauditedReasons) == 0 {
@@ -327,20 +337,22 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			}
 		}
 		method.applyMode(cfg.Decision.Mode, len(out.Findings) > before)
+		unreviewed := requiredReviewMissing(input.PolicyScope, cfg.Decision.Mode, nlRules, &method, audit.incomplete)
 		method.DurationMs = a.now().Sub(started).Milliseconds()
 		out.Methods = append(out.Methods, method)
 		anyAudited = anyAudited || method.Audited
 		if method.Reason != "" {
 			unauditedReasons = append(unauditedReasons, "decisions: "+method.Reason)
 		}
-		if method.Blocked {
+		if method.Blocked || unreviewed {
 			out.Blocked = true
+			out.Audited = anyAudited
 			out.Reason = strings.Join(unauditedReasons, "; ")
 			return out
 		}
 	}
 
-	// 整体口径：没有任何方法真正审成 = 未审查（fail-open 放行，调用方记日志）。
+	// 整体口径：没有任何方法真正审成 = 未审查；是否放行由独立的 Blocked 标记决定。
 	if len(out.Methods) > 0 && !anyAudited {
 		out.Audited = false
 		out.Reason = strings.Join(unauditedReasons, "; ")
@@ -352,10 +364,10 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 }
 
 // 仅完整答复可复用；漏答不抵消已命中的有效规则。
-func applyVerdicts(out *Outcome, method *MethodOutcome, rules []Rule, verdicts map[string]float64) {
+func applyVerdicts(out *Outcome, method *MethodOutcome, rules []Rule, verdicts map[string]float64, strictScores bool) {
 	for _, rule := range rules {
 		p, ok := verdicts[rule.ID]
-		if !ok {
+		if !ok || strictScores && !(p >= 0 && p <= 1) {
 			method.Uncovered = append(method.Uncovered, rule.ID)
 			continue
 		}

@@ -11,15 +11,14 @@ import (
 	"gorm.io/gorm"
 )
 
-// ChannelKeyUpdate 仅更新 ChannelKey 的内存缓存（不落库），并标记为需要在 SaveCache 时写入数据库。
+// ChannelKeyUpdate applies a cache-only restriction, not an administrator edit.
 func ChannelKeyUpdate(key model.ChannelKey) error {
 	if key.ID == 0 || key.ChannelID == 0 {
 		return fmt.Errorf("invalid channel key")
 	}
-	if err := channelKeyCacheSet(key); err != nil {
-		return err
-	}
-	markChannelKeyDirty(key.ID)
+	updateLiveChannelKey(key, func(current *model.ChannelKey) {
+		current.Enabled = current.Enabled && key.Enabled
+	})
 	return nil
 }
 
@@ -28,10 +27,7 @@ func ChannelKeyRecordUse(key model.ChannelKey, statusCode int, usedAt int64, cos
 	if key.ID == 0 || key.ChannelID == 0 {
 		return fmt.Errorf("invalid channel key")
 	}
-	updated, _ := channelKeyCache.Update(key.ID, func(current model.ChannelKey, exists bool) (model.ChannelKey, bool) {
-		if !exists {
-			current = key
-		}
+	updateLiveChannelKey(key, func(current *model.ChannelKey) {
 		current.StatusCode = statusCode
 		current.LastUseTimeStamp = usedAt
 		current.TotalCost += costDelta
@@ -50,12 +46,7 @@ func ChannelKeyRecordUse(key model.ChannelKey, statusCode int, usedAt int64, cos
 			current.DisabledAt = 0
 			current.LastAuthErrorAt = 0
 		}
-		return current, true
 	})
-	if err := channelCacheSetKey(key.ChannelID, updated); err != nil {
-		return err
-	}
-	markChannelKeyDirty(key.ID)
 	return nil
 }
 
@@ -73,12 +64,7 @@ func ChannelKeyHardDisable(key model.ChannelKey, reason string, at int64) error 
 	if reason == "" {
 		reason = "strong auth error (key/account disabled upstream)"
 	}
-	stale := false
-	updated, _ := channelKeyCache.Update(key.ID, func(current model.ChannelKey, exists bool) (model.ChannelKey, bool) {
-		if !exists || current.ChannelID != key.ChannelID || current.ChannelKey != key.ChannelKey {
-			stale = true
-			return current, exists
-		}
+	if !updateLiveChannelKey(key, func(current *model.ChannelKey) {
 		current.Enabled = false
 		current.StatusCode = 401
 		current.LastUseTimeStamp = at
@@ -87,15 +73,9 @@ func ChannelKeyHardDisable(key model.ChannelKey, reason string, at int64) error 
 			current.DisabledAt = at
 		}
 		current.LastAuthErrorAt = at
-		return current, true
-	})
-	if stale {
+	}) {
 		return nil
 	}
-	if err := channelCacheSetKey(key.ChannelID, updated); err != nil {
-		return err
-	}
-	markChannelKeyDirty(key.ID)
 	// Persist only this explicit disable, never an enabled bit copied from a
 	// periodic snapshot. An in-flight response for a rotated key is not evidence
 	// against its replacement, and a deleted key must not be recreated.
@@ -108,39 +88,67 @@ func ChannelKeyHardDisable(key model.ChannelKey, reason string, at int64) error 
 	})
 }
 
-func channelKeyCacheSet(key model.ChannelKey) error {
-	if err := channelCacheSetKey(key.ChannelID, key); err != nil {
-		return err
-	}
-	channelKeyCache.Set(key.ID, key)
-	return nil
+func sameChannelKeyIdentity(a, b model.ChannelKey) bool {
+	return a.ID == b.ID && a.ChannelID == b.ChannelID && a.ChannelKey == b.ChannelKey
 }
 
-func channelCacheSetKey(channelID int, key model.ChannelKey) error {
-	_, ok := channelCache.Update(channelID, func(ch model.Channel, exists bool) (model.Channel, bool) {
+// Complete against a currently published member, never a request's obsolete
+// copy. Serialize both caches under the channel shard and never insert a key.
+func updateLiveChannelKey(key model.ChannelKey, change func(*model.ChannelKey)) bool {
+	changed := false
+	channelCache.Update(key.ChannelID, func(ch model.Channel, exists bool) (model.Channel, bool) {
 		if !exists {
 			return ch, false
 		}
-		keys := make([]model.ChannelKey, len(ch.Keys))
-		copy(keys, ch.Keys)
-		found := false
-		for i := range keys {
-			if keys[i].ID == key.ID {
-				keys[i] = key
-				found = true
-				break
+		for i, live := range ch.Keys {
+			if !sameChannelKeyIdentity(live, key) {
+				continue
 			}
+			next := live
+			channelKeyCache.Update(key.ID, func(indexed model.ChannelKey, exists bool) (model.ChannelKey, bool) {
+				if !exists || !sameChannelKeyIdentity(indexed, live) {
+					return indexed, exists
+				}
+				change(&next)
+				changed = true
+				// A refresh may be between its two publications. Runtime feedback
+				// must not widen either view or undo an index administrator field.
+				nextIndex := next
+				nextIndex.Enabled = indexed.Enabled && next.Enabled
+				nextIndex.Remark = indexed.Remark
+				return nextIndex, true
+			})
+			if changed {
+				keys := make([]model.ChannelKey, len(ch.Keys))
+				copy(keys, ch.Keys)
+				keys[i] = next
+				ch.Keys = keys
+			}
+			break
 		}
-		if !found {
-			keys = append(keys, key)
-		}
-		ch.Keys = keys
 		return ch, true
 	})
-	if !ok {
-		return fmt.Errorf("channel not found")
+	if changed {
+		markChannelKeyDirty(key.ID)
 	}
-	return nil
+	return changed
+}
+
+// Re-check currently published membership before flushing an index snapshot.
+func currentChannelKeyForFlush(id int) (model.ChannelKey, bool) {
+	indexed, ok := channelKeyCache.Get(id)
+	if !ok {
+		return model.ChannelKey{}, false
+	}
+	ch, ok := channelCache.Get(indexed.ChannelID)
+	if ok {
+		for _, live := range ch.Keys {
+			if sameChannelKeyIdentity(live, indexed) {
+				return live, true
+			}
+		}
+	}
+	return model.ChannelKey{}, false
 }
 
 func markChannelKeyDirty(id int) {
@@ -167,7 +175,7 @@ func ChannelKeySaveDB(ctx context.Context) error {
 	// Admin-owned fields (credentials, remarks, enabled) are deliberately omitted.
 	for i, id := range keyIDs {
 		err := db.WriteTx(ctx, func(tx *gorm.DB) error {
-			k, ok := channelKeyCache.Get(id)
+			k, ok := currentChannelKeyForFlush(id)
 			if !ok {
 				return nil
 			}

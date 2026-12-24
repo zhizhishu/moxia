@@ -17,6 +17,8 @@ import { SlideConfirm } from '../../ui/slide-confirm';
 import { Disclosure } from './risk-fields';
 import { normalizePresetLocale, type PresetLocale } from './rule-presets';
 import { presetRuleSummary } from './rule-summaries';
+import { ruleWithScope, type RuleTargets } from './rule-target-draft';
+import { RuleTargetEditor } from './rule-target-editor';
 
 // 规则名、判断指令和词条直接显示，「更多设置」只保留规则 ID。
 // 字段：规则名 / 判断指令 / 动作 / 阈值 / 启用（高频，直出）+ 规则 ID / 字面词条（低频，收进「高级选项」）。
@@ -89,6 +91,9 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
     const locale = normalizePresetLocale(useLocale());
     const copy = ADVANCED_COPY[locale];
     const [draft, setDraft] = useState<RequestAuditRule>(rule);
+    const [targeted, setTargeted] = useState(rule.targets !== undefined);
+    // Retain all three selections when switching scope before saving.
+    const [targets, setTargets] = useState<RuleTargets>(rule.targets ?? {});
     const [confirmDelete, setConfirmDelete] = useState(false);
     // 阈值单独存原文：直接钳位数字态会在敲 "0.8" 的中间态（"0."）误判成非法。
     const [thresholdText, setThresholdText] = useState(rule.threshold > 0 ? String(rule.threshold) : '');
@@ -98,7 +103,8 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
     const set = (patch: Partial<RequestAuditRule>) => setDraft((current) => ({ ...current, ...patch }));
     const parsedThreshold = Number.parseFloat(thresholdText);
     const value: RequestAuditRule = { ...draft, threshold: Number.isFinite(parsedThreshold) ? parsedThreshold : 0, literals };
-    const problem = requestAuditRuleProblem(value, others);
+    const scoped = ruleWithScope(value, targeted, targets);
+    const problem = requestAuditRuleProblem(scoped ?? value, others);
     // 后端把「指令或词条至少一种」单独报出来，但弹窗里现成的只有 needInstructions 这条文案，直接复用（不新增 locale key）。
     const problemKey = problem === 'needInstructionsOrLiterals' ? 'needInstructions' : problem;
     const thresholdOk = value.threshold > 0 && value.threshold <= 1;
@@ -108,8 +114,8 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
     const advancedOpen = problem === 'needId' || problem === 'dupId';
 
     const submit = () => {
-        if (problem) return;
-        onSave({ ...value, id: value.id.trim(), name: value.name.trim(), instructions: value.instructions, literals });
+        if (problem || !scoped) return;
+        onSave({ ...scoped, id: scoped.id.trim(), name: scoped.name.trim() });
     };
 
     return (
@@ -249,6 +255,11 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                         </Field>
                     </div>
 
+                    <RuleTargetEditor
+                        locale={locale} targeted={targeted} onMode={setTargeted} targets={targets} onTargets={setTargets}
+                        rule={value} onError={(on_error) => set({ on_error })} invalid={!scoped}
+                    />
+
                     <label className="mt-4 flex items-center gap-4">
                         <div className="min-w-0 flex-1">
                             <div className="text-sm font-medium">{td('enabled')}</div>
@@ -300,7 +311,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                         </button>
                     )) : null}
                     <button type="button" className={cn(btn, 'ml-auto')} onClick={onClose}>{td('cancel')}</button>
-                    <button type="button" className={btnPrimary} disabled={saving || Boolean(problem)} aria-busy={saving} onClick={submit}>
+                    <button type="button" className={btnPrimary} disabled={saving || Boolean(problem) || !scoped} aria-busy={saving} onClick={submit}>
                         {saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
                         <span data-slot="state-stack">
                             <span key={String(saving)} data-state-label="">{saving ? t('overview.stateSaving') : td('save')}</span>

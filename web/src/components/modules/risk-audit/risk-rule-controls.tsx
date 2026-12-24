@@ -1,11 +1,12 @@
 'use client';
 
-import { ArrowLeftRight } from 'lucide-react';
+import { ArrowLeftRight, BookOpen } from 'lucide-react';
 import type { RequestAuditRule } from '@/api/endpoints/request-audit';
-import { btnPrimary } from '@/components/modules/user/components/ui-bits';
+import { btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
 import { Disclosure } from './risk-fields';
 import { RULE_PRESET_PACKS, mergePresetPack, missingRulesForPack, normalizePresetLocale, type PresetLocale, type PresetPackId } from './rule-presets';
+import { makeStudyModeDraft, studyModeLabel } from './study-mode';
 import type { useRiskAuditPage } from './use-risk-audit-page';
 
 // 规则卡的行内快调 + 预设包条带：全部是无 hook 的纯组件（renderRiskRules 被当普通函数调用，
@@ -174,7 +175,14 @@ export function RulePresetStrip({ state }: { state: RiskAuditState }) {
     const done = RULE_PRESET_PACKS.filter((pack) => missingRulesForPack(pack.id, state.draft.rules, locale).length === 0).length;
     return (
         <div className="px-4 py-4 sm:px-6">
-            <Disclosure title={copy.title} summary={controls.packsInstalled(done, RULE_PRESET_PACKS.length)} defaultOpen={state.draft.rules.length === 0}>
+            <Disclosure title={copy.title} summary={controls.packsInstalled(done, RULE_PRESET_PACKS.length)} defaultOpen={state.draft.rules.length === 0}
+                aside={<button type="button" className={cn(btn, 'h-8 max-sm:min-h-11')}
+                    disabled={pending || !!state.editing}
+                    onClick={() => state.setEditing({ mode: 'create', rule: makeStudyModeDraft(state.draft.rules, locale) })}>
+                    <BookOpen className="size-4 shrink-0" aria-hidden="true" />
+                    {studyModeLabel(locale)}
+                </button>}
+            >
                 <ul className="mt-2 grid min-w-0 max-w-full grid-cols-1 gap-6 md:grid-cols-3">
                     {RULE_PRESET_PACKS.map((pack) => {
                         const missing = missingRulesForPack(pack.id, state.draft.rules, locale);

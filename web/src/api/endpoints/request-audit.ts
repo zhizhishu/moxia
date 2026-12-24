@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import { parseRequestAuditGuardFields, withRequestAuditGuardFields, type RequestAuditGuardFields } from './request-audit-guard';
 import { useSettingList } from './setting';
+import { auditIds, auditPlanChannels, hasReachableRuleTarget, publicIncludes, readRulePolicy, rulePolicyError, type RequestAuditRulePolicy } from './request-audit-rule-policy';
+export type { RequestAuditRulePolicy, RequestAuditRuleTargets } from './request-audit-rule-policy';
 
 import { DECISION_BASE_KEY, parseDecisionBase } from './decision-base';
 import type { AuditStageMode, AuditStageConfig, DecisionStageConfig, OpenAIGrayZone, AuditBlocksByStage, AuditRuleHitStat, PurgeDecisionCacheResponse } from './request-audit-contract';
@@ -27,7 +29,7 @@ export const DEFAULT_ROW_RETENTION_DAYS = 180;
 export type RequestAuditAction = 'block' | 'warn';
 
 /** 一条审查规则：字段与 internal/relay/requestaudit.Rule 的 JSON tag 逐字对齐。 */
-export type RequestAuditRule = {
+export type RequestAuditRule = RequestAuditRulePolicy & {
     id: string;
     name: string;
     enabled: boolean;
@@ -129,22 +131,6 @@ function positiveIntegerOrUndefined(value: unknown): number | undefined {
 }
 
 
-function auditIds(value: unknown): number[] {
-    const ids = (Array.isArray(value) ? value : []).filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0);
-    return [...new Set(ids)].sort((a, b) => a - b);
-}
-
-/** 方案内渠道组合同样规范：两个 ID 都必须正整数，按 (plan, channel) 升序去重。 */
-function auditPlanChannels(value: unknown): RequestAuditPlanChannel[] {
-    const seen = new Map<string, RequestAuditPlanChannel>();
-    for (const raw of Array.isArray(value) ? value : []) {
-        const pair = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-        const [planID] = auditIds([pair.plan_id]);
-        const [channelID] = auditIds([pair.channel_id]);
-        if (planID > 0 && channelID > 0) seen.set(`${planID}:${channelID}`, { plan_id: planID, channel_id: channelID });
-    }
-    return [...seen.values()].sort((a, b) => a.plan_id - b.plan_id || a.channel_id - b.channel_id);
-}
 
 /** 旧值 custom 归一成 channels（历史版本写过这个值）；空/不认识的按 off（与后端「空=off」同口径），大小写与空白容错。 */
 function normalizeScope(value: unknown): RequestAuditConfig['scope'] {
@@ -156,6 +142,21 @@ function normalizeScope(value: unknown): RequestAuditConfig['scope'] {
 /** 规则里 action 只认 block / warn，其它值按后端默认（block）读，避免脏数据让整页崩。 */
 function normalizeAction(value: unknown): RequestAuditAction {
     return value === 'warn' ? 'warn' : 'block';
+}
+
+function parseRule(item: unknown, index: number): RequestAuditRule {
+    const rule = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    return {
+        ...readRulePolicy(rule, `rules[${index}]`),
+        id: typeof rule.id === 'string' ? rule.id : '',
+        name: typeof rule.name === 'string' ? rule.name : '',
+        // Rule.UnmarshalJSON 的默认是 enabled=true：字段缺省时算启用。
+        enabled: rule.enabled !== false,
+        instructions: typeof rule.instructions === 'string' ? rule.instructions : '',
+        action: normalizeAction(rule.action), always_review: rule.always_review === true,
+        threshold: finiteOr(rule.threshold, DEFAULT_REQUEST_AUDIT_THRESHOLD) || DEFAULT_REQUEST_AUDIT_THRESHOLD,
+        literals: Array.isArray(rule.literals) ? rule.literals.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : undefined,
+    };
 }
 
 /** 解析设置值：空串 = 全关（后端同口径）；坏 JSON 也要能把页面画出来，所以带 error 一起返回而不是白屏。 */
@@ -172,19 +173,12 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
         return { config: blank, error: 'not an object' };
     }
     const record = parsed as Record<string, unknown>;
-    const rules: RequestAuditRule[] = (Array.isArray(record.rules) ? record.rules : []).map((item) => {
-        const rule = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
-        return {
-            id: typeof rule.id === 'string' ? rule.id : '',
-            name: typeof rule.name === 'string' ? rule.name : '',
-            // Rule.UnmarshalJSON 的默认是 enabled=true：字段缺省时算启用。
-            enabled: rule.enabled !== false,
-            instructions: typeof rule.instructions === 'string' ? rule.instructions : '',
-            action: normalizeAction(rule.action), always_review: rule.always_review === true,
-            threshold: finiteOr(rule.threshold, DEFAULT_REQUEST_AUDIT_THRESHOLD) || DEFAULT_REQUEST_AUDIT_THRESHOLD,
-            literals: Array.isArray(rule.literals) ? rule.literals.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : undefined,
-        };
-    });
+    let rules: RequestAuditRule[];
+    try {
+        rules = (Array.isArray(record.rules) ? record.rules : []).map(parseRule);
+    } catch (error) {
+        return { config: blank, error: (error as Error).message };
+    }
     const rawOpenAI = (record.openai && typeof record.openai === 'object' ? record.openai : null) as Record<string, unknown> | null;
     let openai: RequestAuditOpenAI | null = null;
     if (rawOpenAI) {
@@ -266,7 +260,8 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig, sharedBa
                     : {}),
             },
         } : {}),
-        rules: config.rules.map((rule) => ({
+        rules: config.rules.map((rule, index) => ({
+            ...readRulePolicy(rule, `rules[${index}]`),
             id: rule.id.trim(),
             name: rule.name.trim(),
             enabled: rule.enabled,
@@ -327,29 +322,34 @@ export function requestAuditRunnable(config: RequestAuditConfig): RequestAuditMe
 
 /** 真正生效（只看已保存的配置）：启用 + 范围非 off + （指定目标）包含非空 + 至少一种可运行方法。 */
 export function requestAuditEffective(config: RequestAuditConfig): boolean {
-    if (!config.enabled || config.scope === 'off') return false;
-    if (config.scope === 'channels' && !requestAuditScopeIncludes(config)) return false;
-    const runnable = requestAuditRunnable(config);
-    return runnable.decisions || runnable.openai || runnable.local;
+    if (!config.enabled || config.scope === 'off' || rulePolicyError(config.rules)) return false;
+    const common = config.scope === 'global' || publicIncludes(config, true);
+    const rules = config.rules.filter((rule) => rule.targets ? hasReachableRuleTarget(rule.targets, config) : common);
+    const runnable = requestAuditRunnable({ ...config, rules });
+    // 已启用、可达的规则对象也授权通用 OpenAI 前置，不把公共规则带出公共范围。
+    const targetScope = rules.some((rule) => rule.enabled && rule.targets !== undefined);
+    return runnable.decisions || runnable.local || ((common || targetScope) && runnable.openai);
 }
 
 
-export type RequestAuditSaveIssue = 'decisionsIncomplete' | 'openaiIncomplete' | 'noMethod' | 'scopeOff' | 'scopeEmpty' | null;
+export type RequestAuditSaveIssue = 'decisionsIncomplete' | 'openaiIncomplete' | 'noMethod' | 'scopeOff' | 'scopeEmpty' | 'invalidRulePolicy' | null;
 
-/** 范围=channels 时「包含」是否非空：只认真正能序列化出去的项（方案/渠道去重正整数、pair 双正），排除不算包含。 */
+/** 指定范围可以只有启用规则的有效 targets；它们不是公共包含，不写入顶层范围。 */
 export function requestAuditScopeIncludes(config: RequestAuditConfig): boolean {
-    return auditIds(config.plan_ids).length > 0 || auditIds(config.channel_ids).length > 0 || auditPlanChannels(config.plan_channels).length > 0;
+    return publicIncludes(config, false) || config.rules.some((rule) => rule.enabled && rule.targets !== undefined && !rulePolicyError([rule]));
 }
 
 export function requestAuditSaveIssue(config: RequestAuditConfig): RequestAuditSaveIssue {
-    // 总开关关着的时候什么配置都能存（先配后开是正常顺序）。
+    // 即使总开关关闭也不能把畸形的定向策略归一成公共规则；其余字段仍允许先配后开。
+    if (rulePolicyError(config.rules)) return 'invalidRulePolicy';
     if (!config.enabled) return null;
     const hasChannel = config.channel_id > 0;
     const hasModel = config.model.trim() !== '';
     // 半填是坏配置：只有渠道或只有模型都不算「决策方法可用」，也不允许静默保存。
     if (config.decision?.mode !== 'off' && hasChannel !== hasModel) return 'decisionsIncomplete';
     if (config.openai && config.openai.mode !== 'off' && (config.openai.channel_id <= 0 || (config.openai.model ?? '').trim() === '')) return 'openaiIncomplete';
-    const methods = requestAuditMethods(config);
+    const scoped = config.scope === 'channels' && !publicIncludes(config, false) && config.rules.some((rule) => rule.targets !== undefined);
+    const methods = requestAuditMethods(scoped ? { ...config, rules: config.rules.filter((rule) => rule.targets !== undefined) } : config);
     if (!(methods.decisions || methods.openai || methods.local)) return 'noMethod';
     // 范围也得说清楚：启用 + 范围关着 / 「包含」是空 = 一笔都不审，不能当成保存成功。
     if (config.scope === 'off') return 'scopeOff';

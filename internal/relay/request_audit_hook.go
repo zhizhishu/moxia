@@ -24,20 +24,16 @@ import (
 // 设计照 decisions-api-1128.md §4 + gpt-load internal/requestaudit：
 //   - 范围三档（next-1129b 第 6 件）：关闭 / 全局 / 指定渠道，写在 request_audit 设置里
 //     （scope + channel_ids / plan_ids / plan_channels 与三组 exclude_*；Track 4 把范围补上
-//     方案维度，判定统一走 requestaudit.AuditsTarget(planID, channelID)），api key 上不再
-//     有开关；旧配置没有 scope 一律按关闭处理；
+//     方案维度，显式规则目标另含用户/方案/渠道）；旧配置没有 scope 一律按关闭处理；
 //   - 判断时机：**实际候选业务渠道确定之后、发包之前**（业务出站、渠道闸门 RPM/TPM 封口与
 //     失败记账都在其后，见 relay.go / images.go / raw_protocol.go / videos.go /
 //     midjourney.go / images_async.go 的调用点）；
 //   - 决策取样 24KiB，放行缓存 1h、拦截缓存 10min；
-//   - 超时（默认 2s）/失败 → fail-open 放行并记日志「未审查」；
+//   - 未指定错误策略时，审查失败仍按既有口径记「未审查」；
 //   - 审查调用走渠道闸门/RPM：与正常转发同一个 balancer.AdmitChannelGate 预占点，
 //     发送前失败释放名额、字节已出门不退（feat/rpm-tpm 口径）。
 //
-// 与旧版本（按 api key 开关 + 选路前审一次）的差别只有两处，其它口径一字未改：
-//   1. 「要不要审」由业务渠道 ID 决定（范围），不再由 api key 决定；
-//   2. 判断点从「选路前」挪到「候选确定后、发包前」，所以救援换到指定渠道时才会首次审查，
-//      而同一请求内换渠道/换 Key 复用同一份结论（决策服务只被问一次）。
+// 无定向规则时，同请求换渠道或 Key 复用结论；定向规则必须按实际候选独立匹配。
 //
 // 独立转发入口清单（next-1129b 第 4 条覆盖范围，按「审 / 不审」逐条落定）：
 //   - internal/relay/relay.go（chat / embedding / responses 主链，串行 + 竞速）：审；
@@ -60,9 +56,7 @@ var requestAuditModerationCaller = requestaudit.NewChannelModerationCaller(resol
 
 // requestAuditor 是进程级单例（pack-1128 审查 P1）：sha256 指纹缓存挂在 Auditor 上，
 // 原来每请求 NewAuditor 新建空缓存，1 小时缓存跨请求 0 命中，等于每个审查请求都白打
-// 一次 decisions 上游。缓存键 = 取样 + 每条启用规则的 id/instructions/action/threshold +
-// 决策模型 + 决策模型渠道（见 requestaudit.fingerprint）；缓存的仍是概率不是结论，阈值判定
-// 在 finishOutcome 里按当前规则套用。业务渠道 ID 只决定「要不要审」，不进键。
+// 一次 decisions 上游。定向配置另带策略域；无定向配置保留旧缓存和复用语义。
 var requestAuditor = newChannelAuditor()
 
 func newChannelAuditor() *requestaudit.Auditor {
@@ -109,12 +103,8 @@ const requestAuditBlockedCode = "request_audit_blocked"
 
 // requestAuditPlan 是「一个请求」的审查快照与结论缓存。
 //
-// 一个请求只解析一次设置、只问一次决策模型：
-//   - 设置与规则快照在请求开始时读一次（管理员请求中途改设置不影响这一笔的判定口径）；
-//   - 结论按请求缓存（outcome/done）。同一请求换渠道、换 Key、救援换家时决策配置没变，
-//     复用同一份结论，既不会重复调用 decisions，也不会重复落一条拦截记录；
-//   - 范围判定是每个候选渠道各自做的（auditsChannel），所以「未指定渠道 → 指定渠道」
-//     会在真正换过去时首次触发审查。
+// 已发布配置和已解析方案在同请求中保持不变。无定向时复用 done/outcome；定向时只复用
+// 同一身份、方案、渠道和策略版本的放行。outcome 保留最终阻断的证据，供原终态响应使用。
 //
 // 零值/ nil 表示「本请求不审」（设置缺失、总开关关、范围关闭、设置解析失败），
 // 所有方法对 nil 都是安全的空操作——调用点不必层层判空。
@@ -125,84 +115,81 @@ type requestAuditPlan struct {
 	apiKeyID int    // 来源 Key：落拦截记录用（历史记录仍按来源 Key 展示/筛选）
 	userID   int    // 来源用户（APIKeyAuth 的 owner.ID）：审查记录按用户展示/筛选
 	// planID 是本请求已解析的访问方案（0=无方案）：范围判定除业务渠道外还要看这一档。
-	planID  int
-	mu      sync.Mutex
-	done    bool
-	outcome requestaudit.Outcome
-}
-
-// newRequestAuditPlan 按已解析的配置造一份请求级快照；不审时返回 nil。
-func newRequestAuditPlan(cfg *requestaudit.Config, apiKeyID int) *requestAuditPlan {
-	if cfg == nil || !cfg.Enabled || cfg.AuditScope() == requestaudit.ScopeOff {
-		return nil
-	}
-	// 三种方法任一可用即进链（Fusion 15:50 阻断修复）：入口不再只看决策模型——
-	// 决策渠道+模型 / OpenAI 方法块 / 本地字面规则，任一成立都要审。各方法在链内
-	// 按自己的开关执行：决策渠道缺失只跳过决策阶段，OpenAI 块缺省只跳过 OpenAI 阶段。
-	model := strings.TrimSpace(cfg.Model)
-	decisionsReady := cfg.ChannelID > 0 && model != ""
-	hasLocal := false
-	for _, r := range cfg.Rules {
-		if r.Enabled && len(r.Literals) > 0 {
-			hasLocal = true
-			break
-		}
-	}
-	// 一种方法都不可用也不返回 nil（用户 11-29 升级裁定）：多半是旧配置「启用+模型留空」
-	// 升级而来——审查链照常进，决策方法逐笔记 unaudited/config_incomplete（见
-	// Auditor.AuditRequest 阶段 3 前段），绝不能静默跳过。
-	if !decisionsReady && cfg.OpenAI == nil && !hasLocal && !cfg.IntentionalSkip() {
-		log.Warnf("request audit enabled but no method ready (decisions/openai/local), recording config_incomplete unaudited")
-	}
-	return &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID}
+	planID        int
+	mu            sync.Mutex
+	done          bool
+	outcome       requestaudit.Outcome
+	targetVersion uint64
+	passed        map[auditTargetIdentity]struct{}
 }
 
 func loadRequestAuditPlan(_ context.Context, apiKeyID int) *requestAuditPlan {
 	cfg := currentAuditConfig()
-	if cfg == nil || !cfg.Enabled || cfg.AuditScope() == requestaudit.ScopeOff {
+	if !requestAuditSnapshotEnabled(cfg) {
 		return nil
 	}
 	base := decisionSettings.resolve(op.SettingGetString(dbmodel.SettingKeyDecisionBase))
-	return newRequestAuditPlan(withDecisionBase(cfg, base), apiKeyID)
+	return buildRequestAuditPlan(cfg, withDecisionBase(cfg, base), apiKeyID)
 }
 
 // PurgeBlockedVerdicts 只清除进程内决策拦截判断，不动放行凭证与政策复读。
 func PurgeBlockedVerdicts() int { return requestAuditor.PurgeBlockedVerdicts() }
 
-// blocksChannel 是发包前的那一次判定：范围外一律 false（零开销、不落记录）；
-// 范围内则本请求最多问一次决策模型，命中 block 返回 true —— 调用方必须就此结束请求
-// （不再换渠道、不再换 Key、不再发任何业务字节）。
+// blocksChannel 在实际候选渠道发包前执行；命中 block 必须结束请求，不可换渠道或 Key。
 //
 // readInput 是惰性取样闭包：范围外不会被调用，所以关闭/不相关渠道不会白读请求体。
 func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, readInput func() requestaudit.RequestInput) bool {
-	if !p.auditsChannel(channelID) {
+	if p == nil {
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.done {
-		// 同一请求的后续候选（换渠道/换 Key/救援换家）：决策配置没变，结论直接复用。
-		return p.outcome.Blocked
+	// 定向拦截是整笔请求的终态，不能由下一条范围外候选或先前的放行覆盖。
+	if p.targetVersion != 0 && p.outcome.Blocked {
+		return true
+	}
+	if !p.auditsChannel(channelID) {
+		return false
+	}
+	cfg := p.cfg
+	id := auditTargetIdentity{user: p.userID, plan: p.planID, channel: channelID}
+	if p.targetVersion == 0 {
+		if p.done {
+			return p.outcome.Blocked
+		}
+	} else {
+		if _, ok := p.passed[id]; ok {
+			return false
+		}
+		cfg = cfg.ForTarget(id.user, id.plan, id.channel)
 	}
 	var input requestaudit.RequestInput
 	if readInput != nil {
 		input = readInput()
 	}
+	input.PolicyScope = id.policyScope(p.targetVersion, cfg.OpenAI != nil)
 	started := time.Now()
-	outcome := requestAuditor.AuditRequest(ctx, p.cfg, p.cfg.ChannelID, p.model, input)
-	p.done, p.outcome = true, outcome
+	outcome := requestAuditor.AuditRequest(ctx, cfg, cfg.ChannelID, p.model, input)
+	p.outcome = outcome
+	if p.targetVersion == 0 {
+		p.done = true
+	} else if !outcome.Blocked {
+		if p.passed == nil {
+			p.passed = make(map[auditTargetIdentity]struct{})
+		}
+		p.passed[id] = struct{}{}
+	}
 	// next-1129 第 8 件：每笔审查记账一条（字段照 gpt-load jev/observation.go:5-24 适配）。
 	// 审查成本按本次调用价写入，平台自担；落库失败不阻塞请求路径。
-	if len(outcome.Methods) > 0 || !p.cfg.IntentionalSkip() {
-		recordAuditRecord(p.logID, p.apiKeyID, p.userID, p.cfg.ChannelID, p.model, input, outcome, time.Since(started))
+	if len(outcome.Methods) > 0 || !cfg.IntentionalSkip() {
+		recordAuditRecord(p.logID, p.apiKeyID, p.userID, cfg.ChannelID, p.model, input, outcome, time.Since(started))
 	}
 	logAuditOutcome(channelID, p.apiKeyID, outcome)
 	return outcome.Blocked
 }
 
-// blocksAnyChannel 是竞速一波的入口：对本轮要发的每个渠道各问一次范围（同一请求的结论
-// 已缓存，所以最多只问一次决策模型），任一渠道命中 block 就返回 true——调用方必须整轮
-// 终止，做到「竞速命中 block 零业务发包」（另一路也不允许先发）。
+// blocksAnyChannel 在任何竞速业务发包之前审核整波。重复 Key 可复用同渠道结论；
+// 一个候选被拦即终止整波，不能让另一路抢先发送。
 func (p *requestAuditPlan) blocksAnyChannel(ctx context.Context, contenders []raceContender, sample func() requestaudit.RequestInput) bool {
 	if p == nil || len(contenders) == 0 {
 		return false

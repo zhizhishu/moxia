@@ -111,8 +111,12 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 		// 绑定成功后再写一次缓存：上面那次 Set 放的是空占位（仅为让同步看见这条渠道），这里把
 		// 归一后的权威集合放回去，响应与后续读快照的 access_plan_ids 就都与库里一致。
 		// 只重写这一条，不重建整张缓存。
-		cached.AccessPlanIDs = bound
-		channelCache.Set(channel.ID, cached)
+		channelCache.Update(channel.ID, func(current model.Channel, exists bool) (model.Channel, bool) {
+			if exists {
+				current.AccessPlanIDs = bound
+			}
+			return current, exists
+		})
 	}
 	return nil
 }
@@ -156,38 +160,41 @@ func channelSelectionAfterLegacyUpdate(oldChannel model.Channel, req *model.Chan
 }
 
 func ChannelBaseUrlUpdate(channelID int, baseUrl []model.BaseUrl) error {
-	ch, ok := channelCache.Get(channelID)
+	// Copy to decouple callers from internal cache storage.
+	next := slices.Clone(baseUrl)
+	_, ok := channelCache.Update(channelID, func(ch model.Channel, exists bool) (model.Channel, bool) {
+		if exists {
+			ch.BaseUrls = next
+		}
+		return ch, exists
+	})
 	if !ok {
 		return fmt.Errorf("channel not found")
 	}
-	// Copy to decouple callers from internal cache storage.
-	if baseUrl == nil {
-		ch.BaseUrls = nil
-	} else {
-		cp := make([]model.BaseUrl, len(baseUrl))
-		copy(cp, baseUrl)
-		ch.BaseUrls = cp
-	}
-	channelCache.Set(channelID, ch)
 	return nil
 }
 
 func ChannelEnabled(id int, enabled bool, ctx context.Context) error {
-	oldChannel, ok := channelCache.Get(id)
-	if !ok {
+	if _, ok := channelCache.Get(id); !ok {
 		return fmt.Errorf("channel not found")
 	}
 	if err := db.GetDB().WithContext(ctx).Model(&model.Channel{}).Where("id = ?", id).Update("enabled", enabled).Error; err != nil {
 		return err
 	}
-	oldChannel.Enabled = enabled
-	channelCache.Set(id, oldChannel)
+	_, ok := channelCache.Update(id, func(current model.Channel, exists bool) (model.Channel, bool) {
+		if exists {
+			current.Enabled = enabled
+		}
+		return current, exists
+	})
+	if !ok {
+		return fmt.Errorf("channel not found")
+	}
 	return nil
 }
 
 func ChannelDel(id int, ctx context.Context) error {
-	ch, ok := channelCache.Get(id)
-	if !ok {
+	if _, ok := channelCache.Get(id); !ok {
 		return fmt.Errorf("channel not found")
 	}
 
@@ -232,12 +239,16 @@ func ChannelDel(id int, ctx context.Context) error {
 	}
 
 	// 删除缓存
-	channelCache.Del(id)
-	for _, k := range ch.Keys {
-		if k.ID != 0 {
-			channelKeyCache.Del(k.ID)
+	channelCache.Update(id, func(current model.Channel, exists bool) (model.Channel, bool) {
+		if exists {
+			for _, k := range current.Keys {
+				if k.ID != 0 {
+					channelKeyCache.Del(k.ID)
+				}
+			}
 		}
-	}
+		return current, false
+	})
 	StatsChannelDel(id)
 
 	return nil

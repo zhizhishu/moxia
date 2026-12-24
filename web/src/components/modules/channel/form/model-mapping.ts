@@ -130,6 +130,7 @@ type Warning = 'mapPartial' | 'mapDuplicate' | 'mapInactive' | 'mapCase' | 'mapS
 type Peer = { id: number; name: string; selected: string[]; mapping: Mapping };
 export type Insight = {
     live: boolean;
+    saved: boolean;
     plans: ChannelBoundPlan[];
     peers: { id: number; name: string; upstream: string; conflict: boolean }[];
     warnings: Warning[];
@@ -140,6 +141,7 @@ export function mappingInsights(
     plans: readonly AccessPlan[], peers: readonly Peer[],
 ) {
     const map = packRows(rows).model_mapping ?? {};
+    const saved = typeof channelId === 'number' && Number.isFinite(channelId) && channelId > 0;
     const enabled = new Set(selected.map(modelIdentity).filter(Boolean));
     const insights = new Map<number, Insight>();
     const last = new Map<string, number>();
@@ -150,7 +152,7 @@ export function mappingInsights(
         const key = row.client.trim();
         const upstream = row.upstream.trim();
         const warnings: Warning[] = [];
-        const info: Insight = { live: false, plans: [], peers: [], warnings };
+        const info: Insight = { live: false, saved, plans: [], peers: [], warnings };
         insights.set(row.id, info);
         if (!key || !upstream) {
             if (key || upstream || row.aliasOnly) warnings.push('mapPartial');

@@ -15,22 +15,33 @@ import (
 var ErrInvalidConfig = errors.New("invalid request audit configuration")
 
 type Rule struct {
-	AlwaysReview bool     `json:"always_review,omitempty"`
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Enabled      bool     `json:"enabled"`
-	Instructions string   `json:"instructions"`
-	Action       string   `json:"action"`
-	Threshold    float64  `json:"threshold"`
-	Literals     []string `json:"literals,omitempty"`
+	Targets      *RuleTargets `json:"targets,omitempty"`
+	OnError      string       `json:"on_error,omitempty"`
+	AlwaysReview bool         `json:"always_review,omitempty"`
+	ID           string       `json:"id"`
+	Name         string       `json:"name"`
+	Enabled      bool         `json:"enabled"`
+	Instructions string       `json:"instructions"`
+	Action       string       `json:"action"`    // block | warn
+	Threshold    float64      `json:"threshold"` // default 0.8
+	// Literals are local, case-insensitive substrings. Instructions remain
+	// independent model questions; a rule can use either method or both.
+	Literals []string `json:"literals,omitempty"`
 }
 
 func (r *Rule) UnmarshalJSON(raw []byte) error {
 	type plain Rule
 	value := plain{Enabled: true, Action: "block", Threshold: 0.8}
-	if err := json.Unmarshal(raw, &value); err != nil {
+	fields := struct {
+		*plain
+		Targets targetOption `json:"targets"`
+		OnError errorOption  `json:"on_error"`
+	}{plain: &value}
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
+	value.Targets = fields.Targets.value
+	value.OnError = string(fields.OnError)
 	*r = Rule(value)
 	return nil
 }
@@ -277,6 +288,12 @@ func validateTargets(cfg *Config) error {
 // 新字段（plan_ids / plan_channels）在到这里之前已经严格校验过都是正数/双正 pair，
 // 所以这里只需判渠道维度原值里还有没有正数，新字段非空即可（不再重复一套校验）。
 func hasPositiveAuditTarget(cfg *Config) bool {
+	for _, r := range cfg.Rules {
+		// Non-nil only after strict target validation, including disabled rules.
+		if r.Enabled && r.Targets != nil {
+			return true
+		}
+	}
 	for _, id := range cfg.ChannelIDs {
 		if id > 0 {
 			return true

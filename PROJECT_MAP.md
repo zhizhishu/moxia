@@ -55,12 +55,12 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 
 - [access-plan](web/src/components/modules/access-plan/index.tsx) (36 files): `access-plan`, `channel`, `model`, `setting`, `user`
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
-- [channel](web/src/components/modules/channel/index.tsx) (53 files): `access-plan`, `channel`, `channel/hooks/list`,
+- [channel](web/src/components/modules/channel/index.tsx) (54 files): `access-plan`, `channel`, `channel/hooks/list`,
   `channel/hooks/testing`, `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `request-audit`, `stats`
 - [command](web/src/components/modules/command/command-palette.tsx) (2 files): `channel`, `user`
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
 - [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
-- [key](web/src/components/modules/key/index.tsx) (24 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
+- [key](web/src/components/modules/key/index.tsx) (25 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
 - [live-routing](web/src/components/modules/live-routing/index.tsx) (13 files): `routing/index`, `routing/types`, `user`
 - [log](web/src/components/modules/log/index.tsx) (49 files): `apikey`, `intervention`, `log`, `log-severity`,
   `log/hooks/request-state-feed`, `media-task`, `setting`, `user`
@@ -74,8 +74,9 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [prompt](web/src/components/modules/prompt/index.tsx) (19 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (11 files): `access-plan`, `channel`, `redact`, `setting`
-- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (33 files): `access-plan`, `apikey`, `channel`, `decision-base`, `log`,
-  `model`, `request-audit`, `request-audit-contract`, `request-audit-guard`, `request-audit-reply-guard`, `setting`
+- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (37 files): `access-plan`, `apikey`, `channel`, `decision-base`, `log`,
+  `model`, `request-audit`, `request-audit-contract`, `request-audit-guard`, `request-audit-reply-guard`, `request-audit-rule-policy`,
+  `setting`, `user`
 - [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
   `update`, `user`
 - [toolbar](web/src/components/modules/toolbar/index.tsx) (4 files): no direct endpoint imports
@@ -139,6 +140,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 - [request-audit-contract](web/src/api/endpoints/request-audit-contract.ts): 1 files, 0 URL patterns; no URL literals found
 - [request-audit-guard](web/src/api/endpoints/request-audit-guard.ts): 1 files, 0 URL patterns; no URL literals found
 - [request-audit-reply-guard](web/src/api/endpoints/request-audit-reply-guard.ts): 1 files, 0 URL patterns; no URL literals found
+- [request-audit-rule-policy](web/src/api/endpoints/request-audit-rule-policy.ts): 1 files, 0 URL patterns; no URL literals found
 - [routing](web/src/api/endpoints/routing/hooks.ts): 3 files, 2 URL patterns; `/api/v1/log/stream-token`, `/api/v1/routing/snapshot{expr}`
   Static path matches: log
 - [setting](web/src/api/endpoints/setting.ts): 1 files, 5 URL patterns; `/api/v1/setting/database`, `/api/v1/setting/database/compact`
@@ -358,13 +360,13 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (105 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (342 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (343 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (572 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (580 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
-- [internal/snapshot](internal/snapshot) (11 Go files, including tests): shared cache snapshots and narrow runtime ports.
+- [internal/snapshot](internal/snapshot) (12 Go files, including tests): shared cache snapshots and narrow runtime ports.
   Subtrees: `auditconfig/`, `channeltype/`, `decisionbase/`
 - [internal/transformer](internal/transformer) (242 Go files, including tests): inbound/unified model/outbound protocol conversion.
   Subtrees: `inbound/`, `model/`, `outbound/`

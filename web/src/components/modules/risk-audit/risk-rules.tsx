@@ -9,6 +9,8 @@ import { Card } from './risk-fields';
 import { PresetEmptyAction, RuleActionToggle, RulePresetStrip, RuleThresholdQuick } from './risk-rule-controls';
 import { StageModeSeg } from './stage-controls';
 import { presetRuleSummary } from './rule-summaries';
+import { targetedReview, targetKinds, usesErrorPolicy } from './rule-target-draft';
+import { ruleTargetText } from './rule-target-text';
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 type Translate = RiskAuditState['t'];
@@ -27,8 +29,17 @@ function RuleName({ rule, t }: { rule: RequestAuditRule; t: Translate }) {
 }
 function RuleDescription({ rule, locale }: { rule: RequestAuditRule; locale: string }) {
     const text = presetRuleSummary(rule.id, locale) ?? rule.instructions;
-    if (!text) return null;
-    return <span className="block line-clamp-1 break-words text-xs leading-5 text-muted-foreground" title={rule.instructions || text}>{text}</span>;
+    const copy = ruleTargetText(locale);
+    const ids = targetKinds.flatMap((kind) => {
+        const values = rule.targets?.[kind];
+        return values?.length ? [`${copy.kinds[kind]} ${values.map((v) => `#${v}`).join(', ')}`] : [];
+    });
+    const policy = usesErrorPolicy(rule) ? ` · ${copy.onError}: ${rule.on_error ? copy[rule.on_error] : copy.defaultError}` : '';
+    const scope = rule.targets === undefined ? copy.shared : `${copy.targeted}: ${ids.join(' · ') || copy.needTarget}${policy}`;
+    return <>
+        {text && <span className="block line-clamp-1 break-words text-xs leading-5 text-muted-foreground" title={rule.instructions || text}>{text}</span>}
+        <span className="block line-clamp-2 break-words text-xs leading-5 text-muted-foreground" title={scope}>{scope}</span>
+    </>;
 }
 function RuleKeywords({ rule, className }: { rule: RequestAuditRule; className?: string }) {
     const keywords = rule.literals ?? [];
@@ -62,7 +73,8 @@ export function renderRiskRules(state: RiskAuditState) {
     const hitCount = (rule: RequestAuditRule) => hits ? counts.get(rule.id) ?? 0 : '—';
     const alwaysReview = (rule: RequestAuditRule) => rule.instructions?.trim() ? (
         <label className="inline-flex items-center gap-2 text-xs max-lg:min-h-11" onClick={(event) => event.stopPropagation()}>
-            <input type="checkbox" checked={!!rule.always_review} onChange={(event) => state.patchRule(rule, { always_review: event.target.checked })} />
+            <input type="checkbox" checked={targetedReview(rule) || !!rule.always_review} disabled={targetedReview(rule)}
+                onChange={(event) => { if (!targetedReview(rule)) state.patchRule(rule, { always_review: event.target.checked }); }} />
             {t('rules.alwaysReview')}
         </label>
     ) : null;
