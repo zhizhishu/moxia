@@ -116,6 +116,7 @@ type ResponsesItem struct {
 	// Function call fields
 	CallID    string `json:"call_id,omitempty"`
 	Name      string `json:"name,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 	Action    string `json:"action,omitempty"`
 	// Input carries a custom_tool_call's freeform payload (the item's `input`

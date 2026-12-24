@@ -89,6 +89,7 @@ func TestSettingRefreshCacheUpgradesLegacyShippedDefaults(t *testing.T) {
 		{"codex UA cli_rs 0.145.0", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0145, model.DefaultCodexHeaderUserAgent},
 		{"codex UA cli_rs 0.156.1", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0156, model.DefaultCodexHeaderUserAgent},
 		{"codex UA cli_rs 0.163.0", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0163, model.DefaultCodexHeaderUserAgent},
+		{"codex UA cli_rs 0.174.0", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0174, model.DefaultCodexHeaderUserAgent},
 		{"codex UA exec 0.161.0", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentExec0161, model.DefaultCodexHeaderUserAgent},
 		{"codex beta multi_agent", model.SettingKeyCodexHeaderBetaFeatures, model.LegacyDefaultCodexHeaderBetaFeaturesMultiAgent, model.DefaultCodexHeaderBetaFeatures},
 		{"codex beta terminal_resize_reflow", model.SettingKeyCodexHeaderBetaFeatures, model.LegacyDefaultCodexHeaderBetaFeaturesTerminalResizeReflow, model.DefaultCodexHeaderBetaFeatures},
@@ -103,7 +104,7 @@ func TestSettingRefreshCacheUpgradesLegacyShippedDefaults(t *testing.T) {
 	}
 }
 
-// TestSettingLegacyUpgradeTableIsExact pins the three 2026-12 identity hops against LITERALS on
+// TestSettingLegacyUpgradeTableIsExact pins the 2026-12 identity hops against LITERALS on
 // both ends: the legacy constant must be the exact string that shipped (a typo means the lookup
 // silently misses and every installed deployment keeps the stale fingerprint) and the map target
 // must be the literal new default (so a wrong model constant cannot self-certify).
@@ -111,7 +112,7 @@ func TestSettingLegacyUpgradeTableIsExact(t *testing.T) {
 	const (
 		wantClaudeUA = "claude-cli/2.1.337 (external, sdk-cli)"
 		wantClaudeRT = "v26.12.1"
-		wantCodexUA  = "codex_cli_rs/0.174.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.174.0)"
+		wantCodexUA  = "codex_cli_rs/0.180.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.180.0)"
 	)
 	for _, tc := range []struct {
 		key    model.SettingKey
@@ -122,6 +123,7 @@ func TestSettingLegacyUpgradeTableIsExact(t *testing.T) {
 		{model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21301, "claude-cli/2.1.301 (external, sdk-cli)", wantClaudeUA},
 		{model.SettingKeyClaudeHeaderRuntime, model.LegacyDefaultClaudeHeaderRuntimeV2630, "v26.3.0", wantClaudeRT},
 		{model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0163, "codex_cli_rs/0.163.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.163.0)", wantCodexUA},
+		{model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0174, "codex_cli_rs/0.174.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.174.0)", wantCodexUA},
 	} {
 		if tc.legacy != tc.old {
 			t.Fatalf("%s legacy constant = %q, want the shipped literal %q", tc.key, tc.legacy, tc.old)
@@ -178,6 +180,30 @@ func TestSettingRefreshCacheKeepsCustomValues(t *testing.T) {
 				t.Fatalf("persisted %s = %q, want the custom value %q", tc.key, persisted.Value, tc.value)
 			}
 		})
+	}
+}
+
+// TestSettingRefreshCacheKeepsArbitraryAdminCodexUA pins that an administrator value matching
+// NO historical product default survives the legacy upgrade map in both cache and DB.
+func TestSettingRefreshCacheKeepsArbitraryAdminCodexUA(t *testing.T) {
+	ctx := setupSettingTest(t)
+	const customUA = "codex_cli_rs/9.9.9 (CustomOS 1.0; arm64) custom-term (codex_cli_rs; 9.9.9)"
+	if err := db.GetDB().WithContext(ctx).Create(&model.Setting{Key: model.SettingKeyCodexHeaderUserAgent, Value: customUA}).Error; err != nil {
+		t.Fatalf("seed custom codex UA: %v", err)
+	}
+	if err := settingRefreshCache(ctx); err != nil {
+		t.Fatalf("refresh setting cache: %v", err)
+	}
+	cached, err := SettingGetString(model.SettingKeyCodexHeaderUserAgent)
+	if err != nil || cached != customUA {
+		t.Fatalf("cached codex UA = %q, %v; want custom %q", cached, err, customUA)
+	}
+	var persisted model.Setting
+	if err := db.GetDB().WithContext(ctx).First(&persisted, "key = ?", model.SettingKeyCodexHeaderUserAgent).Error; err != nil {
+		t.Fatalf("load persisted codex UA: %v", err)
+	}
+	if persisted.Value != customUA {
+		t.Fatalf("persisted codex UA = %q, want custom %q", persisted.Value, customUA)
 	}
 }
 

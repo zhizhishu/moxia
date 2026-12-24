@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { useTestChannelConfig } from '@/api/endpoints/channel';
 import type { ModelTestResult } from '@/api/endpoints/model';
 import { toast } from '@/components/common/Toast';
@@ -6,16 +7,20 @@ import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import {
     DEFAULT_MODEL_TEST_TIMEOUT_SECONDS, defaultModelTestEndpointForChannel,
     isImageTestEndpoint, isNonStreamOnlyTestEndpoint, makeModelTestPrompt,
-    sanitizeChannelTestError, channelTestResponsePreview, findChannelTestEndpointMismatches,
+    channelTestUpstreamPath, channelTestResponsePreview, findChannelTestEndpointMismatches,
     type ChannelTestEndpointMismatch, type ModelTestEndpoint,
 } from '@/lib/channel-test';
 import { buildChannelCloakPayload, normalizeBaseUrlForChannelType } from './helpers';
 import type { FormContext } from './types';
 import type { ModelSelection } from './useModelSelection';
+import { channelTestFailureText } from '../channel-test-results';
+
+type DisplayResult = Pick<ModelTestResult, 'success' | 'error' | 'upstream_path' | 'response_preview'>;
 
 export function useChannelTest({ formData, channelId, t }: FormContext, { inputValue, autoModels, effectiveKey }: ModelSelection) {
     const channelTest = useTestChannelConfig();
-    const [channelTestResult, setChannelTestResult] = useState<ModelTestResult | null>(null);
+    const failure = channelTestFailureText(formData, useTranslations());
+    const [channelTestResult, setChannelTestResult] = useState<DisplayResult | null>(null);
     const [channelTestResultEndpoint, setChannelTestResultEndpoint] = useState<ModelTestEndpoint | null>(null);
     const [testEndpoint, setTestEndpoint] = useState<ModelTestEndpoint>(() => defaultModelTestEndpointForChannel(formData.type));
     const [testImageSize, setTestImageSize] = useState('default');
@@ -106,40 +111,27 @@ export function useChannelTest({ formData, channelId, t }: FormContext, { inputV
             },
             {
                 onSuccess: (data) => {
-                    const result = data.results[0] ?? null;
-                    // 结果 state 必须存脱敏后的值：preview 只给图片 / 全部审计端点，
-                    // 且先过 sanitizeChannelTestError；error 同样在入 state 前脱敏，
-                    // 绝不让原始主机 / 凭据经 state 再被展示。
-                    const safeResult = result
-                        ? {
-                            ...result,
-                            error: result.error ? sanitizeChannelTestError(result.error) : result.error,
-                            // 只对图片 / 全部审计端点、非空 preview 脱敏一次；chat 预览既不脱敏也不入 state。
-                            response_preview: result.success
-                                ? channelTestResponsePreview(endpoint, result.response_preview)
-                                : undefined,
-                        }
-                        : null;
+                    const result = data.results?.[0];
+                    // Store only display fields, not attempts, raw paths, proxies or response bodies.
+                    const safeResult: DisplayResult = {
+                        success: !!result?.success,
+                        upstream_path: failure.clean(channelTestUpstreamPath(result?.upstream_path)),
+                        error: result?.success ? undefined : failure.result(result),
+                        response_preview: result?.success ? channelTestResponsePreview(endpoint, result.response_preview) : undefined,
+                    };
                     setChannelTestResult(safeResult);
                     setChannelTestResultEndpoint(endpoint);
                     if (result?.success) {
                         toast.success(t('testOk'));
                         return;
                     }
-                    toast.error(t('testFail'), { description: sanitizeChannelTestError(result?.error || t('testNoResult')) });
+                    toast.error(t('testFail'), { description: safeResult.error });
                 },
                 onError: (error) => {
-                    setChannelTestResult({
-                        // 失败记录也用真实发出去的那个模型名，不写选择器/输入框口径。
-                        model,
-                        request_model: model,
-                        route_used: false,
-                        success: false,
-                        duration_ms: 0,
-                        error: sanitizeChannelTestError(error.message),
-                    });
+                    const detail = failure.request(error);
+                    setChannelTestResult({ success: false, error: detail });
                     setChannelTestResultEndpoint(endpoint);
-                    toast.error(t('testFail'), { description: sanitizeChannelTestError(error.message) });
+                    toast.error(t('testFail'), { description: detail });
                 },
             }
         );

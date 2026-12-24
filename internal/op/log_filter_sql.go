@@ -124,9 +124,11 @@ func relayLogApplyScopeRaw(query *gorm.DB, scope *model.RelayLogScope, mode rela
 		query = query.Where("total_attempts > 1")
 	}
 	if scope.HideModelTest {
-		// Exclude channel-test probe endpoints ("model_test", "model_test_responses", …).
+		// Exclude channel-test probe rows by legacy endpoint prefix AND by the
+		// request_source marker written by internal test forwarding logs.
 		// The underscore is escaped so it matches literally, not as a LIKE wildcard.
 		query = query.Where(`request_endpoint NOT LIKE ? ESCAPE '\'`, `model\_test%`)
+		query = query.Where("(request_source IS NULL OR request_source <> ?)", "model_test")
 	}
 	if scope.UpstreamModelMismatch != nil && !scope.UserProjection {
 		// Explicit IS NOT NULL keeps the third state (upstream declared nothing) out of

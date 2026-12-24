@@ -36,6 +36,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 	if err := json.Unmarshal(eventData, &streamEvent); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal stream event: %w", err)
 	}
+	o.noteStreamEventOutputIndex(&streamEvent)
 
 	resp := &model.InternalLLMResponse{
 		ID:      o.streamID,
@@ -214,6 +215,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 
 	case "response.output_item.added", "response.output_item.done":
 		if streamEvent.Item != nil && isResponsesToolCallItemType(streamEvent.Item.Type) {
+			o.recordToolCallStreamIdentity(streamEvent.Item, streamEvent.OutputIndex)
 			o.hasToolCallStream = true
 			isCustom := isResponsesCustomToolCallItemType(streamEvent.Item.Type)
 			if isCustom {
@@ -258,6 +260,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 								Type:  o.toolCallType(streamEvent.OutputIndex),
 								Function: model.FunctionCall{
 									Name:      o.emitToolCallName(streamEvent.OutputIndex, o.toolCallNameByOutputIndex[streamEvent.OutputIndex]),
+									Namespace: streamEvent.Item.Namespace,
 									Arguments: argsDelta,
 								},
 							},

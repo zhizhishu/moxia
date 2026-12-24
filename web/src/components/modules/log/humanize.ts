@@ -28,6 +28,7 @@ const ERROR_CODE_LABELS: Record<string, string> = {
     moxia_upstream_non_2xx: '服务商返回异常状态',
     moxia_upstream_stream_timeout: '回复中途超时',
     moxia_upstream_stream_error: '回复中途出错',
+    moxia_first_token_timeout: '服务商首字响应超时',
     // public_code 默认值（对外脱敏后的码，仍属上游繁忙类）
     service_busy: '服务繁忙',
 
@@ -36,6 +37,7 @@ const ERROR_CODE_LABELS: Record<string, string> = {
     moxia_route_unresolved: '没有可用渠道（请求没发出去）',
     moxia_channel_circuit_open: '渠道连续失败，已暂停使用',
     moxia_all_channels_failed: '所有渠道都失败了',
+    channel_rate_limited: '渠道全部繁忙，本次未转发',
 
     // ---- 客户端（发请求那一方）相关 ----
     moxia_client_timeout: '客户端等待超时',
@@ -446,8 +448,14 @@ export function getLogVerdict(
     if (code === 'moxia_all_channels_failed') {
         return { kind: 'config', text: '❌ 所有渠道均失败。展开查看各渠道的错误。' };
     }
+    if (code === 'channel_rate_limited') {
+        return { kind: 'config', text: '❌ 所有渠道当前繁忙（并发/RPM 已满），本次请求未转发，请稍后重试。' };
+    }
 
     // 4. 上游侧
+    if (code === 'moxia_first_token_timeout') {
+        return { kind: 'upstream', text: '❌ 服务商首字响应超时。' };
+    }
     if (code === 'moxia_upstream_auth_failed' || status === 401 || status === 403) {
         return { kind: 'upstream', text: '❌ 认证失败，请检查渠道密钥是否有效、权限是否足够。' };
     }

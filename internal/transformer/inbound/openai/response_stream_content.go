@@ -348,6 +348,7 @@ func (i *ResponseInbound) handleToolCalls(toolCalls []model.ToolCall) [][]byte {
 				Type:  tc.Type,
 				Function: model.FunctionCall{
 					Name:      tc.Function.Name,
+					Namespace: tc.Function.Namespace,
 					Arguments: "",
 				},
 			}
@@ -391,6 +392,9 @@ func (i *ResponseInbound) handleToolCalls(toolCalls []model.ToolCall) [][]byte {
 		if tc.Function.Name != "" && i.toolCalls[toolCallIndex].Function.Name == "" {
 			i.toolCalls[toolCallIndex].Function.Name = tc.Function.Name
 			nameBackfilled = true
+		}
+		if tc.Function.Namespace != "" && i.toolCalls[toolCallIndex].Function.Namespace == "" {
+			i.toolCalls[toolCallIndex].Function.Namespace = tc.Function.Namespace
 		}
 		// Apply the client-tool-type normalization to the stored slot too: when the
 		// first fragment carried no name, normalizeClientToolCallType above could not

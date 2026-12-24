@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import type { Channel } from '@/api/endpoints/channel';
 import { useChannelTestIdentity, useModelTest } from '@/api/endpoints/model';
-import type { ApiError } from '@/api/types';
 import { toast } from '@/components/common/Toast';
 import {
     DEFAULT_MODEL_TEST_TIMEOUT_SECONDS,
@@ -19,21 +19,17 @@ import {
     isStreamImageTestEndpoint,
     makeModelTestPrompt,
     planChannelTestJobs,
-    sanitizeChannelTestError,
     shouldForceChannelTestStream,
     type ModelTestEndpoint,
 } from '@/lib/channel-test';
 import { getSelectedChannelModels } from './channel-utils';
-import { classifyError, streamNoticeNames, type CellResult, type CellSummary } from './channel-test-results';
+import { channelTestFailureText, classifyError, streamNoticeNames, type CellResult, type CellSummary } from './channel-test-results';
 
 export const MAX_REPEAT = 500;
 
-function apiErrorMessage(error: unknown): string | undefined {
-    return (error as ApiError | undefined)?.message;
-}
-
 export function useChannelTestDialogState(channel: Channel, open: boolean) {
     const modelTest = useModelTest();
+    const failure = channelTestFailureText(channel, useTranslations());
     const allModels = useMemo(() => getSelectedChannelModels(channel), [channel]);
     const defaultEndpoint = defaultModelTestEndpointForChannel(channel.type);
 
@@ -287,7 +283,7 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
 
         // 每个「端点 × 模型」各发一个独立单模型请求（重复模式下发 times 次），谁先测完谁先填
         // 那一格；慢模型不卡快模型。后端逐模型 fan-out，故上游请求数 = plan.jobs.length × times。
-        const bump = (endpoint: ModelTestEndpoint, model: string, ok: boolean, ms: number, err?: string) =>
+        const bump = (endpoint: ModelTestEndpoint, model: string, ok: boolean, ms: number, err?: string, detail?: string) =>
             setSummaries((prev) => {
                 const cur = prev[cellKey(endpoint, model)];
                 if (!cur) return prev;
@@ -297,7 +293,7 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
                     const kind = classifyError(err);
                     c[kind] += 1;
                     // 每类各留一条报错原文（治"只看到计数、看不到 76 满 / 23 其它各错在哪"）。
-                    const clean = err && err.trim() ? sanitizeChannelTestError(err.trim()) : '';
+                    const clean = detail;
                     if (clean) {
                         if (kind === 'capacity' && !c.capacityError) c.capacityError = clean;
                         else if (kind === 'timeout' && !c.timeoutError) c.timeoutError = clean;
@@ -326,8 +322,9 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
                         audit_log: !summaryMode,
                     });
                     const r = data.results?.[0];
+                    const detail = r?.success ? undefined : failure.result(r);
                     if (summaryMode) {
-                        bump(endpoint, model, !!r?.success, r?.duration_ms || 0, r?.error);
+                        bump(endpoint, model, !!r?.success, r?.duration_ms || 0, r?.error, detail);
                     } else {
                         setResults((prev) => ({
                             ...prev,
@@ -335,20 +332,20 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
                                 ? {
                                     status: r.success ? 'success' : 'error',
                                     ms: r.duration_ms,
-                                    error: r.error ? sanitizeChannelTestError(r.error) : undefined,
-                                    upstream_path: channelTestUpstreamPath(r.upstream_path),
+                                    error: detail,
+                                    upstream_path: failure.clean(channelTestUpstreamPath(r.upstream_path)),
                                     // 只给图片 / 全部审计端点（Decisions / Moderations / SystemOne）；
                                     // 先脱敏再入 state，原始 preview 绝不落地。
                                     response_preview: r.success
                                         ? channelTestResponsePreview(endpoint, r.response_preview)
                                         : undefined,
                                 }
-                                : { status: 'error', error: '无结果' },
+                                : { status: 'error', error: detail },
                         }));
                     }
                 } catch (error: unknown) {
-                    const msg = sanitizeChannelTestError(apiErrorMessage(error) || '测试失败');
-                    if (summaryMode) bump(endpoint, model, false, 0, msg);
+                    const msg = failure.request(error);
+                    if (summaryMode) bump(endpoint, model, false, 0, error instanceof Error ? error.message : undefined, msg);
                     else setResults((prev) => ({ ...prev, [cellKey(endpoint, model)]: { status: 'error', error: msg } }));
                 }
             };

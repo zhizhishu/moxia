@@ -10,7 +10,8 @@ import {
 } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
-import { MODEL_TEST_ENDPOINT_LABELS, isAuditTestEndpoint, type ChannelTestEndpointMismatch, type ModelTestEndpoint } from '@/lib/channel-test';
+import type { ModelTestResult } from '@/api/endpoints/model';
+import { MODEL_TEST_ENDPOINT_LABELS, isAuditTestEndpoint, sanitizeChannelTestError, type ChannelTestEndpointMismatch, type ModelTestEndpoint } from '@/lib/channel-test';
 
 export type CellStatus = 'testing' | 'success' | 'error';
 export type CellResult = { status: CellStatus; ms?: number; error?: string; upstream_path?: string; response_preview?: string };
@@ -30,6 +31,85 @@ export type CellSummary = {
 
 export type SummaryRowItem = { endpoint: ModelTestEndpoint; model: string; s: CellSummary };
 export type ResultRowItem = { endpoint: ModelTestEndpoint; model: string; result: CellResult };
+
+type FailureText = (key: 'log.mediaTasks.statusUnknown' | 'modelAudit.fingerprint.detail.reason.transport' |
+    'liveRouting.timingGateway' | 'channel.form.testNoResult') => string;
+type RedactionContext = {
+    keys: { channel_key: string }[];
+    base_urls: { url: string }[];
+    custom_header?: { header_key: string; header_value: string }[];
+    channel_proxy?: string | null;
+};
+
+// Only project safe display fields. Neither a proxy status nor a number in prose
+// establishes which server returned an HTTP response.
+export function channelTestFailureText(channel: RedactionContext, t: FailureText) {
+    const clean = (value?: string) => {
+        if (!value) return '';
+        let text = value;
+        const literals = channel.keys.map((key) => key.channel_key.trim());
+        for (const h of channel.custom_header ?? []) {
+            if (/auth|cookie|key|token|secret|password/i.test(h.header_key)) {
+                literals.push(h.header_value.trim(), h.header_value.replace(/^(?:Basic|Bearer)\s+/i, '').trim());
+            }
+        }
+        const hosts = new Set<string>();
+        for (const url of [...channel.base_urls.map((base) => base.url), channel.channel_proxy]) {
+            if (!url) continue;
+            try {
+                const parsed = new URL(url);
+                hosts.add(parsed.hostname);
+                literals.push(parsed.username, parsed.password);
+            } catch { /* Unsaved drafts may contain partial URLs. */ }
+        }
+        for (const literal of literals.filter(Boolean).sort((a, b) => b.length - a.length)) {
+            text = text.replaceAll(literal, '[…]');
+        }
+        text = sanitizeChannelTestError(text)
+            .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9+/_=.~%-]+/gi, '$1 […]')
+            .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{35}\b/g, '[…]')
+            .replace(/\[[\da-f:.]*:[\da-f:.]+(?:%[\w.-]+)?\](?::\d+)?/gi, '[…]');
+        // Catch a configured single-label host or uncommon TLD in a plain message.
+        for (const host of hosts) {
+            if (host) text = text.replace(new RegExp(host.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'), 'gi'), '[…]');
+        }
+        return text;
+    };
+    const statusText = (code: unknown, noResponse: boolean) => {
+        if (typeof code === 'number' && Number.isInteger(code) && code >= 100 && code <= 599) return 'HTTP ' + code;
+        return noResponse ? t('modelAudit.fingerprint.detail.reason.transport') : 'HTTP · ' + t('log.mediaTasks.statusUnknown');
+    };
+    return {
+        clean,
+        result(row?: ModelTestResult) {
+            if (!row) return t('channel.form.testNoResult');
+            const reason = clean(row.error);
+            // The Go wire omits zero. Only the sender's explicit pre-response
+            // transport failure is evidence; a bare timeout or skip is not.
+            const sendFailed = row.status_code == null && /^send request: (?:\w+ "[^"]*": )?(?:dial (?:tcp|udp)\b|net\/http: timeout awaiting response headers\b)/i.test(row.error ?? '');
+            const details = [statusText(row.status_code, row.status_code === 0 || sendFailed), reason].filter(Boolean).join(' · ');
+            const lines = [details];
+            for (const [index, attempt] of (row.attempts ?? []).entries()) {
+                if (attempt.status === 'success') continue;
+                const msg = clean(attempt.msg);
+                if (msg && msg !== reason) {
+                    const n = Number.isSafeInteger(attempt.attempt_num) && attempt.attempt_num > 0 ? attempt.attempt_num : index + 1;
+                    lines.push('#' + n + ' · ' + msg);
+                }
+            }
+            return lines.join('\n');
+        },
+        request(error: unknown) {
+            const e = error as { name?: unknown; code?: unknown; message?: unknown } | null;
+            const message = typeof e?.message === 'string' ? e.message : '';
+            // Only ApiRequestError.code comes from response.status. A JSON parse
+            // failure, for example, is not evidence that no response arrived.
+            const code = e?.name === 'ApiRequestError' ? e.code : undefined;
+            const noResponse = e?.name === 'TypeError' && /^(failed to fetch|load failed|networkerror when attempting to fetch resource\.?)$/i.test(message);
+            return [t('liveRouting.timingGateway') + ' · ' + statusText(code, noResponse), clean(message)].filter(Boolean).join(' · ');
+        },
+    };
+}
 
 // 测试沿用渠道 profile，身份族按本次测试的有效渠道类型显示。
 export const SHAPE_LABEL: Record<'codex' | 'claude' | 'generic', string> = {

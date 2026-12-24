@@ -327,10 +327,11 @@ func convertAssistantMessageToResponses(msg model.Message) []ResponsesItem {
 		// (the custom_tool_call case in convertToLLMResponseFromResponses).
 		if tc.Type == model.ToolCallTypeCustom {
 			items = append(items, ResponsesItem{
-				Type:   "custom_tool_call",
-				CallID: tc.ID,
-				Name:   tc.Function.Name,
-				Input:  tc.Function.Arguments,
+				Type:      "custom_tool_call",
+				CallID:    tc.ID,
+				Name:      tc.Function.Name,
+				Namespace: tc.Function.Namespace,
+				Input:     tc.Function.Arguments,
 			})
 			continue
 		}
@@ -338,6 +339,7 @@ func convertAssistantMessageToResponses(msg model.Message) []ResponsesItem {
 			Type:      "function_call",
 			CallID:    tc.ID,
 			Name:      tc.Function.Name,
+			Namespace: tc.Function.Namespace,
 			Arguments: tc.Function.Arguments,
 		})
 	}

@@ -9,7 +9,7 @@ import { buildRouteFlow } from '../build-route-flow';
 import { canvasViewSignature, decideCanvasViewport, rememberCanvasViewport, savedCanvasViewport, type CanvasViewKey } from '../canvas-viewport';
 import { flowNodeSize, miniMapNodeColor } from '../flow-layout';
 import type { FlowNode, RouteFlowCanvasProps } from '../flow-types';
-import { EMPTY_ROUTE_FILTERS, filterBoundRows, filterChannelMappings, matchedUnboundCount, splitRouteRows, unboundEntries, type RouteCanvasFilters } from '../route-canvas-projection';
+import { EMPTY_ROUTE_FILTERS, filterBoundRows, filterChannelMappings, matchedUnboundCount, splitRouteRows, unboundEntries, withChannelState, type RouteCanvasFilters } from '../route-canvas-projection';
 import { accessPlanText } from '../text';
 import { flowNodeTypes } from './flow-cards';
 import { RouteCanvasEmpty } from './route-canvas-empty';
@@ -34,10 +34,11 @@ const useIsWideScreen = () => useMediaQuery(WIDE_QUERY, subscribeWide);
 const useIsNarrowScreen = () => useMediaQuery(NARROW_QUERY, subscribeNarrow);
 
 function RouteFlowCanvasInner({
-    plan, rows, channels, channelMappings, onEditRequest, onPriorityChange, onPriorityHover, onOpenJson,
+    plan, rows: configuredRows, channels, channelMappings, onEditRequest, onPriorityChange, onPriorityHover, onOpenJson,
     onSave, saveDisabled, saveBusy, staleTargetCount = 0,
 }: RouteFlowCanvasProps) {
     const t = accessPlanText;
+    const rows = useMemo(() => withChannelState(configuredRows, channels), [configuredRows, channels]);
     const channelNameByID = useMemo(() => new Map(channels.map((channel) => [channel.id, channel.name])), [channels]);
 
     const [filters, setFilters] = useState<RouteCanvasFilters>(EMPTY_ROUTE_FILTERS);

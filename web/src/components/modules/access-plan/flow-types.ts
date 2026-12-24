@@ -12,6 +12,10 @@ export type RequestNodeData = {
     editTarget: string;
     onEditRequest: (requestModel: string) => void;
 };
+/** A filtered canvas row still knows the members of its complete rule. */
+export type RouteCanvasRow = RouteTargetGroup & { ruleTargets?: RouteTargetGroup['targets'] };
+export type TargetRole = 'primary' | 'backup' | 'primaryRotation' | 'backupRotation' | 'disabled';
+
 export type TargetNodeData = {
     channelName: string;
     channelId: number;
@@ -19,18 +23,13 @@ export type TargetNodeData = {
     laneId: string;
     priority: number;
     orderIndex: number;
-    showPriority: boolean;
+    role: TargetRole;
     fillFirst: boolean;
     // 轮询家族（纯轮询或分层轮询）：显示数字 + −/+ 步进器，数字越大越先尝试。
     spreadFamily: boolean;
-    /** 轮询里和它数字一样、会轮流的其他渠道名（悬停提示用）；没有就是空串。 */
-    rotatePeers: string;
     upstreamModel: string;
     enabled: boolean;
-    fallback: string;
-    fallbackHint: string;
     multiplier: number;
-    billingSource: string;
     onPriorityChange?: (targetId: number, priority: number) => void;
     /** 鼠标停在 +/− 上：冻结的排序先不放开（触屏没有悬停，松手即算离开）。 */
     onPriorityHover?: (hovering: boolean) => void;

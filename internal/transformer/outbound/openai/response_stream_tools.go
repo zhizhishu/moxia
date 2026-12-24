@@ -41,10 +41,15 @@ func (o *ResponseOutbound) terminalOutputChoice(response *ResponsesResponse) *mo
 }
 
 func (o *ResponseOutbound) terminalToolCallDeltas(outputItems []ResponsesItem) []model.ToolCall {
+	o.ensureToolCallState()
 	toolCalls := make([]model.ToolCall, 0)
-	for outputIndex, outputItem := range outputItems {
+	for _, outputItem := range outputItems {
 		if !isResponsesToolCallItemType(outputItem.Type) {
 			continue
+		}
+		outputIndex, matched := o.streamOutputIndexForTerminalTool(outputItem)
+		if !matched {
+			outputIndex = o.allocateUnstreamedOutputIndex()
 		}
 		isCustom := isResponsesCustomToolCallItemType(outputItem.Type)
 		if isCustom {
@@ -83,11 +88,83 @@ func (o *ResponseOutbound) terminalToolCallDeltas(outputItems []ResponsesItem) [
 			Type:  o.toolCallType(outputIndex),
 			Function: model.FunctionCall{
 				Name:      emittedName,
+				Namespace: outputItem.Namespace,
 				Arguments: argumentsDelta,
 			},
 		})
 	}
 	return toolCalls
+}
+
+// recordToolCallStreamIdentity maps a streamed tool item's own id and call_id
+// to the streaming output_index. The terminal snapshot is matched by these
+// identities because its output array may omit or prepend items that never
+// streamed, shifting positional indexes.
+func (o *ResponseOutbound) recordToolCallStreamIdentity(item *ResponsesItem, outputIndex int) {
+	if item == nil {
+		return
+	}
+	if id := strings.TrimSpace(item.ID); id != "" {
+		o.toolCallOutputIndexByItemID[id] = outputIndex
+	}
+	callID := strings.TrimSpace(item.CallID)
+	if callID == "" {
+		callID = strings.TrimSpace(item.ID)
+	}
+	if callID != "" {
+		o.toolCallOutputIndexByCallID[callID] = outputIndex
+	}
+}
+
+func (o *ResponseOutbound) streamOutputIndexForTerminalTool(item ResponsesItem) (int, bool) {
+	if id := strings.TrimSpace(item.ID); id != "" {
+		if outputIndex, ok := o.toolCallOutputIndexByItemID[id]; ok {
+			return outputIndex, true
+		}
+	}
+	callID := strings.TrimSpace(item.CallID)
+	if callID == "" {
+		callID = strings.TrimSpace(item.ID)
+	}
+	if callID != "" {
+		if outputIndex, ok := o.toolCallOutputIndexByCallID[callID]; ok {
+			return outputIndex, true
+		}
+	}
+	return 0, false
+}
+
+// noteStreamEventOutputIndex records every streaming output_index except the
+// top-level response lifecycle events that do not carry one.
+func (o *ResponseOutbound) noteStreamEventOutputIndex(event *ResponsesStreamEvent) {
+	if event == nil {
+		return
+	}
+	switch event.Type {
+	case "", "response.created", "response.in_progress", "response.completed", "response.done", "response.incomplete", "response.failed", "error":
+		return
+	}
+	o.noteStreamingOutputIndex(event.OutputIndex)
+}
+
+func (o *ResponseOutbound) noteStreamingOutputIndex(outputIndex int) {
+	if !o.hasStreamingOutputIndex || outputIndex > o.maxStreamingOutputIndex {
+		o.maxStreamingOutputIndex = outputIndex
+		o.hasStreamingOutputIndex = true
+	}
+}
+
+// allocateUnstreamedOutputIndex gives a snapshot-only tool item a fresh index
+// above every streaming output_index seen so far, so it can never collide with
+// an already-streamed item's state.
+func (o *ResponseOutbound) allocateUnstreamedOutputIndex() int {
+	if !o.hasStreamingOutputIndex {
+		o.hasStreamingOutputIndex = true
+		o.maxStreamingOutputIndex = 0
+		return 0
+	}
+	o.maxStreamingOutputIndex++
+	return o.maxStreamingOutputIndex
 }
 
 func cloneTerminalOutputMessage(message *model.Message) *model.Message {
@@ -140,6 +217,12 @@ func (o *ResponseOutbound) ensureToolCallState() {
 	}
 	if o.toolCallArgsByOutputIndex == nil {
 		o.toolCallArgsByOutputIndex = make(map[int]string)
+	}
+	if o.toolCallOutputIndexByItemID == nil {
+		o.toolCallOutputIndexByItemID = make(map[string]int)
+	}
+	if o.toolCallOutputIndexByCallID == nil {
+		o.toolCallOutputIndexByCallID = make(map[string]int)
 	}
 	if o.toolCallIsCustomByOutputIndex == nil {
 		o.toolCallIsCustomByOutputIndex = make(map[int]bool)

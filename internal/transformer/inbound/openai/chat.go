@@ -528,36 +528,6 @@ func materializeStreamText(
 	}
 }
 
-// mergeToolCall merges a tool call delta into the existing tool calls slice
-func mergeToolCall(toolCalls []model.ToolCall, delta model.ToolCall) []model.ToolCall {
-	// Find existing tool call by index
-	for i, tc := range toolCalls {
-		if tc.Index == delta.Index {
-			// Merge the delta into existing tool call
-			if delta.ID != "" {
-				toolCalls[i].ID = delta.ID
-			}
-			if delta.Type != "" {
-				toolCalls[i].Type = delta.Type
-			}
-			if delta.Function.Name != "" && toolCalls[i].Function.Name == "" {
-				// Tool call name is atomic, never a streamed fragment. Some
-				// upstream shapes repeat the full name on every chunk; take the
-				// first non-empty value and never concatenate (which would yield
-				// "get_weatherget_weather...").
-				toolCalls[i].Function.Name = delta.Function.Name
-			}
-			if delta.Function.Arguments != "" {
-				toolCalls[i].Function.Arguments += delta.Function.Arguments
-			}
-			return toolCalls
-		}
-	}
-
-	// New tool call, add it
-	return append(toolCalls, delta)
-}
-
 // thinking_to_content（渠道开关，默认关）——2026-10-31 需求决定（internal/model/channel_toggles.md）：
 //   - 跟 new-api 一样：开了就**总是**把思考用 <think>…</think> 放进正文，流式和非流式一致，
 //     两边都去掉 reasoning_content / reasoning（不再只在正文为空时才折）。
@@ -812,10 +782,10 @@ func captureGeminiImageConfig(request *model.InternalLLMRequest, body []byte) {
 	}
 	var envelope struct {
 		ImageConfig *struct {
-			AspectRatio string `json:"aspect_ratio"`
+			AspectRatio      string `json:"aspect_ratio"`
 			AspectRatioCamel string `json:"aspectRatio"`
-			ImageSize   string `json:"image_size"`
-			ImageSizeCamel string `json:"imageSize"`
+			ImageSize        string `json:"image_size"`
+			ImageSizeCamel   string `json:"imageSize"`
 		} `json:"image_config"`
 		AspectRatio string `json:"aspect_ratio"`
 		ImageSize   string `json:"image_size"`

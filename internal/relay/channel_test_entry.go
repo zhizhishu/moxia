@@ -116,12 +116,21 @@ func stashInternalResponse(c *gin.Context, metrics *RelayMetrics) {
 // 管理端明细写进这个键，仅测试入口请求。客户端出口不受影响。
 const internalErrorContextKey = "moxia_internal_test_error"
 
+// internalErrorStatusContextKey 是 gin context 里回写「最终失败对应的真实上游 HTTP 状态」
+// 的键。只从本次 finalErr 的结构化 upstreamError 取值，不从文案猜，也不扫描其它 attempt。
+const internalErrorStatusContextKey = "moxia_internal_test_upstream_status"
+
 // stashInternalTestError 把管理端失败明细回写到 gin context（仅测试入口请求）。
 // 优先取最后一条失败 attempt 的消息——它走 attemptAuditMessage/auditErrorMessage，
 // 上游原话（"upstream said: …"）已经在里面；没有 attempt 明细时回落 finalErr 本身。
 func stashInternalTestError(c *gin.Context, finalErr error, attempts []dbmodel.ChannelAttempt, secrets ...string) {
 	if c == nil || finalErr == nil {
 		return
+	}
+	if _, _, _, isLocal := localRelayErrorDetails(finalErr); !isLocal {
+		if upErr := upstreamErrorOf(finalErr); upErr != nil && upErr.statusCode >= 400 && upErr.statusCode < 600 {
+			c.Set(internalErrorStatusContextKey, upErr.statusCode)
+		}
 	}
 	msg := ""
 	for i := len(attempts) - 1; i >= 0; i-- {
@@ -150,6 +159,23 @@ func InternalTestError(c *gin.Context) string {
 	}
 	msg, _ := v.(string)
 	return msg
+}
+
+// InternalTestUpstreamStatus 返回本次内部测试最终失败对应的真实上游 HTTP 状态；
+// 本地错误/渠道闸门/取消等没有上游响应时返回 0。
+func InternalTestUpstreamStatus(c *gin.Context) int {
+	if c == nil {
+		return 0
+	}
+	v, ok := c.Get(internalErrorStatusContextKey)
+	if !ok {
+		return 0
+	}
+	status, _ := v.(int)
+	if status < 400 || status >= 600 {
+		return 0
+	}
+	return status
 }
 
 // InternalTestResponse 供进程内调用方（modeltest 的 relay 发送器）在

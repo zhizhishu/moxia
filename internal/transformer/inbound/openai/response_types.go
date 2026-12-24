@@ -91,6 +91,9 @@ type ResponsesItem struct {
 	// Function call fields
 	CallID string `json:"call_id,omitempty"`
 	Name   string `json:"name,omitempty"`
+	// Namespace is the Responses function_call/custom_tool_call namespace field.
+	// omitempty keeps ordinary function/custom items byte-identical when absent.
+	Namespace string `json:"namespace,omitempty"`
 	// Arguments is a pointer for the same reason Input is (below): a function_call's
 	// in-progress output_item.added event must carry an explicit empty string
 	// ("arguments":""), the genuine OpenAI Responses shape — sub2api's passthrough

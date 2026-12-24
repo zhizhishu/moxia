@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ModelMappingEditor } from './ModelMappingEditor';
 import type { MappingCatalog } from './useModelMappingCatalog';
-import { isAuditTestEndpoint, isImageTestEndpoint, modelTestEndpointsForChannel, channelTestUpstreamPath, sanitizeChannelTestError, type ModelTestEndpoint } from '@/lib/channel-test';
+import { isAuditTestEndpoint, isImageTestEndpoint, modelTestEndpointsForChannel, type ModelTestEndpoint } from '@/lib/channel-test';
 import { IntentActions, INTENT_ROW } from '../../../ui/intent-actions';
 import { AUDIT_PREVIEW_CARD_CLASS, renderChannelTestMismatchPanel } from '../channel-test-results';
 import { isCustomOpenAIChat, isDedicatedAuditChannel, modelRefreshDisabled } from './helpers';
@@ -308,8 +308,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
             {channelTestResult && (
                 <div className={`animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none rounded-xl border p-2 text-xs ${channelTestResult.success ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-destructive/30 bg-destructive/10 text-destructive'}`}>
                     <span className="font-medium">{channelTestResult.success ? t('testOk') : t('testFail')}</span>
-                    {channelTestUpstreamPath(channelTestResult.upstream_path) && (
-                        <p className="mt-1 break-all font-mono">实际路径：{channelTestUpstreamPath(channelTestResult.upstream_path)}</p>
+                    {channelTestResult.upstream_path && (
+                        <p className="mt-1 break-all font-mono">实际路径：{channelTestResult.upstream_path}</p>
                     )}
                     {channelTestResult.success && testPreview && (isAuditTestEndpoint(channelTestResultEndpoint ?? undefined) ? (
                         <div className={AUDIT_PREVIEW_CARD_CLASS}>{testPreview}</div>
@@ -317,7 +317,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                         <p className="mt-1 break-words">{testPreview}</p>
                     ))}
                     {!channelTestResult.success && (
-                        <p className="mt-1 break-words">{sanitizeChannelTestError(channelTestResult.error || t('testNoResult'))}</p>
+                        <p className="mt-1 min-w-0 whitespace-pre-wrap break-words">{channelTestResult.error}</p>
                     )}
                 </div>
             )}

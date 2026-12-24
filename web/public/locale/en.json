@@ -3123,6 +3123,39 @@
     }
   },
   "accessPlan": {
+    "routes": {
+      "role": {
+        "primary": "Primary",
+        "backup": "Backup",
+        "primaryRotation": "Primary · round-robin",
+        "backupRotation": "Backup · round-robin",
+        "disabled": "Disabled"
+      },
+      "requestModel": "Request",
+      "modeSpread": "Round-robin",
+      "modeSpreadHint": "Enabled routes take turns.",
+      "modeTiered": "Tiered rotation",
+      "modeTieredHint": "Higher tiers are tried first. Routes in the same tier take turns.",
+      "modeFillFirst": "Failover",
+      "modeFillFirstHint": "Try enabled routes in order.",
+      "quickEdit": "Edit",
+      "orderLabel": "Order {order}",
+      "priorityLabel": "Tier",
+      "moveDown": "Move later",
+      "moveUp": "Move earlier",
+      "tierDown": "Lower tier",
+      "tierUp": "Raise tier",
+      "upstreamModel": "Upstream model",
+      "unset": "Not set",
+      "familyModels": "{count, plural, one {# model} other {# models}}",
+      "familyTargets": "{count, plural, one {# route} other {# routes}}",
+      "otherFamily": "Other",
+      "redirectFrom": "Request",
+      "redirectTo": "Upstream model",
+      "mappingDisabled": "Disabled",
+      "redirectBand": "Channel redirects",
+      "redirectCount": "{count, plural, one {# redirect} other {# redirects}}"
+    },
     "unsaved": {
       "title": "Not saved yet",
       "description": "Closing will discard your unsaved changes.",

@@ -90,8 +90,13 @@ func relayLogMatchScope(relayLog model.RelayLog, scope *model.RelayLogScope) boo
 	if scope.RetriedOnly && !scope.UserProjection && relayLog.TotalAttempts <= 1 {
 		return false
 	}
-	if scope.HideModelTest && strings.HasPrefix(relayLog.RequestEndpoint, "model_test") {
-		return false
+	if scope.HideModelTest {
+		if strings.HasPrefix(relayLog.RequestEndpoint, "model_test") {
+			return false
+		}
+		if relayLog.RequestSource != nil && *relayLog.RequestSource == "model_test" {
+			return false
+		}
 	}
 	// 三态: nil 的行(上游没声明模型名)两个桶都不进, 不是"一致"也不是"不一致"。
 	if scope.UpstreamModelMismatch != nil && !scope.UserProjection {

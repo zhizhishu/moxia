@@ -99,8 +99,9 @@ export function logMatchesLiveFilters(
         const attemptCount = log.total_attempts ?? log.attempts?.length ?? 0;
         if (attemptCount <= 1) return false;
     }
-    if (options.hideModelTest && (log.request_endpoint?.trim() ?? '').startsWith('model_test')) {
-        return false;
+    if (options.hideModelTest) {
+        if ((log.request_endpoint?.trim() ?? '').startsWith('model_test')) return false;
+        if (log.request_source === 'model_test') return false;
     }
     if (options.upstreamModelMismatch !== undefined) {
         if (log.upstream_model_mismatch !== options.upstreamModelMismatch) {

@@ -56,6 +56,12 @@ type ResponseOutbound struct {
 	toolCallNameByOutputIndex        map[int]string
 	toolCallNameEmittedByOutputIndex map[int]bool
 	toolCallArgsByOutputIndex        map[int]string
+	// Streaming item identity -> streaming output_index. Terminal snapshots can
+	// prepend/omit non-streamed items, so their array position is not an identity.
+	toolCallOutputIndexByItemID map[string]int
+	toolCallOutputIndexByCallID map[string]int
+	maxStreamingOutputIndex     int
+	hasStreamingOutputIndex     bool
 	// toolCallIsCustomByOutputIndex marks an output index whose tool call is a
 	// Responses custom_tool_call (freeform-grammar tool). Its payload arrives as
 	// `input` (via custom_tool_call_input.delta/.done and the item's `input`

@@ -75,6 +75,7 @@ func convertItemToMessage(item *ResponsesItem) (*model.Message, error) {
 			Type: "function",
 			Function: model.FunctionCall{
 				Name:      name,
+				Namespace: item.Namespace,
 				Arguments: lo.FromPtr(item.Arguments),
 			},
 		}

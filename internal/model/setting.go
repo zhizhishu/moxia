@@ -412,17 +412,16 @@ func NormalizeRouteModeOverride(value string) string {
 
 const (
 	// DefaultCodexCLIVersion / DefaultCodexOriginator are the single source of the default codex
-	// identity; DefaultCodexHeaderUserAgent and the built-in fingerprint presets are composed from
-	// them, so a version bump cannot leave a preset on another family or version.
-	//
-	// 默认身份是 codex_cli_rs 家族, 版本 0.174.0: 绝大多数 sub2api / new-api 系上游只认 rs, 拒非配套
-	// CLI (用户定 2026-08-03); 真 CLI 的 UA 头串与尾串同时是 (codex_cli_rs; <ver>) —— 不对称的组合
-	// (exec 头 + rs 尾, 或 exec + CODEX_INTERNAL_ORIGINATOR_OVERRIDE) 本身就是"改过身份"的破绽,
-	// 出站 Originator 也由 UA 首段派生 (relay codexIdentityPair)。改版本必须同时在
-	// op.settingLegacyDefaultUpgrades 补一条 Legacy... 收敛项, 否则已装实例永远停在旧值。
-	// ⚠️ 平台段 (Ubuntu 24.04.1; x86_64) 沿用无实测依据的旧值: 抓包只给了产品/版本两个 token,
-	// 不臆造, 待抓到完整 UA 再对齐。
-	DefaultCodexCLIVersion = "0.174.0"
+	// identity; DefaultCodexHeaderUserAgent and built-in presets compose from them, so a bump cannot drift.
+	// 默认身份是 codex_cli_rs 家族, 版本 0.180.0: 上游只认 rs, 拒非配套 CLI (用户定 2026-08-03);
+	// UA 头尾同为 (codex_cli_rs; <ver>), 不对称即破绽; 出站 Originator 由 UA 首段派生; 改版本必须在
+	// op.settingLegacyDefaultUpgrades 补 Legacy... 收敛项, 否则已装实例停在旧值。
+	// 证据 (Bero 离线): 官方 GitHub rust-v0.180.0 Linux musl sha256 5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008,
+	// rust-v0.174.0 sha256 f724403204e9c42ce4d4f7d4a3de15b1d7aadb267cd0dd86e1f8d6e6da54aca1; 两版本 app-server 真实请求 UA 同格式
+	// "<originator>/<cli版本> (<OS> <OS版本>; <arch>) <terminal> (<client名>; <client版本>)" 仅版本不同, 合 :429;
+	// 头顺序同且合 header_order.go codex 段, beta 仍 remote_compaction_v2 (:601); 0.180.0 client_metadata
+	// 仅多 originator 键 (不改合成 metadata); 未验证: 平台段真实值、TLS ClientHello, 保持现状不臆造。
+	DefaultCodexCLIVersion = "0.180.0"
 	DefaultCodexOriginator = "codex_cli_rs"
 
 	// Byte-identical to the previous literal; composed so the pair can never drift.

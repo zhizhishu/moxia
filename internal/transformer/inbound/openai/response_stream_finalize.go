@@ -250,12 +250,13 @@ func (i *ResponseInbound) finalizeToolItem(idx int) [][]byte {
 		}))
 
 		item := ResponsesItem{
-			ID:     itemID,
-			Type:   "custom_tool_call",
-			Status: lo.ToPtr("completed"),
-			CallID: tc.ID,
-			Name:   tc.Function.Name,
-			Input:  &input,
+			ID:        itemID,
+			Type:      "custom_tool_call",
+			Status:    lo.ToPtr("completed"),
+			CallID:    tc.ID,
+			Name:      tc.Function.Name,
+			Namespace: tc.Function.Namespace,
+			Input:     &input,
 		}
 
 		events = append(events, i.enqueueEvent(&ResponsesStreamEvent{
@@ -329,6 +330,7 @@ func (i *ResponseInbound) finalizeToolItem(idx int) [][]byte {
 		Status:    lo.ToPtr("completed"),
 		CallID:    tc.ID,
 		Name:      tc.Function.Name,
+		Namespace: tc.Function.Namespace,
 		Arguments: lo.ToPtr(normalizeToolArguments(tc.Function.Arguments)),
 	}
 
@@ -365,12 +367,13 @@ func (i *ResponseInbound) announceToolItem(toolCallIndex int) [][]byte {
 	switch tc.Type {
 	case model.ToolCallTypeCustom:
 		item = &ResponsesItem{
-			ID:     itemID,
-			Type:   "custom_tool_call",
-			Status: lo.ToPtr("in_progress"),
-			CallID: tc.ID,
-			Name:   tc.Function.Name,
-			Input:  lo.ToPtr(""),
+			ID:        itemID,
+			Type:      "custom_tool_call",
+			Status:    lo.ToPtr("in_progress"),
+			CallID:    tc.ID,
+			Name:      tc.Function.Name,
+			Namespace: tc.Function.Namespace,
+			Input:     lo.ToPtr(""),
 		}
 	case model.ToolCallTypeMCP:
 		// An MCP tool call shares the function_call item shape (call_id / name /
@@ -397,6 +400,7 @@ func (i *ResponseInbound) announceToolItem(toolCallIndex int) [][]byte {
 			Status:    lo.ToPtr("in_progress"),
 			CallID:    tc.ID,
 			Name:      tc.Function.Name,
+			Namespace: tc.Function.Namespace,
 			Arguments: lo.ToPtr(""),
 		}
 	}

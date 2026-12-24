@@ -3123,6 +3123,39 @@
     }
   },
   "accessPlan": {
+    "routes": {
+      "role": {
+        "primary": "主用",
+        "backup": "备用",
+        "primaryRotation": "主用 · 同级轮询",
+        "backupRotation": "备用 · 同级轮询",
+        "disabled": "已停用"
+      },
+      "requestModel": "请求模型",
+      "modeSpread": "轮询",
+      "modeSpreadHint": "启用线路轮流使用。",
+      "modeTiered": "分层轮询",
+      "modeTieredHint": "先试高优先级，同级线路轮流使用。",
+      "modeFillFirst": "优先",
+      "modeFillFirstHint": "按顺位尝试启用线路。",
+      "quickEdit": "编辑",
+      "orderLabel": "顺位 {order}",
+      "priorityLabel": "优先级",
+      "moveDown": "往后",
+      "moveUp": "往前",
+      "tierDown": "降低优先级",
+      "tierUp": "提高优先级",
+      "upstreamModel": "实际模型",
+      "unset": "未设置",
+      "familyModels": "{count} 个模型",
+      "familyTargets": "{count} 条线路",
+      "otherFamily": "其他",
+      "redirectFrom": "请求模型",
+      "redirectTo": "实际模型",
+      "mappingDisabled": "已停用",
+      "redirectBand": "渠道模型重定向",
+      "redirectCount": "{count} 条"
+    },
     "unsaved": {
       "title": "还没保存",
       "description": "关闭后，未保存的改动会丢失。",

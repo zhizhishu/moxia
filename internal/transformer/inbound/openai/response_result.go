@@ -87,12 +87,13 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 					// freeform text as JSON arguments would be rejected).
 					input := toolCall.Function.Arguments
 					result.Output = append(result.Output, ResponsesItem{
-						ID:     itemID,
-						Type:   "custom_tool_call",
-						CallID: callID,
-						Name:   toolCall.Function.Name,
-						Input:  &input,
-						Status: lo.ToPtr("completed"),
+						ID:        itemID,
+						Type:      "custom_tool_call",
+						CallID:    callID,
+						Name:      toolCall.Function.Name,
+						Namespace: toolCall.Function.Namespace,
+						Input:     &input,
+						Status:    lo.ToPtr("completed"),
 					})
 					continue
 				}
@@ -115,6 +116,7 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 					Type:      "function_call",
 					CallID:    callID,
 					Name:      toolCall.Function.Name,
+					Namespace: toolCall.Function.Namespace,
 					Arguments: lo.ToPtr(normalizeToolArguments(toolCall.Function.Arguments)),
 					Status:    lo.ToPtr("completed"),
 				})

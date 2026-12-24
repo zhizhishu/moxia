@@ -795,9 +795,8 @@ func (s *RelaySender) sendWithRelayHandler(ctx context.Context, ask modelverify.
 			if s.creativeEffort != "" {
 				return creativeSendFailure(status, parsed, body)
 			}
-			// 管理端明细优先：relay 写给客户端的响应体是 clientSafeUpstreamMessage
-			// 打码后的通用文案，管理员看不出上游为什么拒；测试入口把 auditErrorMessage
-			// 口径的原话（含 "upstream said: …"）回写在 gin context 里（Hark 11:48）。
+			// 管理端明细优先：relay 写回的公开响应是 clientSafeUpstreamMessage 打码后的
+			// 通用文案；测试入口把 auditErrorMessage 口径原话回写在 gin context 里（Hark 11:48）。
 			message := relay.InternalTestError(ginCtx)
 			if message == "" {
 				message = relayErrorMessage(body)
@@ -805,14 +804,12 @@ func (s *RelaySender) sendWithRelayHandler(ctx context.Context, ask modelverify.
 			if message == "" {
 				message = fmt.Sprintf("relay 转发失败（HTTP %d）", status)
 			}
-			// 本地渠道闸门终态（relay.go channelRateLimitedCode，一次都没发到上游）
-			// 必须与上游 429 分开归因：这是「渠道此刻满」，等名额空了再发即可，
-			// 不是上游拒收。判定靠响应体里我们自己的错误码——上游 429 的转发体
-			// 不会带这个字面量。
+			// 本地渠道闸门终态（relay.go channelRateLimitedCode，一次都没发到上游）必须与
+			// 上游 429 分开归因：判定靠响应体里我们自己的错误码，上游 429 转发体不会带。
 			if status == http.StatusTooManyRequests && bytes.Contains(body, []byte("channel_rate_limited")) {
 				return status, nil, &modelverify.UpstreamStatusError{Status: status, Err: ErrChannelGateBusy}
 			}
-			return status, nil, &modelverify.UpstreamStatusError{Status: status, Err: errors.New(message)}
+			return status, nil, &modelverify.UpstreamStatusError{Status: relaySenderFailureStatus(ginCtx, status), Err: errors.New(message)}
 		}
 		return status, parsed, nil
 	}

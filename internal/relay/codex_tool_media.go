@@ -9,7 +9,8 @@ import (
 
 // This file holds the Codex/Responses tool-result media mapping. It lives outside
 // codex_shape.go because that file sits close to its legacy size cap and this is a
-// self-contained concern: one internal tool message in, one function_call_output out.
+// self-contained concern: one internal tool message in, one paired tool-output item out
+// (custom_tool_call_output for a known custom call, otherwise function_call_output).
 //
 // C-P0-2: a Responses upstream accepts function_call_output.output in two shapes — a
 // plain string (text only) or an array of input_text / input_image / input_file parts.
@@ -27,10 +28,20 @@ import (
 // CLIProxyAPI codex/openai/chat-completions/codex_openai_request.go
 // setToolCallOutputContentDoc / toolOutputContentPart / codexInputFilePart.
 
-// codexToolOutputItem builds the function_call_output item for one internal tool
-// message. It returns nil for a tool message with no call_id: an item the upstream
+// codexToolOutputItem builds the ordinary function_call_output item for one internal
+// tool message. It returns nil for a tool message with no call_id: an item the upstream
 // could never pair with its function_call, dropped exactly as before.
 func codexToolOutputItem(msg transformerModel.Message) map[string]any {
+	return codexToolOutputItemForCall(msg, "")
+}
+
+// codexToolOutputItemForCall builds the paired tool-output item for one internal tool
+// message. callType is the internal ToolCall.Type of the call announced for the same
+// call_id in the same resynthesis segment (empty when no such call is known). Only an
+// explicitly known custom call pairs with custom_tool_call_output; every other result
+// (ordinary function calls, MCP calls, unknown/orphan ids) keeps the legacy
+// function_call_output type. Pairing never uses tool names, positions or guesses.
+func codexToolOutputItemForCall(msg transformerModel.Message, callType string) map[string]any {
 	callID := ""
 	if msg.ToolCallID != nil {
 		callID = strings.TrimSpace(*msg.ToolCallID)
@@ -38,14 +49,18 @@ func codexToolOutputItem(msg transformerModel.Message) map[string]any {
 	if callID == "" {
 		return nil
 	}
+	itemType := "function_call_output"
+	if callType == transformerModel.ToolCallTypeCustom {
+		itemType = "custom_tool_call_output"
+	}
 	return map[string]any{
-		"type":    "function_call_output",
+		"type":    itemType,
 		"call_id": callID,
 		"output":  codexToolOutputValue(msg.Content),
 	}
 }
 
-// codexToolOutputValue returns the value of function_call_output.output: either the
+// codexToolOutputValue returns the value of the tool-output item's `output`: either the
 // same plain string the text-only path always produced, or the shared converter's
 // input_* items once the result actually carries image or file media. The items are
 // returned as the converter's own []openai.ResponsesItem (no map round-trip), so the

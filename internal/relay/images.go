@@ -489,7 +489,7 @@ finishImages:
 	gateExhausted := lastErr == nil && gateSkippedCount > 0 && !c.Writer.Written()
 	if finalErr == nil {
 		if gateExhausted {
-			finalErr = fmt.Errorf("channel gate: all candidates busy (%s), no upstream attempt was sent", gateSkipReason)
+			finalErr = newChannelGateExhaustedError(gateSkipReason)
 		} else {
 			finalErr = routeSelectionErrorFromAttempts(allAttempts)
 		}

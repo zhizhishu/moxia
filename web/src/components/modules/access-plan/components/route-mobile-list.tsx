@@ -52,9 +52,9 @@ export function RouteMobileList({ rows, channelNameByID, onEditRequest, onPriori
                                     'flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 p-2',
                                     target.enabled === false && 'border border-dashed border-border opacity-70',
                                 )}>
-                                <div className="min-w-0 flex-1">
-                                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                                        <span className="break-words text-sm font-medium" title={channelName}>{channelName}</span>
+                                <div className="min-w-0 max-w-full flex-1">
+                                    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+                                        <span className="min-w-0 max-w-full break-words break-all text-sm font-medium" title={channelName}>{channelName}</span>
                                         {target.enabled === false ? (
                                             <Badge variant="outline" className="shrink-0 rounded-full px-1.5 text-[10px]">
                                                 {t('routes.mappingDisabled')}

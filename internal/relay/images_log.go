@@ -81,7 +81,11 @@ func (m *imagesRelayMetrics) saveLog(ctx context.Context, slot *requestsource.MC
 
 	if err != nil {
 		relayLog.Error = loggedFailureMessage(err, m.failureSecrets)
-		if status, code, strategy, ok := relayErrorDetails(err); ok {
+		status, code, strategy, ok := relayErrorDetails(err)
+		if !ok {
+			status, code, strategy, ok = relayLogLocalTerminalDetails(err)
+		}
+		if ok {
 			relayLog.ErrorStatus = status
 			relayLog.ErrorCode = code
 			relayLog.ErrorStrategy = strategy

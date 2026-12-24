@@ -2,7 +2,6 @@ package relay
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 
@@ -46,7 +45,7 @@ func (h *relayHandlerPhases) finishRelayRequest() {
 			// 给指标/日志一个可读的真实原因；面对调用方的状态码与文案在下面写出口统一换成
 			// 429 + channel_rate_limited（不能让它落到 routeSelectionErrorFromAttempts 的
 			// 「选路失败 / 没渠道」语气上）。
-			finalErr = fmt.Errorf("channel gate: all candidates busy (%s), no upstream attempt was sent", h.gateSkipReason)
+			finalErr = newChannelGateExhaustedError(h.gateSkipReason)
 		} else {
 			finalErr = routeSelectionErrorFromAttempts(h.allAttempts)
 		}

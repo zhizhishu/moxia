@@ -3123,6 +3123,39 @@
     }
   },
   "accessPlan": {
+    "routes": {
+      "role": {
+        "primary": "主用",
+        "backup": "備用",
+        "primaryRotation": "主用 · 同級輪詢",
+        "backupRotation": "備用 · 同級輪詢",
+        "disabled": "已停用"
+      },
+      "requestModel": "請求模型",
+      "modeSpread": "輪詢",
+      "modeSpreadHint": "已啟用的線路輪流使用。",
+      "modeTiered": "分層輪詢",
+      "modeTieredHint": "先試高優先級，同級線路輪流使用。",
+      "modeFillFirst": "優先",
+      "modeFillFirstHint": "依序嘗試已啟用的線路。",
+      "quickEdit": "編輯",
+      "orderLabel": "順位 {order}",
+      "priorityLabel": "優先級",
+      "moveDown": "往後",
+      "moveUp": "往前",
+      "tierDown": "降低優先級",
+      "tierUp": "提高優先級",
+      "upstreamModel": "實際模型",
+      "unset": "未設定",
+      "familyModels": "{count} 個模型",
+      "familyTargets": "{count} 條線路",
+      "otherFamily": "其他",
+      "redirectFrom": "請求模型",
+      "redirectTo": "實際模型",
+      "mappingDisabled": "已停用",
+      "redirectBand": "渠道模型重新導向",
+      "redirectCount": "{count} 條"
+    },
     "unsaved": {
       "title": "還沒儲存",
       "description": "關閉後，未儲存的變更會遺失。",

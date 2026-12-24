@@ -4,7 +4,7 @@
 //   - boundRows：真有目标行的规则（停用的目标也是真线路）→ 主图 / 手机列表 / 三档视图 / 筛选
 //   - unboundRows：一行目标都没有的规则 → 只进顶栏「待配渠道」入口，永远不冒充某个渠道的空行
 // 渠道筛选只碰已绑定的目标：把空规则伪造成某渠道的空行、或把筛掉的线路当成待配，都是数据失真。
-import type { RouteViewMode } from './flow-types';
+import type { RouteCanvasRow, RouteViewMode } from './flow-types';
 import type { ChannelModelMapping, RouteTargetGroup } from './types';
 
 export type RouteCanvasFilters = {
@@ -30,6 +30,15 @@ export type RouteRowSplit = {
     /** 一行目标都没有的规则：只出现在顶栏待配渠道入口里。 */
     unboundRows: RouteTargetGroup[];
 };
+
+/** Display-only: a disabled channel cannot win a tier even if its saved target is on. */
+export function withChannelState(rows: RouteTargetGroup[], channels: ReadonlyArray<{ id: number; enabled: boolean }>): RouteTargetGroup[] {
+    const off = new Set(channels.filter((channel) => channel.enabled === false).map((channel) => channel.id));
+    if (!off.size) return rows;
+    return rows.map((row) => row.targets.some((target) => target.enabled && off.has(target.channel_id))
+        ? { ...row, targets: row.targets.map((target) => off.has(target.channel_id) ? { ...target, enabled: false } : target) }
+        : row);
+}
 
 /** 按原始 targets.length 分成两拨：这是唯一的分流口径，先分流再筛选。 */
 export function splitRouteRows(rows: RouteTargetGroup[]): RouteRowSplit {
@@ -58,17 +67,18 @@ const queryOf = (filters: RouteCanvasFilters): string => filters.query.trim().to
  * 把 [#77] 这种子集读成别人的顺位。
  */
 export function filterBoundRows(
-    boundRows: RouteTargetGroup[],
+    boundRows: RouteCanvasRow[],
     filters: RouteCanvasFilters,
     channelNameByID: Map<number, string>,
-): RouteTargetGroup[] {
+): RouteCanvasRow[] {
     const channelFilterId = channelFilterIdOf(filters);
     const modelFilter = modelFilterOf(filters);
     const q = queryOf(filters);
 
     // 只保留 keep 里的下标：targets 与 ranks 同一次裁、同一次复制，不 mutate 原行。
-    const narrow = (row: RouteTargetGroup, keep: number[]): RouteTargetGroup => ({
+    const narrow = (row: RouteCanvasRow, keep: number[]): RouteCanvasRow => ({
         ...row,
+        ruleTargets: row.ruleTargets ?? row.targets,
         targets: keep.map((index) => row.targets[index]),
         ranks: keep.map((index) => row.ranks?.[index] ?? index + 1),
     });

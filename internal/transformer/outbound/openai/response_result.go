@@ -77,6 +77,7 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 				Index: len(toolCalls),
 				Function: model.FunctionCall{
 					Name:      outputItem.Name,
+					Namespace: outputItem.Namespace,
 					Arguments: outputItem.Arguments,
 				},
 			})
@@ -90,6 +91,7 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 				Index: len(toolCalls),
 				Function: model.FunctionCall{
 					Name:      outputItem.Name,
+					Namespace: outputItem.Namespace,
 					Arguments: outputItem.Input,
 				},
 			})

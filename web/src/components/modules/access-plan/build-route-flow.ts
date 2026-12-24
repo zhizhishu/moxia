@@ -2,12 +2,12 @@ import type { Edge } from '@xyflow/react';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import { BAND_HEADER_H, BAND_PAD, BAND_W, BAND_X, FAMILY_GAP, PLAN_H, PLAN_W, PLAN_X, REQ_H, REQ_W, REQ_X, ROW_GAP, TGT_GAP, TGT_H, TGT_W, TGT_X, TOP_PAD } from './flow-layout';
-import type { FlowNode } from './flow-types';
-import { billingModelName, billingSourceLabel, effectiveMultiplier, fallbackModeLabel, isSpreadMode } from './helpers';
+import type { FlowNode, RouteCanvasRow, TargetRole } from './flow-types';
+import { billingModelName, effectiveMultiplier, isSpreadMode } from './helpers';
 import { groupRowsByFamily, modelFamilyKey } from './model-family';
-import { displayPriority, rotatePeers } from './route-mode';
+import { displayPriority, tryLevels } from './route-mode';
 import { accessPlanText } from './text';
-import type { ChannelModelMapping, RouteTargetGroup } from './types';
+import type { ChannelModelMapping } from './types';
 
 // Display only: match the channel's repeated [1m] suffix handling.
 function routeModelLabel(model: string) {
@@ -18,10 +18,23 @@ function routeModelLabel(model: string) {
     return cleanOneMillionModelName(base + '[1m]');
 }
 
+// Configured routing roles, not live traffic. The visible position (including a frozen
+// position during editing) says nothing about who is primary or rotates at that tier.
+function rolesForRule(row: RouteCanvasRow) {
+    const roles = new Map<RouteCanvasRow['targets'][number], TargetRole>();
+    tryLevels(row.ruleTargets ?? row.targets, row.mode).forEach((level, index) => {
+        const role = index === 0
+            ? (level.length > 1 ? 'primaryRotation' : 'primary')
+            : (level.length > 1 ? 'backupRotation' : 'backup');
+        for (const target of level) roles.set(target, role);
+    });
+    return roles;
+}
+
 // 手动三列布局：方案(左) → 家族彩色带(内含 请求列 + 目标列对齐)；连线由 React Flow 绑接口自动跟随
 export function buildRouteFlow(
     plan: AccessPlan,
-    rows: RouteTargetGroup[],
+    rows: RouteCanvasRow[],
     channelNameByID: Map<number, string>,
     onEditRequest: (requestModel: string) => void,
     channelMappings: ChannelModelMapping[] = [],
@@ -72,20 +85,13 @@ export function buildRouteFlow(
                 type: 'default',
                 style: { stroke: 'var(--primary)', strokeWidth: 1.5, strokeOpacity: 0.5 },
             });
-            // 优先填充：数字是选路顺位（越小越先）。轮询家族（纯轮询/分层轮询）：数字是分层，
-            // 越大越先；同数字内继续轮询。
-            // showPriority 只给优先填充那一路用（数字不全相同时才显示 P 值）；轮询家族的徽标
-            // 走 spreadTiered = 模式本身，避免「数字调成一样」被误读成模式变了。
-            // 用分组时算好的模式，不要回头看 row.targets[0] —— 分层行的顺序已被改成降序，
-            // 取首项会变成「看哪个渠道恰好排第一」，模式的判定不该跟着排序跑。
             const rowMode = row.mode;
             const isFillFirstMode = !isSpreadMode(rowMode);
-            const prioritySet = new Set(row.targets.map((tgt) => tgt.priority || 0));
-            const showPriority = prioritySet.size > 1;
+            const roles = rolesForRule(row);
             const startY = rowY + (rowH - targetsH) / 2;
             row.targets.forEach((target, targetIndex) => {
                 const tgtId = `tgt:${reqId}:${target.id ?? targetIndex}`;
-                const channelName = channelNameByID.get(target.channel_id) ?? accessPlanText('routes.missingChannel', { id: target.channel_id });
+                const channelName = channelNameByID.get(target.channel_id) ?? `#${target.channel_id}`;
                 const billing = effectiveMultiplier(plan, billingModelName(target));
                 nodes.push({
                     id: tgtId,
@@ -101,18 +107,12 @@ export function buildRouteFlow(
                         laneId: reqId,
                         priority: displayPriority(target, rowMode),
                         orderIndex: row.ranks?.[targetIndex] ?? targetIndex + 1,
-                        showPriority,
+                        role: roles.get(target) ?? 'disabled',
                         fillFirst: isFillFirstMode,
                         spreadFamily: !isFillFirstMode,
-                        rotatePeers: rotatePeers(target, row.targets, rowMode)
-                            .map((peer) => channelNameByID.get(peer.channel_id) ?? `#${peer.channel_id}`)
-                            .join('、'),
-                        upstreamModel: routeModelLabel(target.upstream_model || accessPlanText('routes.unset')),
+                        upstreamModel: routeModelLabel(target.upstream_model || ''),
                         enabled: target.enabled,
-                        fallback: fallbackModeLabel(target.fallback_mode, 'card'),
-                        fallbackHint: fallbackModeLabel(target.fallback_mode, 'hint'),
                         multiplier: billing.multiplier,
-                        billingSource: billingSourceLabel(target.billing_model_source),
                         onPriorityChange,
                         onPriorityHover,
                     },
