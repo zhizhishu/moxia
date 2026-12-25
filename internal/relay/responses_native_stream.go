@@ -206,12 +206,12 @@ func (ra *relayAttempt) decideNativeResponsesEvent(eventType string, class strea
 	if ra != nil && ra.relayRequest != nil {
 		alias = strings.TrimSpace(ra.requestModel)
 	}
-	rewritten, err := rewriteIdentityJSON([]byte(strings.TrimSpace(data)), passthroughIdentity{alias: alias})
+	projected, _, err := projectNativeResponsesEventData(data, alias)
 	if err != nil {
 		return nativeResponsesEventDecision{}, false, err
 	}
 	return nativeResponsesEventDecision{
-		raw:      formatNativeResponsesSSE(eventType, rewritten),
+		raw:      formatNativeResponsesSSE(eventType, []byte(projected)),
 		key:      nativeResponsesEventKey(data),
 		terminal: class.eventType == "response.completed",
 	}, true, nil

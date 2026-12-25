@@ -1,0 +1,267 @@
+package relay
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
+
+// projectNativeResponsesEventData applies the same client-visible projection as
+// projectClientResponse to a native Responses SSE JSON payload: model becomes the
+// client-requested public name, service_tier and system_fingerprint are removed.
+// Only fields that actually change are rewritten; a no-op returns the input bytes.
+func projectNativeResponsesEventData(data, alias string) (string, bool, error) {
+	raw := []byte(data)
+	start := 0
+	for start < len(raw) && isJSONSpace(raw[start]) {
+		start++
+	}
+	if start >= len(raw) || raw[start] != '{' {
+		return data, false, nil
+	}
+	end, err := scanJSONValue(raw, start)
+	if err != nil {
+		return "", false, err
+	}
+	projected, changed, err := projectJSONObject(raw[start:end], alias)
+	if err != nil {
+		return "", false, err
+	}
+	if !changed {
+		return data, false, nil
+	}
+	out := make([]byte, 0, len(raw)+len(projected)-(end-start))
+	out = append(out, raw[:start]...)
+	out = append(out, projected...)
+	out = append(out, raw[end:]...)
+	return string(out), true, nil
+}
+
+type nativeJSONField struct {
+	leadStart  int
+	keyStart   int
+	valueStart int
+	valueEnd   int
+	trailEnd   int
+	key        string
+}
+
+func projectJSONObject(raw []byte, alias string) ([]byte, bool, error) {
+	fields, err := parseNativeJSONObject(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	type replacement struct {
+		start int
+		end   int
+		value []byte
+	}
+	var replacements []replacement
+	kept := make([]nativeJSONField, 0, len(fields))
+	changed, removed := false, false
+	for _, field := range fields {
+		var newValue []byte
+		switch field.key {
+		case "model":
+			if alias != "" && !jsonStringEquals(raw[field.valueStart:field.valueEnd], alias) {
+				encoded, err := json.Marshal(alias)
+				if err != nil {
+					return nil, false, err
+				}
+				newValue = encoded
+			}
+		case "service_tier", "system_fingerprint":
+			removed, changed = true, true
+			continue
+		case "response":
+			value := raw[field.valueStart:field.valueEnd]
+			if len(value) > 0 && value[0] == '{' {
+				nested, nestedChanged, err := projectJSONObject(value, alias)
+				if err != nil {
+					return nil, false, err
+				}
+				if nestedChanged {
+					newValue = nested
+				}
+			}
+		}
+		if newValue != nil {
+			changed = true
+			replacements = append(replacements, replacement{field.valueStart, field.valueEnd, newValue})
+		}
+		kept = append(kept, field)
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	if !removed {
+		var out bytes.Buffer
+		cursor := 0
+		for _, edit := range replacements {
+			out.Write(raw[cursor:edit.start])
+			out.Write(edit.value)
+			cursor = edit.end
+		}
+		out.Write(raw[cursor:])
+		return out.Bytes(), true, nil
+	}
+	var out bytes.Buffer
+	out.WriteByte('{')
+	for i, field := range kept {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		out.Write(raw[field.leadStart:field.keyStart])
+		out.Write(raw[field.keyStart:field.valueStart])
+		value := raw[field.valueStart:field.valueEnd]
+		for _, edit := range replacements {
+			if edit.start == field.valueStart {
+				value = edit.value
+				break
+			}
+		}
+		out.Write(value)
+		out.Write(raw[field.valueEnd:field.trailEnd])
+	}
+	out.WriteByte('}')
+	return out.Bytes(), true, nil
+}
+
+func parseNativeJSONObject(raw []byte) ([]nativeJSONField, error) {
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil, fmt.Errorf("invalid native responses event object")
+	}
+	var fields []nativeJSONField
+	i := 1
+	for {
+		leadStart := i
+		i = skipJSONSpace(raw, i)
+		if i >= len(raw) {
+			return nil, fmt.Errorf("unterminated native responses event object")
+		}
+		if raw[i] == '}' {
+			return fields, nil
+		}
+		keyStart := i
+		keyEnd, err := scanJSONString(raw, i)
+		if err != nil {
+			return nil, err
+		}
+		var key string
+		if err := json.Unmarshal(raw[keyStart:keyEnd], &key); err != nil {
+			return nil, err
+		}
+		i = skipJSONSpace(raw, keyEnd)
+		if i >= len(raw) || raw[i] != ':' {
+			return nil, fmt.Errorf("invalid native responses event field")
+		}
+		i = skipJSONSpace(raw, i+1)
+		valueStart := i
+		valueEnd, err := scanJSONValue(raw, i)
+		if err != nil {
+			return nil, err
+		}
+		i = skipJSONSpace(raw, valueEnd)
+		if i >= len(raw) {
+			return nil, fmt.Errorf("unterminated native responses event object")
+		}
+		field := nativeJSONField{
+			leadStart: leadStart, keyStart: keyStart, valueStart: valueStart,
+			valueEnd: valueEnd, trailEnd: i, key: key,
+		}
+		switch raw[i] {
+		case '}':
+			return append(fields, field), nil
+		case ',':
+			fields = append(fields, field)
+			i++
+		default:
+			return nil, fmt.Errorf("invalid native responses event separator")
+		}
+	}
+}
+
+func scanJSONString(raw []byte, i int) (int, error) {
+	if i >= len(raw) || raw[i] != '"' {
+		return 0, fmt.Errorf("invalid JSON string")
+	}
+	i++
+	for i < len(raw) {
+		switch raw[i] {
+		case '\\':
+			i += 2
+			continue
+		case '"':
+			return i + 1, nil
+		}
+		i++
+	}
+	return 0, fmt.Errorf("unterminated JSON string")
+}
+
+func scanJSONValue(raw []byte, i int) (int, error) {
+	if i >= len(raw) {
+		return 0, fmt.Errorf("invalid JSON value")
+	}
+	switch raw[i] {
+	case '"':
+		return scanJSONString(raw, i)
+	case '{', '[':
+		depth := 0
+		for i < len(raw) {
+			switch raw[i] {
+			case '"':
+				end, err := scanJSONString(raw, i)
+				if err != nil {
+					return 0, err
+				}
+				i = end
+				continue
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return i + 1, nil
+				}
+			}
+			i++
+		}
+		return 0, fmt.Errorf("unterminated JSON container")
+	default:
+		start := i
+		for i < len(raw) && !isJSONDelimiter(raw[i]) {
+			i++
+		}
+		if i == start || !json.Valid(raw[start:i]) {
+			return 0, fmt.Errorf("invalid JSON literal")
+		}
+		return i, nil
+	}
+}
+
+func jsonStringEquals(raw []byte, want string) bool {
+	if len(raw) == 0 || raw[0] != '"' {
+		return false
+	}
+	var got string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return false
+	}
+	return got == want
+}
+
+func skipJSONSpace(raw []byte, i int) int {
+	for i < len(raw) && isJSONSpace(raw[i]) {
+		i++
+	}
+	return i
+}
+
+func isJSONSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+func isJSONDelimiter(b byte) bool {
+	return isJSONSpace(b) || b == ',' || b == ']' || b == '}'
+}
