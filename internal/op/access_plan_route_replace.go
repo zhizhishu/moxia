@@ -10,6 +10,8 @@ import (
 )
 
 func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteTarget, ctx context.Context) (model.AccessPlan, error) {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	plan, err := accessPlanLoadForWrite(accessPlanID, ctx)
 	if err != nil {
 		return model.AccessPlan{}, err
@@ -17,6 +19,16 @@ func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteT
 
 	var affectedChannels []int
 	err = db.WriteTx(ctx, func(tx *gorm.DB) error {
+		// Re-read and lock the plan + shared route profile inside the transaction;
+		// a pre-lock snapshot may be stale on PostgreSQL concurrent writers.
+		lockedPlan, err := lockAccessPlanRowTx(tx, accessPlanID)
+		if err != nil {
+			return err
+		}
+		plan = lockedPlan
+		if err := lockAccessRouteProfileRowTx(tx, plan.RouteProfileID); err != nil {
+			return err
+		}
 		// Lock every channel touched by this plan write in ascending ID order before
 		// mutating shared membership/route tables (same order as channel CAS writes).
 		preMembers, preErr := accessPlanMemberChannelIDsTx(tx, plan.ID)
@@ -31,6 +43,18 @@ func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteT
 			if target.ChannelID > 0 {
 				preLockIDs = append(preLockIDs, target.ChannelID)
 			}
+		}
+		if _, err := lockChannelsByIDTx(tx, preLockIDs); err != nil {
+			return err
+		}
+		// Re-read memberships after locking channels so a concurrently added member
+		// is never dropped from the preserved set without a revision bump.
+		preMembers, preErr = accessPlanMemberChannelIDsTx(tx, plan.ID)
+		if preErr != nil {
+			return preErr
+		}
+		for id := range preMembers {
+			preLockIDs = append(preLockIDs, id)
 		}
 		if _, err := lockChannelsByIDTx(tx, preLockIDs); err != nil {
 			return err
@@ -195,8 +219,10 @@ func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteT
 	if err != nil {
 		return model.AccessPlan{}, err
 	}
-	for _, id := range affectedChannels {
-		_ = channelRefreshCacheByID(id, ctx)
+	for _, id := range sortedDistinctChannelPlanIDs(affectedChannels) {
+		if err := channelRefreshCacheByID(id, ctx); err != nil {
+			markChannelSyncPending(id, err)
+		}
 	}
 	if err := accessPlanRefreshCache(ctx); err != nil {
 		return model.AccessPlan{}, err

@@ -69,7 +69,7 @@ func exportAccessPlanTables(conn *gorm.DB, d *model.DBDump) error {
 }
 
 // importAccessPlanTables 在调用方的事务里按「父 → 子 → 绑定」写方案段。
-func importAccessPlanTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImportResult) error {
+func importAccessPlanTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImportResult, preExistingChannels map[int]struct{}) error {
 	if dump.Version < 3 || !dbDumpHasAccessPlanSection(dump) {
 		return nil
 	}
@@ -109,7 +109,65 @@ func importAccessPlanTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImport
 		dump.APIKeyAccessPlans, nil, nil); err != nil {
 		return err
 	}
-	return syncImportedUserMasters(tx, dump.UserAccessPlans)
+	if err := syncImportedUserMasters(tx, dump.UserAccessPlans); err != nil {
+		return err
+	}
+	return bumpImportedAccessPlanChannelRevisions(tx, dump, preExistingChannels)
+}
+
+// bumpImportedAccessPlanChannelRevisions advances the local ConfigRevision of
+// already-existing channels whose membership or route targets this incremental
+// backup import touched. Newly imported channels keep their fresh local 1/1
+// version; existing channels must not keep a stale editor revision across an
+// import that changed their access-plan graph.
+func bumpImportedAccessPlanChannelRevisions(tx *gorm.DB, dump *model.DBDump, preExistingChannels map[int]struct{}) error {
+	if len(preExistingChannels) == 0 || !tx.Migrator().HasTable(&model.Channel{}) {
+		return nil
+	}
+	affected := make(map[int]struct{})
+	add := func(id int) {
+		if id <= 0 {
+			return
+		}
+		if _, ok := preExistingChannels[id]; ok {
+			affected[id] = struct{}{}
+		}
+	}
+	for _, row := range dump.AccessPlanChannels {
+		add(row.ChannelID)
+	}
+	for _, row := range dump.AccessRouteTargets {
+		add(row.ChannelID)
+	}
+	if len(dump.AccessPlans) > 0 {
+		planIDs := make([]int, 0, len(dump.AccessPlans))
+		for _, plan := range dump.AccessPlans {
+			if plan.ID > 0 {
+				planIDs = append(planIDs, plan.ID)
+			}
+		}
+		if len(planIDs) > 0 {
+			var memberChannels []int
+			if err := tx.Model(&model.AccessPlanChannel{}).
+				Where("plan_id IN ?", planIDs).
+				Distinct().Pluck("channel_id", &memberChannels).Error; err != nil {
+				return fmt.Errorf("load imported plan member channels: %w", err)
+			}
+			for _, id := range memberChannels {
+				add(id)
+			}
+		}
+	}
+	if len(affected) == 0 {
+		return nil
+	}
+	ids := make([]int, 0, len(affected))
+	for id := range affected {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	_, err := bumpChannelRevisionsTx(tx, ids)
+	return err
 }
 
 // upsertImportedAccessRows 按主键 upsert 一批行，并保证「停用位」落成 false。

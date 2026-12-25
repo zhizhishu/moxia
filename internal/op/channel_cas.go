@@ -208,6 +208,26 @@ func ChannelKeyGeneration(channelID, keyID int) (int, bool) {
 	return 0, false
 }
 
+// ChannelKeyObservationCurrent reports whether an observed key snapshot still
+// matches the live published channel/key identity (id, channel, material and
+// credential generation). Late callbacks from a rotated/deleted key must not
+// apply channel-level health effects to the replacement generation.
+func ChannelKeyObservationCurrent(key model.ChannelKey) bool {
+	if key.ID <= 0 || key.ChannelID <= 0 {
+		return false
+	}
+	channel, ok := channelCache.Get(key.ChannelID)
+	if !ok {
+		return false
+	}
+	for _, live := range channel.Keys {
+		if sameChannelKeyIdentity(live, key) {
+			return true
+		}
+	}
+	return false
+}
+
 // ChannelCredentialGeneration returns the channel-level generation.
 func ChannelCredentialGeneration(channelID int) (int, bool) {
 	if channelID <= 0 {

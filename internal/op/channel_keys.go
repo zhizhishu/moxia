@@ -160,6 +160,35 @@ func markChannelKeyDirty(id int) {
 	channelKeyCacheNeedUpdateLock.Unlock()
 }
 
+// clearChannelKeysDirty drops pending runtime writes for keys whose runtime
+// counters were deliberately reset or whose identity was retired by an admin
+// commit. The subsequent cache refresh must publish the committed DB values,
+// not merge the pre-reset cache values back in.
+func clearChannelKeysDirty(ids []int) {
+	if len(ids) == 0 {
+		return
+	}
+	channelKeyCacheNeedUpdateLock.Lock()
+	defer channelKeyCacheNeedUpdateLock.Unlock()
+	for _, id := range ids {
+		if id > 0 {
+			delete(channelKeyCacheNeedUpdate, id)
+		}
+	}
+}
+
+// snapshotChannelKeyDirty copies the dirty set so cache publication can decide
+// which same-identity keys still carry unpersisted runtime increments.
+func snapshotChannelKeyDirty() map[int]struct{} {
+	channelKeyCacheNeedUpdateLock.Lock()
+	defer channelKeyCacheNeedUpdateLock.Unlock()
+	out := make(map[int]struct{}, len(channelKeyCacheNeedUpdate))
+	for id := range channelKeyCacheNeedUpdate {
+		out[id] = struct{}{}
+	}
+	return out
+}
+
 // ChannelKeySaveDB 将运行时更新过的 ChannelKey 缓存写入数据库。
 func ChannelKeySaveDB(ctx context.Context) error {
 	channelKeyCacheNeedUpdateLock.Lock()

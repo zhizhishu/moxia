@@ -320,16 +320,30 @@ func fingerprintProfileRefreshCache(ctx context.Context) error {
 	// The rename happens BEFORE the convergence loop below, which then rewrites every
 	// identity field of the (now canonically named) row and restores its own seed —
 	// so an older build's Chrome-on-macOS strings converge in the same step.
+	// If both the retired name and the canonical name already exist, leave BOTH
+	// rows untouched (their ids and any channel references survive). Renaming the
+	// legacy row onto an occupied UNIQUE name would abort startup; merging or
+	// deleting it would silently change which identity a channel points at. The
+	// canonical row is still converged by the built-in loop below.
+	hasCanonicalMacOS := false
 	for i := range profiles {
-		if profiles[i].Name != retiredMacOSPresetName {
-			continue
+		if profiles[i].Name == builtinMacOSPresetName {
+			hasCanonicalMacOS = true
+			break
 		}
-		if err := db.GetDB().WithContext(ctx).Model(&model.FingerprintProfile{}).
-			Where("id = ?", profiles[i].ID).
-			Update("name", builtinMacOSPresetName).Error; err != nil {
-			return fmt.Errorf("failed to rename legacy fingerprint profile %q: %w", retiredMacOSPresetName, err)
+	}
+	if !hasCanonicalMacOS {
+		for i := range profiles {
+			if profiles[i].Name != retiredMacOSPresetName {
+				continue
+			}
+			if err := db.GetDB().WithContext(ctx).Model(&model.FingerprintProfile{}).
+				Where("id = ?", profiles[i].ID).
+				Update("name", builtinMacOSPresetName).Error; err != nil {
+				return fmt.Errorf("failed to rename legacy fingerprint profile %q: %w", retiredMacOSPresetName, err)
+			}
+			profiles[i].Name = builtinMacOSPresetName
 		}
-		profiles[i].Name = builtinMacOSPresetName
 	}
 	// Reload after cleanup so the seed-if-empty check and cache reflect the deletion.
 	if err := db.GetDB().WithContext(ctx).Find(&profiles).Error; err != nil {

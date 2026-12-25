@@ -24,12 +24,17 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		return nil, fmt.Errorf("invalid prompt audience")
 	}
 	accessPlansRequested := req.AccessPlanIDs != nil
+	if accessPlansRequested {
+		lockPlanWrite()
+		defer unlockPlanWrite()
+	}
 	var (
 		wantPlanIDs   []int
 		restored      bool
 		plansChanged  bool
 		resetRuntime  bool
 		rotatedKeyIDs []int
+		resetKeyIDs   []int
 		nextGen       int
 	)
 	err := db.WriteTx(ctx, func(tx *gorm.DB) error {
@@ -56,6 +61,11 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 			nextGen++
 		}
 		resetRuntime = endpointChanged
+		if resetRuntime {
+			for _, key := range oldChannel.Keys {
+				resetKeyIDs = append(resetKeyIDs, key.ID)
+			}
+		}
 
 		mappingChanged := req.ModelMapping != nil || req.ModelMappingAliasOnly != nil
 		selectFields := []string{"config_revision", "credential_generation"}
@@ -439,6 +449,11 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 
 	if resetRuntime {
 		resetStatsChannelCache(req.ID)
+		resetIDs := append([]int(nil), resetKeyIDs...)
+		resetIDs = append(resetIDs, rotatedKeyIDs...)
+		clearChannelKeysDirty(resetIDs)
+	} else if len(rotatedKeyIDs) > 0 {
+		clearChannelKeysDirty(rotatedKeyIDs)
 	}
 	if err := channelRefreshCacheByID(req.ID, ctx); err != nil {
 		markChannelSyncPending(req.ID, err)

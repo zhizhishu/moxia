@@ -340,6 +340,64 @@ func TestFingerprintProfileRenamesLegacyMacOSBuiltin(t *testing.T) {
 	})
 }
 
+// When a deployment already has BOTH the canonical and the retired macOS preset
+// rows (an operator created the old name before upgrading, or two builds raced),
+// startup must not rename the legacy row into the occupied UNIQUE name. Both ids
+// and their channel references stay intact; only the canonical row is converged.
+func TestFingerprintProfileKeepsBothMacOSNamesWithoutUniqueConflict(t *testing.T) {
+	ctx := setupFingerprintProfileTest(t)
+	presets := builtinPresets()
+	debian, ubuntu := *presets[0], *presets[1]
+	debian.Seed, ubuntu.Seed = "keep-debian", "keep-ubuntu"
+	canonical := *presets[2]
+	canonical.Seed = "keep-canonical"
+	legacy := &model.FingerprintProfile{
+		Name: retiredMacOSPresetName, Seed: "keep-legacy",
+		ClaudeUserAgent: "claude-cli/2.1.212 (external, sdk-cli)",
+		GenericUA:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+	}
+	seedProfiles(t, ctx, &debian, &ubuntu, &canonical, legacy)
+	canonicalChannel := &model.Channel{Name: "channel-canonical-macos", Cloak: model.ChannelCloak{Mode: "never", ProfileID: canonical.ID}}
+	legacyChannel := &model.Channel{Name: "channel-legacy-macos", Cloak: model.ChannelCloak{Mode: "never", ProfileID: legacy.ID}}
+	for _, ch := range []*model.Channel{canonicalChannel, legacyChannel} {
+		if err := db.GetDB().WithContext(ctx).Create(ch).Error; err != nil {
+			t.Fatalf("seed channel: %v", err)
+		}
+	}
+	refreshProfiles(t, ctx)
+	byName := loadFingerprintProfilesByName(t, ctx)
+	gotCanonical, ok := byName[builtinMacOSPresetName]
+	if !ok || gotCanonical.ID != canonical.ID {
+		t.Fatalf("canonical macOS row must keep id %d, got %+v", canonical.ID, byName)
+	}
+	gotLegacy, ok := byName[retiredMacOSPresetName]
+	if !ok || gotLegacy.ID != legacy.ID {
+		t.Fatalf("legacy macOS row must keep id %d, got %+v", legacy.ID, byName)
+	}
+	assertConvergedTo(t, gotCanonical, presets[2])
+	if gotCanonical.Seed != "keep-canonical" || gotLegacy.Seed != "keep-legacy" {
+		t.Fatalf("seeds changed: canonical=%q legacy=%q", gotCanonical.Seed, gotLegacy.Seed)
+	}
+	if gotLegacy.ClaudeUserAgent != legacy.ClaudeUserAgent || gotLegacy.GenericUA != legacy.GenericUA {
+		t.Fatalf("legacy row must stay untouched, got %+v", gotLegacy)
+	}
+	for _, ch := range []*model.Channel{canonicalChannel, legacyChannel} {
+		var persisted model.Channel
+		if err := db.GetDB().WithContext(ctx).First(&persisted, ch.ID).Error; err != nil {
+			t.Fatalf("reload channel: %v", err)
+		}
+		if persisted.Cloak.ProfileID != ch.Cloak.ProfileID {
+			t.Fatalf("channel %d profile reference changed: got %d want %d", ch.ID, persisted.Cloak.ProfileID, ch.Cloak.ProfileID)
+		}
+	}
+	if _, ok := FingerprintProfileGet(legacy.ID); !ok {
+		t.Fatalf("legacy profile id %d must remain resolvable", legacy.ID)
+	}
+	if _, ok := FingerprintProfileGet(canonical.ID); !ok {
+		t.Fatalf("canonical profile id %d must remain resolvable", canonical.ID)
+	}
+}
+
 // TestFingerprintProfileConvergeManagesBuiltinRows pins the DELIBERATE behaviour of the
 // force-converge design: a built-in's identity fields are SYSTEM-MANAGED (an operator edit —
 // here a pinned GenericUA + a frozen claude UA — is overwritten on the next restart), while its

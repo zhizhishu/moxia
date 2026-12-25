@@ -18,6 +18,26 @@ import (
 // published row, so a slow async refresh can never overwrite a newer commit.
 var channelCachePublishMu sync.Mutex
 
+// Deletion tombstones are bumped under channelCachePublishMu after a channel
+// delete commits. A refresh captures the tombstone sequence BEFORE its SELECT
+// and drops any snapshot that raced a delete, so a late SELECT cannot publish
+// a deleted row back into the cache. Re-creating the same id starts a new
+// snapshot after the tombstone, so the new row is still publishable.
+var channelCacheDeleteSeq uint64
+var channelCacheDeleteTombstones = make(map[int]uint64)
+
+func captureChannelDeleteSeq() uint64 {
+	channelCachePublishMu.Lock()
+	defer channelCachePublishMu.Unlock()
+	return channelCacheDeleteSeq
+}
+
+func captureChannelDeleteTombstone(id int) uint64 {
+	channelCachePublishMu.Lock()
+	defer channelCachePublishMu.Unlock()
+	return channelCacheDeleteTombstones[id]
+}
+
 func channelSnapshotNewerOrEqual(candidate, current model.Channel) bool {
 	if candidate.ConfigRevision != current.ConfigRevision {
 		return candidate.ConfigRevision > current.ConfigRevision
@@ -47,11 +67,55 @@ func preserveMeasuredBaseURLDelays(fetched *model.Channel, existing model.Channe
 	}
 }
 
+// mergeUnpersistedKeyRuntime keeps runtime-only counters/status that were
+// recorded in the cache but not flushed to DB yet. The identity check requires
+// the exact same key row (id/channel/material/generation): a rotated key is a
+// different credential and must start clean, while a sibling key in the same
+// channel keeps its unpersisted usage across another key's rotation/refresh.
+func mergeUnpersistedKeyRuntime(fetched, live model.ChannelKey, dirty bool) model.ChannelKey {
+	if !dirty || !sameChannelKeyIdentity(fetched, live) {
+		return fetched
+	}
+	fetched.StatusCode = live.StatusCode
+	fetched.LastUseTimeStamp = live.LastUseTimeStamp
+	fetched.TotalCost = live.TotalCost
+	fetched.DisabledReason = live.DisabledReason
+	fetched.DisabledAt = live.DisabledAt
+	fetched.LastAuthErrorAt = live.LastAuthErrorAt
+	return fetched
+}
+
+func mergeChannelUnpersistedKeyRuntime(fetched model.Channel, existing model.Channel, dirty map[int]struct{}) model.Channel {
+	if len(fetched.Keys) == 0 || len(dirty) == 0 {
+		return fetched
+	}
+	liveByID := make(map[int]model.ChannelKey, len(existing.Keys))
+	for _, key := range existing.Keys {
+		if key.ID != 0 {
+			liveByID[key.ID] = key
+		}
+	}
+	keys := make([]model.ChannelKey, len(fetched.Keys))
+	copy(keys, fetched.Keys)
+	for i := range keys {
+		live, ok := liveByID[keys[i].ID]
+		if !ok {
+			continue
+		}
+		_, isDirty := dirty[keys[i].ID]
+		keys[i] = mergeUnpersistedKeyRuntime(keys[i], live, isDirty)
+	}
+	fetched.Keys = keys
+	return fetched
+}
+
 func publishChannelSnapshotLocked(channel model.Channel) bool {
-	if current, ok := channelCache.Get(channel.ID); ok && !channelSnapshotNewerOrEqual(channel, current) {
+	old, exists := channelCache.Get(channel.ID)
+	if exists && !channelSnapshotNewerOrEqual(channel, old) {
 		return false
 	}
-	if old, ok := channelCache.Get(channel.ID); ok {
+	if exists {
+		channel = mergeChannelUnpersistedKeyRuntime(channel, old, snapshotChannelKeyDirty())
 		for _, k := range old.Keys {
 			if k.ID != 0 {
 				channelKeyCache.Del(k.ID)
@@ -68,6 +132,7 @@ func publishChannelSnapshotLocked(channel model.Channel) bool {
 }
 
 func channelRefreshCache(ctx context.Context) error {
+	startSeq := captureChannelDeleteSeq()
 	channels := []model.Channel{}
 	if err := db.GetDB().WithContext(ctx).
 		Preload("Keys").
@@ -81,14 +146,27 @@ func channelRefreshCache(ctx context.Context) error {
 	// Merge against the currently published snapshot: a channel commit that landed
 	// between the SELECT above and this lock has a newer revision and must win.
 	current := channelCache.GetAll()
+	dirty := snapshotChannelKeyDirty()
+	previousKeys := make(map[int]model.ChannelKey)
+	for _, existing := range current {
+		for _, k := range existing.Keys {
+			if k.ID != 0 {
+				previousKeys[k.ID] = k
+			}
+		}
+	}
 	merged := make(map[int]model.Channel, len(channels))
 	keySnapshot := make(map[int]model.ChannelKey)
 	for _, channel := range channels {
+		if channelCacheDeleteTombstones[channel.ID] > startSeq {
+			continue
+		}
 		if existing, ok := current[channel.ID]; ok {
 			if !channelSnapshotNewerOrEqual(channel, existing) {
 				channel = existing
 			} else {
 				preserveMeasuredBaseURLDelays(&channel, existing)
+				channel = mergeChannelUnpersistedKeyRuntime(channel, existing, dirty)
 			}
 		}
 		normalizeChannelRuntimeModels(&channel)
@@ -107,6 +185,9 @@ func channelRefreshCache(ctx context.Context) error {
 		if _, seen := merged[id]; seen {
 			continue
 		}
+		if channelCacheDeleteTombstones[id] > startSeq {
+			continue
+		}
 		if existing.ConfigRevision > 0 {
 			// A row that did not exist when the query ran could have been created
 			// concurrently; check whether it is still in the DB before dropping.
@@ -123,13 +204,26 @@ func channelRefreshCache(ctx context.Context) error {
 	}
 	channelCache.ReplaceAll(merged)
 	channelKeyCache.ReplaceAll(keySnapshot)
+	nextDirty := make(map[int]struct{}, len(dirty))
+	for id := range dirty {
+		nextKey, ok := keySnapshot[id]
+		if !ok {
+			continue
+		}
+		prevKey, ok := previousKeys[id]
+		if !ok || !sameChannelKeyIdentity(nextKey, prevKey) {
+			continue
+		}
+		nextDirty[id] = struct{}{}
+	}
 	channelKeyCacheNeedUpdateLock.Lock()
-	channelKeyCacheNeedUpdate = make(map[int]struct{})
+	channelKeyCacheNeedUpdate = nextDirty
 	channelKeyCacheNeedUpdateLock.Unlock()
 	return nil
 }
 
 func channelRefreshCacheByID(id int, ctx context.Context) error {
+	startTombstone := captureChannelDeleteTombstone(id)
 	var channel model.Channel
 	if err := db.GetDB().WithContext(ctx).
 		Preload("Keys").
@@ -140,6 +234,11 @@ func channelRefreshCacheByID(id int, ctx context.Context) error {
 	normalizeChannelRuntimeModels(&channel)
 	channelCachePublishMu.Lock()
 	defer channelCachePublishMu.Unlock()
+	if channelCacheDeleteTombstones[id] != startTombstone {
+		// A delete committed after our SELECT started: this row is a stale
+		// snapshot of the deleted identity and must not be republished.
+		return nil
+	}
 	if existing, ok := channelCache.Get(id); ok {
 		preserveMeasuredBaseURLDelays(&channel, existing)
 	}

@@ -203,11 +203,16 @@ func applyErrorDecisionEffects(decision errorjudge.Decision, channelID, keyID in
 	if customRule {
 		log.Infof("error judge rule hit channel=%d key=%d rule=%s retry=%s key_effect=%s channel_effect=%s", channelID, keyID, decision.RuleID, decision.Retry, decision.KeyEffect, decision.ChannelEffect)
 	}
+	// A request dispatched with an older key/generation can finish after an
+	// administrator rotated or replaced that key. Its health verdict describes
+	// the retired credential, not the live channel/key generation, so neither a
+	// new hold nor a persistent channel disable may be applied from it.
+	keyObservedCurrent := key.ID != 0 && op.ChannelKeyObservationCurrent(key)
 	// Built-in cooldown effects are enforced by the existing key quarantine /
 	// runtime telemetry paths. Only operator rules create holds here; otherwise a
 	// built-in 429 would double-cool the key and, because hold keys are channel-ID
 	// scoped process memory, poison later unrelated traffic in tests and runtime.
-	if customRule && decision.Cooldown > 0 && !noHold {
+	if customRule && decision.Cooldown > 0 && !noHold && keyObservedCurrent {
 		scope := ""
 		switch {
 		case decision.KeyEffect == errorjudge.EffectCooldownKey:
@@ -224,14 +229,15 @@ func applyErrorDecisionEffects(decision errorjudge.Decision, channelID, keyID in
 	if decision.KeyEffect == errorjudge.EffectDisableKey {
 		if err := op.ChannelKeyHardDisable(key, decision.Reason, time.Now().Unix()); err != nil {
 			log.Warnf("error judge hard-disable key channel=%d key=%d failed: %v", channelID, keyID, err)
-		} else {
+		} else if keyObservedCurrent {
 			log.Warnf("error judge hard-disabled key channel=%d key=%d rule=%s reason=%s", channelID, keyID, decision.RuleID, decision.Reason)
 		}
 	}
-	if decision.ChannelEffect == errorjudge.EffectDisableChannel {
-		if err := op.ChannelEnabled(channelID, false, context.Background()); err != nil {
+	if decision.ChannelEffect == errorjudge.EffectDisableChannel && keyObservedCurrent {
+		applied, err := op.ChannelEnabledIfObservedKey(channelID, false, key, context.Background())
+		if err != nil {
 			log.Warnf("error judge disable channel=%d failed: %v", channelID, err)
-		} else {
+		} else if applied {
 			log.Warnf("error judge disabled channel=%d rule=%s reason=%s", channelID, decision.RuleID, decision.Reason)
 		}
 	}

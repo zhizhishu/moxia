@@ -5,16 +5,34 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/cache"
+	"gorm.io/gorm"
 )
 
 var accessPlanCache = cache.New[int, model.AccessPlan](16)
 var accessPlanSlugCache = cache.New[string, int](16)
 var apiKeyAccessPlanCache = cache.New[int, []model.APIKeyAccessPlan](16)
 var userAccessPlanCache = cache.New[int, []model.UserAccessPlan](16)
+
+// channelAccessPlanReadMu keeps channel-list/channel-get snapshots consistent
+// with membership rows: writers hold it across the DB mutation and the channel
+// cache refresh, while readers hold RLock across both reads. Lock order is
+// userPlanWriteMu -> channelAccessPlanReadMu.
+var channelAccessPlanReadMu sync.RWMutex
+
+func lockPlanWrite() {
+	userPlanWriteMu.Lock()
+	channelAccessPlanReadMu.Lock()
+}
+
+func unlockPlanWrite() {
+	channelAccessPlanReadMu.Unlock()
+	userPlanWriteMu.Unlock()
+}
 
 func AccessPlanList(ctx context.Context) ([]model.AccessPlan, error) {
 	if err := ensureAccessPlanCache(ctx); err != nil {
@@ -29,6 +47,8 @@ func AccessPlanList(ctx context.Context) ([]model.AccessPlan, error) {
 }
 
 func AccessPlanCreate(plan *model.AccessPlan, ctx context.Context) error {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	if err := normalizeAccessPlan(plan); err != nil {
 		return err
 	}
@@ -86,8 +106,8 @@ func AccessPlanUpdate(plan *model.AccessPlan, ctx context.Context) error {
 	}
 	// 与单用户方案保存共用一把进程内锁：停用 / 启用插不进「选档校验 → 写绑定」中间，
 	// 否则会把刚停用的档写进授权。锁序规则见 userPlanWriteMu。
-	userPlanWriteMu.Lock()
-	defer userPlanWriteMu.Unlock()
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	var existing model.AccessPlan
 	if err := db.GetDB().WithContext(ctx).First(&existing, plan.ID).Error; err != nil {
 		return err
@@ -148,9 +168,27 @@ func AccessPlanDelete(id int, ctx context.Context) error {
 	// 方案 PATCH 不可能在这段中间给同一个档补一条新绑定（否则会留下指向已删档的行）。
 	// 回归：TestAccessPlanDeleteVsPlanPatchOrders（停在扫 users 的那条 UPDATE 上，
 	// 用 TryLock 证明锁仍被删除方持有，并断言终态无悬空绑定）。
-	userPlanWriteMu.Lock()
-	defer userPlanWriteMu.Unlock()
+	lockPlanWrite()
+	defer unlockPlanWrite()
+	var affectedChannels []int
 	tx := db.GetDB().WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return tx.Error
+	}
+	if _, err := lockAccessPlanRowTx(tx, id); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		tx.Rollback()
+		return err
+	}
+	if err := tx.Model(&model.AccessPlanChannel{}).Where("plan_id = ?", id).Pluck("channel_id", &affectedChannels).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	if len(affectedChannels) > 0 {
+		if _, err := lockChannelsByIDTx(tx, affectedChannels); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
 	if err := tx.Where("access_plan_id = ?", id).Delete(&model.UserAccessPlan{}).Error; err != nil {
 		tx.Rollback()
 		return err
@@ -174,8 +212,19 @@ func AccessPlanDelete(id int, ctx context.Context) error {
 		tx.Rollback()
 		return err
 	}
+	if len(affectedChannels) > 0 {
+		if _, err := bumpChannelRevisionsTx(tx, affectedChannels); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
 	if err := tx.Commit().Error; err != nil {
 		return err
+	}
+	for _, channelID := range sortedDistinctChannelPlanIDs(affectedChannels) {
+		if err := channelRefreshCacheByID(channelID, ctx); err != nil {
+			markChannelSyncPending(channelID, err)
+		}
 	}
 	if err := accessPlanEnsureDefault(ctx); err != nil {
 		return err

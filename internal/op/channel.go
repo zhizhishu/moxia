@@ -29,6 +29,10 @@ var channelKeyCacheNeedUpdateLock sync.Mutex
 var ErrChannelQueueSettings = errors.New("channel queue settings are invalid")
 
 func ChannelList(ctx context.Context) ([]model.Channel, error) {
+	// Hold the read barrier so the channel snapshot revision and the membership
+	// rows come from the same committed writer state (no old members + new rev).
+	channelAccessPlanReadMu.RLock()
+	defer channelAccessPlanReadMu.RUnlock()
 	// 方案成员关系一次读完再逐个挂上：按渠道各查一次会让列表页多出 N 次查询。
 	// 读失败直接回错：列表页宁愿报错，也不能把「有成员」静默显示成「没有成员」。
 	// 成员表不存在的库（渠道单表测试库）拿到的是空 map，见 channelAccessPlanMembershipsQ。
@@ -262,7 +266,65 @@ func ChannelEnabledWithRevision(id int, enabled bool, expected *int, ctx context
 	return channel, nil
 }
 
+// ChannelEnabledIfObservedKey flips enabled only when the observed key is still
+// the live credential identity of this channel, checked both in the cache and
+// inside the transaction against the locked channel row. It returns applied=false
+// (and nil error) for a stale observation so a late old-generation request cannot
+// disable a channel after an administrator rotated or replaced its key.
+func ChannelEnabledIfObservedKey(id int, enabled bool, observed model.ChannelKey, ctx context.Context) (bool, error) {
+	if id <= 0 || observed.ID <= 0 || observed.ChannelID != id {
+		return false, nil
+	}
+	if !ChannelKeyObservationCurrent(observed) {
+		return false, nil
+	}
+	applied := false
+	err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		current, err := lockChannelTx(tx, id)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("channel not found")
+			}
+			return err
+		}
+		matched := false
+		for _, live := range current.Keys {
+			if sameChannelKeyIdentity(live, observed) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return nil
+		}
+		res := tx.Model(&model.Channel{}).
+			Where("id = ? AND config_revision = ?", id, current.ConfigRevision).
+			Updates(map[string]any{"enabled": enabled, "config_revision": current.ConfigRevision + 1})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return ErrChannelRevisionConflict
+		}
+		applied = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	if !applied {
+		return false, nil
+	}
+	if err := channelRefreshCacheByID(id, ctx); err != nil {
+		markChannelSyncPending(id, err)
+	}
+	_ = runChannelPostCommitSync(ctx, id, false)
+	return true, nil
+}
+
 func ChannelDel(id int, ctx context.Context) error {
+	channelAccessPlanReadMu.Lock()
+	defer channelAccessPlanReadMu.Unlock()
 	if _, ok := channelCache.Get(id); !ok {
 		return fmt.Errorf("channel not found")
 	}
@@ -307,8 +369,11 @@ func ChannelDel(id int, ctx context.Context) error {
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
-	// 删除缓存
+	// 删除缓存并打删除墓碑：与刷新共用 channelCachePublishMu，先递增墓碑
+	// 再移除缓存，使删除前已发出 SELECT 的迟到刷新无法把旧行重新发布回来。
 	channelCachePublishMu.Lock()
+	channelCacheDeleteSeq++
+	channelCacheDeleteTombstones[id] = channelCacheDeleteSeq
 	channelCache.Update(id, func(current model.Channel, exists bool) (model.Channel, bool) {
 		if exists {
 			for _, k := range current.Keys {
@@ -346,6 +411,8 @@ func ChannelLLMList(ctx context.Context) ([]model.LLMChannel, error) {
 }
 
 func ChannelGet(id int, ctx context.Context) (*model.Channel, error) {
+	channelAccessPlanReadMu.RLock()
+	defer channelAccessPlanReadMu.RUnlock()
 	channel, ok := channelCache.Get(id)
 	if !ok {
 		return nil, fmt.Errorf("channel not found")

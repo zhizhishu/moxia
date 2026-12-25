@@ -31,35 +31,28 @@ import { mappingPatch, readMappingFields } from './form/model-mapping';
 import { buildChannelCloakPayload, normalizeCloakFastMode } from './form/helpers';
 import { captureKeyEditBase, keyEditBaseChanged, keyEditRows, keyEditPatch } from './key-edit-snapshot';
 
-export function CardContent({ channel, stats }: { channel: Channel; stats: StatsMetricsFormatted }) {
-    const { setIsOpen } = useMorphingDialog();
-    const updateChannel = useUpdateChannel();
-    const deleteChannel = useDeleteChannel();
-    const [isEditing, setIsEditing] = useState(false);
-    const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
-    // Pin the revision when editing opens; background polling must not move the
-    // base revision under the operator's draft.
-    const [revisionAtEdit, setRevisionAtEdit] = useState(channel.config_revision ?? 0);
-    const [revisionConflict, setRevisionConflict] = useState<string | null>(null);
-    const cloakSnapshot = {
+function channelCloakSnapshot(channel: Channel) {
+    return {
         cloak_mode: channel.cloak?.mode || 'auto',
         cloak_profile_id: channel.cloak?.profile_id ?? 0,
         cloak_shape: channel.cloak?.shape ?? '',
         cloak_fast_mode: normalizeCloakFastMode(channel.cloak?.fast_mode),
     };
-    const mappingSnapshot = readMappingFields(channel);
-    const mappingBase = useRef(mappingSnapshot);
-    const keyBase = useRef(captureKeyEditBase(channel));
-    const [keyConflictSeen, setKeyConflictSeen] = useState(false);
-    const keyConflict = keyConflictSeen || (isEditing && keyEditBaseChanged(keyBase.current, channel));
-    const [formData, setFormData] = useState<ChannelFormData>({
+}
+
+// Build a COMPLETE edit baseline from the current channel snapshot. Reopening
+// after a 409 must reset every field (not merge a few fields onto the old
+// draft), otherwise the new revision gets pinned to stale form data and the
+// next save silently overwrites another administrator's changes.
+function channelEditFormData(channel: Channel, keyBase: ReturnType<typeof captureKeyEditBase>): ChannelFormData {
+    const mapping = readMappingFields(channel);
+    return {
         name: channel.name,
         type: channel.type,
         priority: channel.priority ?? 0,
         max_concurrent: channel.max_concurrent ?? 0,
         rpm_limit: channel.rpm_limit ?? 0,
         tpm_limit: channel.tpm_limit ?? 0,
-        // 编辑初值必须带上排队旋钮，否则一打开编辑就把它们当 0（保存时被当成「改成了 0」）。
         queue_size: channel.queue_size ?? 0,
         queue_timeout_ms: channel.queue_timeout_ms ?? 0,
         race_mode: channel.race_mode ?? false,
@@ -74,10 +67,10 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         enabled: channel.enabled,
         base_urls: channel.base_urls?.length ? channel.base_urls : [{ url: '', delay: 0 }],
         custom_header: channel.custom_header ?? [],
-        ...cloakSnapshot,
+        ...channelCloakSnapshot(channel),
         channel_proxy: channel.channel_proxy ?? '',
         param_override: channel.param_override ?? '',
-        keys: keyEditRows(keyBase.current),
+        keys: keyEditRows(keyBase),
         model: channel.model,
         custom_model: channel.custom_model,
         discovered_models: channel.discovered_models ?? [],
@@ -91,8 +84,28 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         openai_models_path: channel.openai_models_path ?? '',
         openai_embeddings_path: channel.openai_embeddings_path ?? '',
         openai_images_path: channel.openai_images_path ?? '',
-        ...mappingSnapshot, access_plan_ids: normalizePlanIds(channel.access_plan_ids),
-    });
+        ...mapping,
+        access_plan_ids: normalizePlanIds(channel.access_plan_ids),
+    };
+}
+
+export function CardContent({ channel, stats }: { channel: Channel; stats: StatsMetricsFormatted }) {
+    const { setIsOpen } = useMorphingDialog();
+    const updateChannel = useUpdateChannel();
+    const deleteChannel = useDeleteChannel();
+    const [isEditing, setIsEditing] = useState(false);
+    const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+    // Pin the revision when editing opens; background polling must not move the
+    // base revision under the operator's draft.
+    const [revisionAtEdit, setRevisionAtEdit] = useState(channel.config_revision ?? 0);
+    const [revisionConflict, setRevisionConflict] = useState<string | null>(null);
+    const cloakSnapshot = channelCloakSnapshot(channel);
+    const mappingSnapshot = readMappingFields(channel);
+    const mappingBase = useRef(mappingSnapshot);
+    const keyBase = useRef(captureKeyEditBase(channel));
+    const [keyConflictSeen, setKeyConflictSeen] = useState(false);
+    const keyConflict = keyConflictSeen || (isEditing && keyEditBaseChanged(keyBase.current, channel));
+    const [formData, setFormData] = useState<ChannelFormData>(() => channelEditFormData(channel, keyBase.current));
     const t = useTranslations('channel.detail');
     const conflictT = useTranslations('modelAudit.wave1.match');
     const isMobile = useIsMobile();
@@ -393,20 +406,15 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                     setIsConfirmingDelete(false);
                                     return;
                                 }
-                                // 进入编辑时重新取快照；编辑期间的轮询不能让旧映射变成待提交的改动。
+                                // 进入编辑时用当前渠道快照重建完整基线（取消后重开同样走这里）：
+                                // 新 revision 只能配新基线，不能钉在旧草稿上。
                                 mappingBase.current = mappingSnapshot;
                                 const snapshot = captureKeyEditBase(channel);
                                 keyBase.current = snapshot;
                                 setKeyConflictSeen(false);
                                 setRevisionAtEdit(channel.config_revision ?? 0);
                                 setRevisionConflict(null);
-                                setFormData((prev) => ({
-                                    ...prev, ...channelProtectionFields(channel), ...mappingSnapshot, ...cloakSnapshot,
-                                    keys: keyEditRows(snapshot),
-                                    probe_enabled: channel.probe_enabled ?? false, probe_daily_cap: channel.probe_daily_cap ?? 0,
-                                    probe_max_failures: channel.probe_max_failures ?? 0, probe_model: channel.probe_model ?? '',
-                                    access_plan_ids: normalizePlanIds(channel.access_plan_ids),
-                                }));
+                                setFormData(channelEditFormData(channel, snapshot));
                                 setIsEditing(true);
                             }}
                             variant={isConfirmingDelete ? 'secondary' : 'default'}

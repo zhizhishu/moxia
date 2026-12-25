@@ -195,12 +195,23 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 		} else {
 			res.RowsAffected["users"] = n
 		}
-		if n, err := createBackupSwitches(tx, dump.Version, prepareImportedChannels(dump.Channels), func(v model.Channel) (int, bool) { return v.ID, v.Enabled }); err != nil {
+		preExistingChannels, err := existingChannelIDsForImport(tx, dump)
+		if err != nil {
+			return err
+		}
+		if n, err := createBackupSwitches(tx, dump.Version, dump.Channels, func(v model.Channel) (int, bool) { return v.ID, v.Enabled }, prepareImportedChannel); err != nil {
 			return fmt.Errorf("import channels: %w", err)
 		} else {
 			res.RowsAffected["channels"] = n
 		}
-		if n, err := createBackupSwitches(tx, dump.Version, dump.ChannelKeys, func(v model.ChannelKey) (int, bool) { return v.ID, v.Enabled }); err != nil {
+		if n, err := createBackupSwitches(tx, dump.Version, dump.ChannelKeys, func(v model.ChannelKey) (int, bool) { return v.ID, v.Enabled }, func(key *model.ChannelKey) error {
+			generation, err := localChannelGenerationForImport(tx, key.ChannelID)
+			if err != nil {
+				return err
+			}
+			key.CredentialGeneration = generation
+			return nil
+		}); err != nil {
 			return fmt.Errorf("import channel_keys: %w", err)
 		} else {
 			res.RowsAffected["channel_keys"] = n
@@ -210,7 +221,7 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 		} else {
 			res.RowsAffected["llm_infos"] = n
 		}
-		if n, err := createBackupSwitches(tx, dump.Version, dump.APIKeys, func(v model.APIKey) (int, bool) { return v.ID, v.Enabled }); err != nil {
+		if n, err := createBackupSwitches(tx, dump.Version, dump.APIKeys, func(v model.APIKey) (int, bool) { return v.ID, v.Enabled }, nil); err != nil {
 			return fmt.Errorf("import api_keys: %w", err)
 		} else {
 			res.RowsAffected["api_keys"] = n
@@ -226,7 +237,7 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 			res.RowsAffected["settings"] = n
 		}
 		// 方案段必须排在 users / api_keys 之后：绑定与主档列都指向上面刚写的行。
-		if err := importAccessPlanTables(tx, dump, res); err != nil {
+		if err := importAccessPlanTables(tx, dump, res, preExistingChannels); err != nil {
 			return err
 		}
 
@@ -286,21 +297,75 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 	if err := accessPlanRefreshCache(ctx); err != nil {
 		return res, &ImportCacheRefreshError{Err: err}
 	}
+	// Channel rows/keys and the access-plan graph imported in this transaction
+	// carry reissued local revisions/generations; republish the channel cache so
+	// direct DBImportIncremental callers see the same committed versions.
+	if err := channelRefreshCache(ctx); err != nil {
+		return res, &ImportCacheRefreshError{Err: err}
+	}
 	return res, nil
 }
 
-func prepareImportedChannels(rows []model.Channel) []model.Channel {
-	if len(rows) == 0 {
-		return rows
+// existingChannelIDsForImport records which channel ids were already local
+// before this import transaction inserted any rows. Access-plan import only
+// bumps revisions for these existing channels; freshly imported channels keep
+// the fresh local 1/1 version issued by prepareImportedChannel.
+func existingChannelIDsForImport(tx *gorm.DB, dump *model.DBDump) (map[int]struct{}, error) {
+	out := make(map[int]struct{})
+	if tx == nil || !tx.Migrator().HasTable(&model.Channel{}) {
+		return out, nil
 	}
-	prepared := make([]model.Channel, len(rows))
-	copy(prepared, rows)
-	for i := range prepared {
-		// 与迁移 035 同一份纯函数：只改我们自己生成并标记的提示词块，
-		// 其它正文一个字不动。复制一份再改，不回写调用方的 dump。
-		prepared[i].SystemPromptOverride = model.RewriteBrandPromptMarker(prepared[i].SystemPromptOverride)
+	seen := make(map[int]struct{})
+	ids := make([]int, 0)
+	add := func(id int) {
+		if id <= 0 {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
 	}
-	return prepared
+	for _, row := range dump.Channels {
+		add(row.ID)
+	}
+	for _, row := range dump.ChannelKeys {
+		add(row.ChannelID)
+	}
+	for _, row := range dump.AccessPlanChannels {
+		add(row.ChannelID)
+	}
+	for _, row := range dump.AccessRouteTargets {
+		add(row.ChannelID)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	found := make([]int, 0, len(ids))
+	if err := tx.Model(&model.Channel{}).Where("id IN ?", ids).Pluck("id", &found).Error; err != nil {
+		return nil, fmt.Errorf("load existing imported channel ids: %w", err)
+	}
+	for _, id := range found {
+		out[id] = struct{}{}
+	}
+	return out, nil
+}
+
+// prepareImportedChannel sanitizes one imported channel row before insertion:
+// brand prompt markers converge and local versions are reissued (external
+// config_revision / credential_generation are never trusted).
+func prepareImportedChannel(channel *model.Channel) error {
+	if channel == nil {
+		return nil
+	}
+	channel.SystemPromptOverride = model.RewriteBrandPromptMarker(channel.SystemPromptOverride)
+	channel.ConfigRevision = 1
+	channel.CredentialGeneration = 1
+	for i := range channel.Keys {
+		channel.Keys[i].CredentialGeneration = 1
+	}
+	return nil
 }
 
 func createDoNothing[T any](tx *gorm.DB, rows []T) (int64, error) {

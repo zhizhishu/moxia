@@ -8,6 +8,8 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func AccessRouteProfileList(ctx context.Context) ([]model.AccessRouteProfile, error) {
@@ -22,6 +24,8 @@ func AccessRouteProfileList(ctx context.Context) ([]model.AccessRouteProfile, er
 }
 
 func AccessRouteProfileCreate(profile *model.AccessRouteProfile, ctx context.Context) error {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	profile.Name = strings.TrimSpace(profile.Name)
 	if profile.Name == "" {
 		return fmt.Errorf("route profile name is required")
@@ -33,6 +37,8 @@ func AccessRouteProfileCreate(profile *model.AccessRouteProfile, ctx context.Con
 }
 
 func AccessRouteProfileUpdate(profile *model.AccessRouteProfile, ctx context.Context) error {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	if profile.ID <= 0 {
 		return fmt.Errorf("invalid route profile id")
 	}
@@ -47,6 +53,8 @@ func AccessRouteProfileUpdate(profile *model.AccessRouteProfile, ctx context.Con
 }
 
 func AccessRouteProfileDelete(id int, ctx context.Context) error {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	tx := db.GetDB().WithContext(ctx).Begin()
 	var ruleIDs []int
 	if err := tx.Model(&model.AccessRouteRule{}).Where("route_profile_id = ?", id).Pluck("id", &ruleIDs).Error; err != nil {
@@ -74,6 +82,8 @@ func AccessRouteProfileDelete(id int, ctx context.Context) error {
 }
 
 func AccessRouteRuleCreate(rule *model.AccessRouteRule, ctx context.Context) error {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	normalizeAccessRouteRule(rule)
 	if err := validateAccessRouteRule(rule); err != nil {
 		return err
@@ -85,6 +95,8 @@ func AccessRouteRuleCreate(rule *model.AccessRouteRule, ctx context.Context) err
 }
 
 func AccessRouteRuleUpdate(rule *model.AccessRouteRule, ctx context.Context) error {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	if rule.ID <= 0 {
 		return fmt.Errorf("invalid route rule id")
 	}
@@ -105,6 +117,8 @@ func AccessRouteRuleUpdate(rule *model.AccessRouteRule, ctx context.Context) err
 }
 
 func AccessRouteRuleDelete(id int, ctx context.Context) error {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	tx := db.GetDB().WithContext(ctx).Begin()
 	if err := tx.Where("route_rule_id = ?", id).Delete(&model.AccessRouteTarget{}).Error; err != nil {
 		tx.Rollback()
@@ -121,13 +135,43 @@ func AccessRouteRuleDelete(id int, ctx context.Context) error {
 }
 
 func AccessRouteTargetCreate(target *model.AccessRouteTarget, ctx context.Context) error {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	normalizeAccessRouteTarget(target)
 	if err := validateAccessRouteTarget(target); err != nil {
 		return err
 	}
 	wantDisabled := !target.Enabled
 	tx := db.GetDB().WithContext(ctx).Begin()
-	if err := tx.Error; err != nil {
+	if tx.Error != nil {
+		return tx.Error
+	}
+	var rule model.AccessRouteRule
+	if err := tx.Select("id", "route_profile_id").First(&rule, target.RouteRuleID).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	var planIDs []int
+	if err := tx.Model(&model.AccessPlan{}).Where("route_profile_id = ?", rule.RouteProfileID).Pluck("id", &planIDs).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := lockAccessPlanRowsTx(tx, planIDs); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := lockAccessRouteProfileRowTx(tx, rule.RouteProfileID); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if _, err := lockChannelsByIDTx(tx, []int{target.ChannelID}); err != nil {
+		tx.Rollback()
+		return err
+	}
+	// Re-read the rule after taking the shared profile/plan locks; a concurrent
+	// route-table replacement may have recreated/deleted it while we waited.
+	if err := tx.Select("id", "route_profile_id").First(&rule, target.RouteRuleID).Error; err != nil {
+		tx.Rollback()
 		return err
 	}
 	if err := tx.Create(target).Error; err != nil {
@@ -147,13 +191,66 @@ func AccessRouteTargetCreate(target *model.AccessRouteTarget, ctx context.Contex
 			return err
 		}
 	}
+	if _, err := bumpChannelRevisionsTx(tx, []int{target.ChannelID}); err != nil {
+		tx.Rollback()
+		return err
+	}
 	if err := tx.Commit().Error; err != nil {
 		return err
+	}
+	if err := channelRefreshCacheByID(target.ChannelID, ctx); err != nil {
+		markChannelSyncPending(target.ChannelID, err)
 	}
 	return accessPlanRefreshCache(ctx)
 }
 
+func lockRouteTargetsWriteScopeTx(tx *gorm.DB, routeRuleIDs []int, channelIDs []int) error {
+	uniqueRules := make([]int, 0, len(routeRuleIDs))
+	seenRules := make(map[int]struct{}, len(routeRuleIDs))
+	for _, id := range routeRuleIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seenRules[id]; ok {
+			continue
+		}
+		seenRules[id] = struct{}{}
+		uniqueRules = append(uniqueRules, id)
+	}
+	profileIDs := make([]int, 0, len(uniqueRules))
+	if len(uniqueRules) > 0 {
+		var rules []model.AccessRouteRule
+		if err := tx.Select("id", "route_profile_id").Where("id IN ?", uniqueRules).Find(&rules).Error; err != nil {
+			return err
+		}
+		for _, rule := range rules {
+			if rule.RouteProfileID > 0 {
+				profileIDs = append(profileIDs, rule.RouteProfileID)
+			}
+		}
+	}
+	profileIDs = sortedDistinctChannelPlanIDs(profileIDs)
+	planIDs := make([]int, 0)
+	if len(profileIDs) > 0 {
+		if err := tx.Model(&model.AccessPlan{}).Where("route_profile_id IN ?", profileIDs).Pluck("id", &planIDs).Error; err != nil {
+			return err
+		}
+	}
+	if err := lockAccessPlanRowsTx(tx, planIDs); err != nil {
+		return err
+	}
+	for _, profileID := range profileIDs {
+		if err := lockAccessRouteProfileRowTx(tx, profileID); err != nil {
+			return err
+		}
+	}
+	_, err := lockChannelsByIDTx(tx, channelIDs)
+	return err
+}
+
 func AccessRouteTargetUpdate(target *model.AccessRouteTarget, ctx context.Context) error {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	if target.ID <= 0 {
 		return fmt.Errorf("invalid route target id")
 	}
@@ -161,15 +258,86 @@ func AccessRouteTargetUpdate(target *model.AccessRouteTarget, ctx context.Contex
 	if err := validateAccessRouteTarget(target); err != nil {
 		return err
 	}
-	if err := db.GetDB().WithContext(ctx).Save(target).Error; err != nil {
+	var affected []int
+	if err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		var snapshot model.AccessRouteTarget
+		loadErr := tx.Select("id", "route_rule_id", "channel_id").First(&snapshot, target.ID).Error
+		if loadErr != nil && loadErr != gorm.ErrRecordNotFound {
+			return loadErr
+		}
+		ruleIDs := []int{target.RouteRuleID}
+		if loadErr == nil {
+			ruleIDs = append(ruleIDs, snapshot.RouteRuleID)
+			if snapshot.ChannelID > 0 {
+				affected = append(affected, snapshot.ChannelID)
+			}
+		}
+		if target.ChannelID > 0 {
+			affected = append(affected, target.ChannelID)
+		}
+		affected = sortedDistinctChannelPlanIDs(affected)
+		if err := lockRouteTargetsWriteScopeTx(tx, ruleIDs, affected); err != nil {
+			return err
+		}
+		if err := tx.Save(target).Error; err != nil {
+			return err
+		}
+		_, err := bumpChannelRevisionsTx(tx, affected)
 		return err
+	}); err != nil {
+		return err
+	}
+	for _, id := range affected {
+		if err := channelRefreshCacheByID(id, ctx); err != nil {
+			markChannelSyncPending(id, err)
+		}
 	}
 	return accessPlanRefreshCache(ctx)
 }
 
 func AccessRouteTargetDelete(id int, ctx context.Context) error {
-	if err := db.GetDB().WithContext(ctx).Delete(&model.AccessRouteTarget{}, id).Error; err != nil {
+	lockPlanWrite()
+	defer unlockPlanWrite()
+	var affected []int
+	if err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		var snapshot model.AccessRouteTarget
+		loadErr := tx.Select("id", "route_rule_id", "channel_id").First(&snapshot, id).Error
+		if loadErr != nil {
+			if loadErr == gorm.ErrRecordNotFound {
+				return nil
+			}
+			return loadErr
+		}
+		if snapshot.ChannelID > 0 {
+			affected = []int{snapshot.ChannelID}
+		}
+		if err := lockRouteTargetsWriteScopeTx(tx, []int{snapshot.RouteRuleID}, affected); err != nil {
+			return err
+		}
+		// Re-check existence under the shared write scope before deleting.
+		var current model.AccessRouteTarget
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				affected = nil
+				return nil
+			}
+			return err
+		}
+		if current.ChannelID > 0 && (len(affected) == 0 || affected[0] != current.ChannelID) {
+			affected = sortedDistinctChannelPlanIDs(append(affected, current.ChannelID))
+		}
+		if err := tx.Delete(&model.AccessRouteTarget{}, id).Error; err != nil {
+			return err
+		}
+		_, err := bumpChannelRevisionsTx(tx, affected)
 		return err
+	}); err != nil {
+		return err
+	}
+	for _, channelID := range affected {
+		if err := channelRefreshCacheByID(channelID, ctx); err != nil {
+			markChannelSyncPending(channelID, err)
+		}
 	}
 	return accessPlanRefreshCache(ctx)
 }

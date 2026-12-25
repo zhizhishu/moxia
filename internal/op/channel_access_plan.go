@@ -211,6 +211,8 @@ func ChannelUpdateAccessPlans(channelID int, planIDs []int, ctx context.Context)
 }
 
 func channelUpdateAccessPlansWithRevision(channelID int, planIDs []int, ctx context.Context, bumpRevision bool) ([]int, error) {
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	if channelID <= 0 {
 		return nil, fmt.Errorf("%w: channel id %d", ErrInvalidChannelAccessPlans, channelID)
 	}

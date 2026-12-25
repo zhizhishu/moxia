@@ -9,6 +9,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // 方案成员 = 一条显式的 (plan_id, channel_id) 关系（表 access_plan_channels，唯一键就是这两列）。
@@ -21,6 +22,39 @@ import (
 // 存量目标行（升级前自动补出来的）不因为「不是成员」被删：它们没有可靠来源，删掉等于替管理员
 // 改存量路由；渠道停用/删除/不再服务该模型时，同步仍按原口径把它们清掉。非成员的渠道要进某个
 // 档，只能由管理员显式勾选成员（本文件的写入口）。
+
+// lockAccessPlanRowTx locks the plan row inside tx and returns its current
+// committed state. Plan-side writes always re-read under this row lock instead
+// of trusting a pre-lock snapshot (PostgreSQL concurrent writers).
+func lockAccessPlanRowTx(tx *gorm.DB, planID int) (model.AccessPlan, error) {
+	var plan model.AccessPlan
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&plan, planID).Error
+	return plan, err
+}
+
+func lockAccessRouteProfileRowTx(tx *gorm.DB, profileID int) error {
+	if profileID <= 0 || !tx.Migrator().HasTable(&model.AccessRouteProfile{}) {
+		return nil
+	}
+	var profile model.AccessRouteProfile
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id").
+		Where("id = ?", profileID).
+		Take(&profile).Error
+}
+
+func lockAccessPlanRowsTx(tx *gorm.DB, planIDs []int) error {
+	ids := sortedDistinctChannelPlanIDs(planIDs)
+	if len(ids) == 0 || !tx.Migrator().HasTable(&model.AccessPlan{}) {
+		return nil
+	}
+	var rows []model.AccessPlan
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id").
+		Where("id IN ?", ids).
+		Order("id ASC").
+		Find(&rows).Error
+}
 
 // accessPlanMemberChannelIDsByPlan 一次读出全部方案的成员渠道：plan ID → 成员渠道 ID 集合。
 func accessPlanMemberChannelIDsByPlan(q *gorm.DB) (map[int]map[int]bool, error) {
@@ -146,29 +180,39 @@ func AccessPlanMemberChannelsSet(planID int, channelIDs []int, ctx context.Conte
 	if planID <= 0 {
 		return fmt.Errorf("invalid access plan id")
 	}
-	var plan model.AccessPlan
-	if err := db.GetDB().WithContext(ctx).Select("id").First(&plan, planID).Error; err != nil {
+	want, err := normalizeAccessPlanMemberChannelIDs(channelIDs)
+	if err != nil {
 		return err
 	}
+	lockPlanWrite()
+	defer unlockPlanWrite()
 	var affected []int
 	if err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		if _, err := lockAccessPlanRowTx(tx, planID); err != nil {
+			return err
+		}
 		prev, err := accessPlanMemberChannelIDsTx(tx, planID)
 		if err != nil {
 			return err
-		}
-		want := make([]int, 0, len(channelIDs))
-		seen := make(map[int]bool, len(channelIDs))
-		for _, id := range channelIDs {
-			if id <= 0 || seen[id] {
-				continue
-			}
-			seen[id] = true
-			want = append(want, id)
 		}
 		for id := range prev {
 			affected = append(affected, id)
 		}
 		affected = append(affected, want...)
+		affected = sortedDistinctChannelPlanIDs(affected)
+		if _, err := lockChannelsByIDTx(tx, affected); err != nil {
+			return err
+		}
+		// Re-read memberships after locking the channel rows so a membership
+		// added while we were waiting is included in the replacement's bump set.
+		prevAfter, err := accessPlanMemberChannelIDsTx(tx, planID)
+		if err != nil {
+			return err
+		}
+		for id := range prevAfter {
+			affected = append(affected, id)
+		}
+		affected = sortedDistinctChannelPlanIDs(affected)
 		if _, err := lockChannelsByIDTx(tx, affected); err != nil {
 			return err
 		}
@@ -180,8 +224,10 @@ func AccessPlanMemberChannelsSet(planID int, channelIDs []int, ctx context.Conte
 	}); err != nil {
 		return err
 	}
-	for _, id := range affected {
-		_ = channelRefreshCacheByID(id, ctx)
+	for _, id := range sortedDistinctChannelPlanIDs(affected) {
+		if err := channelRefreshCacheByID(id, ctx); err != nil {
+			markChannelSyncPending(id, err)
+		}
 	}
 	return nil
 }
@@ -206,17 +252,23 @@ func AccessPlanUpdateMemberChannels(planID int, channelIDs []int, ctx context.Co
 	if err != nil {
 		return nil, err
 	}
-	q := db.GetDB().WithContext(ctx)
-	var plan model.AccessPlan
-	if err := q.First(&plan, planID).Error; err != nil {
-		return nil, err
-	}
-	if err := accessPlanEnsureMemberChannelsExist(q, want); err != nil {
-		return nil, err
-	}
+	lockPlanWrite()
+	defer unlockPlanWrite()
 
 	var affected []int
+	var lockedPlan model.AccessPlan
 	if err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		plan, err := lockAccessPlanRowTx(tx, planID)
+		if err != nil {
+			return err
+		}
+		lockedPlan = plan
+		if err := lockAccessRouteProfileRowTx(tx, plan.RouteProfileID); err != nil {
+			return err
+		}
+		if err := accessPlanEnsureMemberChannelsExist(tx, want); err != nil {
+			return err
+		}
 		prevMembers, err := accessPlanMemberChannelIDsTx(tx, plan.ID)
 		if err != nil {
 			return err
@@ -232,6 +284,27 @@ func AccessPlanUpdateMemberChannels(planID int, channelIDs []int, ctx context.Co
 			affected = append(affected, id)
 		}
 		affected = append(affected, want...)
+		affected = sortedDistinctChannelPlanIDs(affected)
+		if _, err := lockChannelsByIDTx(tx, affected); err != nil {
+			return err
+		}
+		// Re-read after locking channels/profile so concurrent membership/target
+		// additions are not silently dropped by the whole-table replacement.
+		prevMembers, err = accessPlanMemberChannelIDsTx(tx, plan.ID)
+		if err != nil {
+			return err
+		}
+		prevTargetChs, err = accessPlanProfileTargetChannelIDsTx(tx, plan.RouteProfileID)
+		if err != nil {
+			return err
+		}
+		for id := range prevMembers {
+			affected = append(affected, id)
+		}
+		for id := range prevTargetChs {
+			affected = append(affected, id)
+		}
+		affected = sortedDistinctChannelPlanIDs(affected)
 		if _, err := lockChannelsByIDTx(tx, affected); err != nil {
 			return err
 		}
@@ -246,22 +319,24 @@ func AccessPlanUpdateMemberChannels(planID int, channelIDs []int, ctx context.Co
 	}); err != nil {
 		return nil, err
 	}
-	for _, id := range affected {
-		_ = channelRefreshCacheByID(id, ctx)
+	for _, id := range sortedDistinctChannelPlanIDs(affected) {
+		if err := channelRefreshCacheByID(id, ctx); err != nil {
+			markChannelSyncPending(id, err)
+		}
 	}
 	if err := accessPlanRefreshCache(ctx); err != nil {
 		return nil, err
 	}
 	if err := AccessPlanSyncEnabledChannels(ctx); err != nil {
-		for _, id := range affected {
+		for _, id := range sortedDistinctChannelPlanIDs(affected) {
 			markChannelSyncPending(id, err)
 		}
 	} else {
-		for _, id := range affected {
+		for _, id := range sortedDistinctChannelPlanIDs(affected) {
 			clearChannelSyncPending(id)
 		}
 	}
-	latest, err := accessPlanGetCached(plan.ID, ctx)
+	latest, err := accessPlanGetCached(lockedPlan.ID, ctx)
 	if err != nil {
 		return nil, err
 	}
