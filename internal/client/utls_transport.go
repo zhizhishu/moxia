@@ -256,7 +256,13 @@ func toFHTTPRequest(req *http.Request) (*fhttp.Request, error) {
 	// no override the historical path rule applies unchanged.
 	face := tlsFaceFromContext(req.Context())
 	h[fhttp.PHeaderOrderKey] = h2PseudoHeaderOrderForFace(req.URL.Path, face)
-	if order := canonicalHeaderOrderForFace(req.URL.Path, face); order != nil {
+	if custom, ok := clientHeaderOrderFromContext(req.Context()); ok {
+		order := make([]string, 0, len(custom))
+		for _, name := range custom {
+			order = append(order, strings.ToLower(name))
+		}
+		h[fhttp.HeaderOrderKey] = order
+	} else if order := canonicalHeaderOrderForFace(req.URL.Path, face); order != nil {
 		h[fhttp.HeaderOrderKey] = order
 	}
 	freq.Header = h

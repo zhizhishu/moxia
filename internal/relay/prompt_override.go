@@ -45,7 +45,11 @@ func applyPromptRulesForAudience(req *transformerModel.InternalLLMRequest, rules
 	if req == nil {
 		return promptOverrideSnapshot{}
 	}
+	req.PromptOverridesApplied = false
 	snap := prompt.Apply(req, prompt.Evaluate(rules, scope))
+	if len(snap.Sources) > 0 {
+		req.PromptOverridesApplied = true
+	}
 	return promptOverrideSnapshot{Mode: snap.Mode, Sources: snap.Sources}
 }
 

@@ -17,6 +17,10 @@ func projectNativeResponsesEventData(data, alias string) (string, bool, error) {
 }
 
 func projectNativeResponsesEventDataFrozen(data, alias string, frozen *clientEnvelope) (string, bool, error) {
+	return projectNativeResponsesEventDataFrozenKeep(data, alias, frozen, false)
+}
+
+func projectNativeResponsesEventDataFrozenKeep(data, alias string, frozen *clientEnvelope, keepIdentity bool) (string, bool, error) {
 	raw := []byte(data)
 	start := 0
 	for start < len(raw) && isJSONSpace(raw[start]) {
@@ -29,7 +33,7 @@ func projectNativeResponsesEventDataFrozen(data, alias string, frozen *clientEnv
 	if err != nil {
 		return "", false, err
 	}
-	projected, changed, err := projectJSONObject(raw[start:end], alias, frozen, false)
+	projected, changed, err := projectJSONObject(raw[start:end], alias, frozen, false, keepIdentity)
 	if err != nil {
 		return "", false, err
 	}
@@ -93,7 +97,7 @@ type nativeJSONField struct {
 	key        string
 }
 
-func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inResponse bool) ([]byte, bool, error) {
+func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inResponse bool, keepIdentity bool) ([]byte, bool, error) {
 	fields, err := parseNativeJSONObject(raw)
 	if err != nil {
 		return nil, false, err
@@ -119,8 +123,10 @@ func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inRespo
 				newValue = encoded
 			}
 		case "service_tier", "system_fingerprint":
-			removed, changed = true, true
-			continue
+			if !keepIdentity {
+				removed, changed = true, true
+				continue
+			}
 		case "id":
 			seenID = true
 			if inResponse && frozen != nil && frozen.ID != "" && !jsonStringEquals(raw[field.valueStart:field.valueEnd], frozen.ID) {
@@ -138,7 +144,7 @@ func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inRespo
 		case "response":
 			value := raw[field.valueStart:field.valueEnd]
 			if len(value) > 0 && value[0] == '{' {
-				nested, nestedChanged, err := projectJSONObject(value, alias, frozen, true)
+				nested, nestedChanged, err := projectJSONObject(value, alias, frozen, true, keepIdentity)
 				if err != nil {
 					return nil, false, err
 				}

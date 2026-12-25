@@ -81,8 +81,20 @@ func rawProtocolAttemptWithGate(
 	var bodyReader io.Reader
 	var contentType string
 	var outBoundary string
+	rawCompact := rawCompactPassthroughActive(options, channel)
 
-	if isMultipart {
+	if rawCompact {
+		src, rerr := bc.NewReader()
+		if rerr != nil {
+			return 0, false, nil, "", "", fmt.Errorf("failed to read raw request body: %w", rerr)
+		}
+		raw, rerr := io.ReadAll(src)
+		_ = src.Close()
+		if rerr != nil {
+			return 0, false, nil, "", "", fmt.Errorf("failed to read raw request body: %w", rerr)
+		}
+		bodyReader = bytes.NewReader(raw)
+	} else if isMultipart {
 		pr, pw := io.Pipe()
 		mw := multipart.NewWriter(pw)
 		contentType = mw.FormDataContentType()
@@ -143,7 +155,11 @@ func rawProtocolAttemptWithGate(
 	} else if err := captureOutboundJSONBody(req, metrics.bodyLog()); err != nil {
 		return 0, false, nil, "", "", err
 	}
-	copyHeadersToUpstream(req, c, channel, channelKey, contentType, stream)
+	if rawCompact {
+		applyRawResponsesPassthroughHeaders(req, c, channelKey)
+	} else {
+		copyHeadersToUpstream(req, c, channel, channelKey, contentType, stream)
+	}
 
 	// 🔴 身份头与握手面容必须**同生同死**，所以只留这一个接缝。
 	//
@@ -240,7 +256,9 @@ func rawProtocolAttemptWithGate(
 	var requestModel string
 	if metrics != nil {
 		requestModel = metrics.RequestModel
-		bindPassthroughIdentity(c, metrics.RequestModel, &metrics.passthroughIdentityEvidence)
+		if !rawCompact {
+			bindPassthroughIdentity(c, metrics.RequestModel, &metrics.passthroughIdentityEvidence)
+		}
 	}
 	if stream {
 		u, w, responseID, err := proxySSEWithOptions(ctx, c, respUp, firstTokenTimeOutSec, metrics, proxySSEOptions{

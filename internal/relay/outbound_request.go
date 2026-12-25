@@ -1,9 +1,11 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 
@@ -117,6 +119,10 @@ type outboundStreamDecision struct {
 // 写回内部请求（transform 序列化读的就是它）。forceNonStreamUpstream 来自调用方：普通
 // 转发传自己的重试决定，检测准备传 shouldPreferAnthropicNonStreamUpstream 的口径。
 func (ra *relayAttempt) decideOutboundUpstreamStream(adapter model.Outbound, forceNonStreamUpstream bool) outboundStreamDecision {
+	if ra.rawResponsesPassthroughActive() {
+		stream := ra.internalRequest.Stream != nil && *ra.internalRequest.Stream
+		return outboundStreamDecision{stream: stream}
+	}
 	decision := outboundStreamDecision{
 		forceResponsesStream: ra.shouldForceOpenAIResponsesStreamUpstream(adapter) && !forceNonStreamUpstream,
 		forceAnthropicStream: ra.shouldForceAnthropicStreamUpstream() && !forceNonStreamUpstream,
@@ -147,37 +153,42 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	original := captureOutboundWireFields(req)
 	prepared := preparedOutboundAttempt{originalStream: original.stream}
 
-	if retry != nil && retry.dropResponsesSessionCursor {
-		if original.previousResponseID != nil && ra.shouldBridgePlainResponsesCodexHistory() {
-			ra.applyPlainResponsesCodexHistoryForPreviousResponseID(*original.previousResponseID)
+	rawPassthrough := ra.rawResponsesPassthroughActive()
+	if rawPassthrough {
+		prepared.forwardedPreviousResponseID = req.PreviousResponseID
+	} else {
+		if retry != nil && retry.dropResponsesSessionCursor {
+			if original.previousResponseID != nil && ra.shouldBridgePlainResponsesCodexHistory() {
+				ra.applyPlainResponsesCodexHistoryForPreviousResponseID(*original.previousResponseID)
+			}
+			req.PreviousResponseID = nil
+		} else {
+			ra.prepareResponsesSessionCursor(adapter)
 		}
-		req.PreviousResponseID = nil
-	} else {
-		ra.prepareResponsesSessionCursor(adapter)
-	}
-	prepared.forwardedPreviousResponseID = req.PreviousResponseID
+		prepared.forwardedPreviousResponseID = req.PreviousResponseID
 
-	if retry != nil && retry.dropResponsesEncryptedContent {
-		stripResponsesEncryptedContent(req)
-	} else {
-		ra.prepareResponsesEncryptedContent(adapter)
-		if retry != nil {
-			// Rebuilding can bring back a remembered rejection; remove just those
-			// ciphertexts so the rest of the continuation still reaches upstream.
-			if rejected := knownRejectedResponsesEncryptedDigests(ra.encryptedRejectSessionKey()); len(rejected) > 0 {
-				if stripResponsesEncryptedContentMatching(req, rejected) {
-					log.Infof("stripped previously rejected encrypted reasoning content for this session on channel %s", ra.channel.Name)
+		if retry != nil && retry.dropResponsesEncryptedContent {
+			stripResponsesEncryptedContent(req)
+		} else {
+			ra.prepareResponsesEncryptedContent(adapter)
+			if retry != nil {
+				// Rebuilding can bring back a remembered rejection; remove just those
+				// ciphertexts so the rest of the continuation still reaches upstream.
+				if rejected := knownRejectedResponsesEncryptedDigests(ra.encryptedRejectSessionKey()); len(rejected) > 0 {
+					if stripResponsesEncryptedContentMatching(req, rejected) {
+						log.Infof("stripped previously rejected encrypted reasoning content for this session on channel %s", ra.channel.Name)
+					}
 				}
 			}
 		}
-	}
 
-	// Scan only after all history/cursor merges and encrypted-content handling,
-	// so the merged text is covered. A failure aborts before any wire preparation;
-	// redaction only publishes replacement fields on success. The caller retains
-	// ownership of the shaped request on this early exit, just as for shaping errors.
-	if err := ra.applyInboundRedaction(); err != nil {
-		return prepared, err
+		// Scan only after all history/cursor merges and encrypted-content handling,
+		// so the merged text is covered. A failure aborts before any wire preparation;
+		// redaction only publishes replacement fields on success. The caller retains
+		// ownership of the shaped request on this early exit, just as for shaping errors.
+		if err := ra.applyInboundRedaction(); err != nil {
+			return prepared, err
+		}
 	}
 
 	var forceNonStreamUpstream bool
@@ -208,6 +219,15 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 			log.Warnf("failed to create request: %v", err.Error())
 		}
 		return prepared, fmt.Errorf("failed to create request: %w", err)
+	}
+	if rawPassthrough {
+		raw := req.RawRequest
+		outboundRequest.Body = io.NopCloser(bytes.NewReader(raw))
+		outboundRequest.GetBody = func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(raw)), nil
+		}
+		outboundRequest.ContentLength = int64(len(raw))
+		outboundRequest.TransferEncoding = nil
 	}
 
 	if recordPath != nil && outboundRequest != nil && outboundRequest.URL != nil {
@@ -249,7 +269,9 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 // the attempt's TLS face before selecting the direct or proxied client. The
 // caller supplies an empty face for embeddings and other non-CLI traffic.
 func prepareOutboundHTTPClient(req *http.Request, channel *dbmodel.Channel, tlsFace string) (*http.Request, *http.Client, error) {
-	lowercaseAnthropicCLIHeaderNames(req.Header)
+	if !client.HasClientHeaderOrder(req.Context()) {
+		lowercaseAnthropicCLIHeaderNames(req.Header)
+	}
 	if tlsFace != "" {
 		req = req.WithContext(client.WithTLSFace(req.Context(), tlsFace))
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
 )
 
 // GroupRouter represents a group of routes with shared path prefix and middlewares
@@ -114,6 +115,7 @@ func RegisterAll(engine *gin.Engine) error {
 	if err := Validate(); err != nil {
 		return err
 	}
+	engine.Use(middleware.RawHeaderNames())
 	for _, router := range registeredRouters {
 		// Create the route group
 		group := engine.Group(router.Path, router.Middlewares...)

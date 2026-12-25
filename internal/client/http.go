@@ -264,15 +264,17 @@ func clonedDefaultTransport() (*http.Transport, error) {
 // gets its own *http.Transport, and that transport's dial closure captures the
 // family and calls http1WireHeaderOrderForFace.
 type faceKeyedPlainTransport struct {
-	base   *http.Transport
-	mu     sync.Mutex
-	byFace map[string]*http.Transport
+	base    *http.Transport
+	mu      sync.Mutex
+	byFace  map[string]*http.Transport
+	byOrder map[string]*http.Transport
 }
 
 func newFaceKeyedPlainTransport(base *http.Transport) *faceKeyedPlainTransport {
 	return &faceKeyedPlainTransport{
-		base:   base,
-		byFace: make(map[string]*http.Transport),
+		base:    base,
+		byFace:  make(map[string]*http.Transport),
+		byOrder: make(map[string]*http.Transport),
 	}
 }
 
@@ -291,6 +293,9 @@ func (p *faceKeyedPlainTransport) RoundTrip(req *http.Request) (*http.Response, 
 		}
 	}
 	_, family := tlsFamilyForDial(ctx, path)
+	if order, ok := clientHeaderOrderFromContext(ctx); ok {
+		return p.transportForOrder(family, order).RoundTrip(req)
+	}
 	return p.transportFor(family).RoundTrip(req)
 }
 
@@ -306,6 +311,22 @@ func (p *faceKeyedPlainTransport) transportFor(family string) *http.Transport {
 	cloned := p.base.Clone()
 	cloned.DialContext = plainHTTP1OrderingDial(cloned.DialContext, family)
 	p.byFace[family] = cloned
+	return cloned
+}
+
+// transportForOrder keeps one pooled transport per exact client header order
+// signature. A pooled connection is bound to the order its dial captured, so
+// requests with a different spelling/sequence must not share it.
+func (p *faceKeyedPlainTransport) transportForOrder(family string, order []string) *http.Transport {
+	key := family + "\x00" + strings.Join(order, "\x00")
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if tr, ok := p.byOrder[key]; ok {
+		return tr
+	}
+	cloned := p.base.Clone()
+	cloned.DialContext = plainHTTP1OrderingDialWithOrder(cloned.DialContext, order)
+	p.byOrder[key] = cloned
 	return cloned
 }
 

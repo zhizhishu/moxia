@@ -224,7 +224,7 @@ func (ra *relayAttempt) decideNativeResponsesEvent(eventType string, class strea
 	if ra != nil && ra.relayRequest != nil {
 		alias = strings.TrimSpace(ra.requestModel)
 	}
-	projected, changed, err := projectNativeResponsesEventDataFrozen(data, alias, ra.nativeResponsesFrozenEnvelope(data))
+	projected, changed, err := projectNativeResponsesEventDataFrozenKeep(data, alias, ra.nativeResponsesFrozenEnvelope(data), ra.keepNeverResponsesResponseIdentity())
 	if err != nil {
 		return nativeResponsesEventDecision{}, false, err
 	}

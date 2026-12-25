@@ -94,7 +94,10 @@ func (ra *relayAttempt) projectClientResponse(resp *model.InternalLLMResponse, a
 	if name := strings.TrimSpace(ra.requestModel); name != "" {
 		client.Model = name
 	}
-	client.SystemFingerprint = ""
+	keepIdentity := ra.keepNeverResponsesResponseIdentity()
+	if !keepIdentity {
+		client.SystemFingerprint = ""
+	}
 	out := ra.outAdapter
 	if len(active) != 0 {
 		out = active[0]
@@ -105,7 +108,9 @@ func (ra *relayAttempt) projectClientResponse(resp *model.InternalLLMResponse, a
 		e := freezeClientEnvelope(ra.c, ra.inboundType, out, resp)
 		client.ID, client.Created = e.ID, e.Created
 	}
-	client.ServiceTier = clientServiceTier(ra.inboundType, out, resp.ServiceTier)
+	if !keepIdentity {
+		client.ServiceTier = clientServiceTier(ra.inboundType, out, resp.ServiceTier)
+	}
 	return &client
 }
 

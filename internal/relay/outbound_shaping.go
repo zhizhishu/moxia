@@ -58,7 +58,7 @@ func (ra *relayAttempt) applyResolvedModelOutboundShaping(updateInboundSetter bo
 		}
 	}
 
-	if openAIPromptCacheKeyChannel(ra.channel.Type) {
+	if openAIPromptCacheKeyChannel(ra.channel.Type) && !ra.rawResponsesPassthroughActive() {
 		if enabled, err := op.SettingGetBool(dbmodel.SettingKeyOpenAIAutoPromptCacheKey); err == nil {
 			convRoot := ""
 			if ra.internalRequest != nil && ra.internalRequest.PreviousResponseID != nil {

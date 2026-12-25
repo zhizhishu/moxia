@@ -381,14 +381,16 @@ type ResponsesReasoning struct {
 // Response types
 
 type ResponsesResponse struct {
-	Object    string          `json:"object"`
-	ID        string          `json:"id"`
-	Model     string          `json:"model"`
-	CreatedAt int64           `json:"created_at"`
-	Output    []ResponsesItem `json:"output"`
-	Status    *string         `json:"status,omitempty"`
-	Usage     *ResponsesUsage `json:"usage,omitempty"`
-	Error     *ResponsesError `json:"error,omitempty"`
+	Object            string          `json:"object"`
+	ID                string          `json:"id"`
+	Model             string          `json:"model"`
+	CreatedAt         int64           `json:"created_at"`
+	Output            []ResponsesItem `json:"output"`
+	Status            *string         `json:"status,omitempty"`
+	ServiceTier       string          `json:"service_tier,omitempty"`
+	SystemFingerprint string          `json:"system_fingerprint,omitempty"`
+	Usage             *ResponsesUsage `json:"usage,omitempty"`
+	Error             *ResponsesError `json:"error,omitempty"`
 }
 
 type ResponsesUsage struct {

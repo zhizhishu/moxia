@@ -25,6 +25,10 @@ type InternalLLMRequest struct {
 	// 本地估算输入按 len/4 口径从它折算（估算口径见 balancer/channel_gate.go 头注释）。
 	// 只在 parseRequest 填充，不进任何出站序列化。
 	RawInboundBodyBytes int `json:"-"`
+	// PromptOverridesApplied marks that request-level prompt rules changed this
+	// request's messages/instructions for the current attempt. It is runtime
+	// bookkeeping only and never serialized.
+	PromptOverridesApplied bool `json:"-"`
 
 	// Messages is a list of messages to send to the llm model.
 	// For chat completion requests, this field is required.

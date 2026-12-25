@@ -14,12 +14,14 @@ import (
 
 func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesResponse {
 	result := &ResponsesResponse{
-		Object:    "response",
-		ID:        resp.ID,
-		Model:     resp.Model,
-		CreatedAt: resp.Created,
-		Output:    make([]ResponsesItem, 0),
-		Status:    lo.ToPtr("completed"),
+		Object:            "response",
+		ID:                resp.ID,
+		Model:             resp.Model,
+		CreatedAt:         resp.Created,
+		Output:            make([]ResponsesItem, 0),
+		Status:            lo.ToPtr("completed"),
+		ServiceTier:       resp.ServiceTier,
+		SystemFingerprint: resp.SystemFingerprint,
 	}
 
 	// Convert usage

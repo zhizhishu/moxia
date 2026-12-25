@@ -39,7 +39,7 @@ func (ra *relayAttempt) shouldPreferAnthropicNonStreamUpstream() bool {
 }
 
 func (ra *relayAttempt) shouldForceOpenAIResponsesStreamUpstream(outAdapter model.Outbound) bool {
-	if ra == nil {
+	if ra == nil || ra.rawResponsesPassthroughActive() {
 		return false
 	}
 	switch outAdapter.(type) {
@@ -80,7 +80,7 @@ func (ra *relayAttempt) shouldForceAnthropicStreamUpstream() bool {
 }
 
 func (ra *relayAttempt) shouldRecoverOpenAIResponsesInvalidEncryptedContent(statusCode int, err error) bool {
-	if ra == nil || err == nil || ra.internalRequest == nil {
+	if ra == nil || err == nil || ra.internalRequest == nil || ra.rawResponsesPassthroughActive() {
 		return false
 	}
 	if statusCode != http.StatusBadRequest {
@@ -100,7 +100,7 @@ func (ra *relayAttempt) shouldRecoverOpenAIResponsesInvalidEncryptedContent(stat
 }
 
 func (ra *relayAttempt) shouldRecoverOpenAIResponsesPreviousResponseNotFound(statusCode int, err error) bool {
-	if ra == nil || err == nil || ra.internalRequest == nil || ra.internalRequest.PreviousResponseID == nil {
+	if ra == nil || err == nil || ra.internalRequest == nil || ra.internalRequest.PreviousResponseID == nil || ra.rawResponsesPassthroughActive() {
 		return false
 	}
 	if ra.inboundType != inbound.InboundTypeOpenAIResponse || ra.channel == nil || ra.channel.Type != outbound.OutboundTypeOpenAIResponse {
@@ -197,7 +197,7 @@ func isOpenAIResponsesInvalidEncryptedContent(body string) bool {
 }
 
 func (ra *relayAttempt) shouldFallbackOpenAIResponsesToChat(statusCode int, err error) bool {
-	if ra == nil || err == nil {
+	if ra == nil || err == nil || ra.rawResponsesPassthroughActive() {
 		return false
 	}
 	if ra.inboundType != inbound.InboundTypeOpenAIResponse || ra.channel.Type != outbound.OutboundTypeOpenAIResponse {

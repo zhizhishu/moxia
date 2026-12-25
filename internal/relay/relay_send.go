@@ -16,6 +16,10 @@ import (
 
 // copyHeaders 复制请求头，过滤 hop-by-hop 头
 func (ra *relayAttempt) copyHeaders(outboundRequest *http.Request) {
+	if ra.rawResponsesPassthroughActive() {
+		ra.applyRawResponsesPassthroughHeaders(outboundRequest)
+		return
+	}
 	cliShapedCaller := clientIsCLIShaped(ra.c.Request)
 	transparent := transparentResponsesHeaderMode(ra.channel)
 	allowCodexBusiness := responsesCodexHeaderChannel(ra.channel) && transparent
