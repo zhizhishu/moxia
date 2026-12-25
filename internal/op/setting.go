@@ -163,6 +163,7 @@ func settingSetStringLocked(key model.SettingKey, value string) error {
 		}
 	}
 	settingCache.Set(key, value)
+	publishArchivePolicyLocked()
 	return nil
 }
 
@@ -217,6 +218,7 @@ func settingSetIntLocked(key model.SettingKey, value int) error {
 		}
 	}
 	settingCache.Set(key, stored)
+	publishArchivePolicyLocked()
 	return nil
 }
 
@@ -291,6 +293,7 @@ func settingRefreshCacheLocked(ctx context.Context) error {
 		snapshot[setting.Key] = setting.Value
 	}
 	settingCache.ReplaceAll(snapshot)
+	publishArchivePolicyLocked()
 	return nil
 }
 

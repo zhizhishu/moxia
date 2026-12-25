@@ -10,6 +10,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/jobs/circuit_probe"
 	"github.com/zhizhishu/moxia/internal/jobs/creative_audit"
 	"github.com/zhizhishu/moxia/internal/jobs/model_audit"
+	"github.com/zhizhishu/moxia/internal/logimage"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/server"
@@ -104,6 +105,15 @@ var startCmd = &cobra.Command{
 			fatal("server start error", err)
 		}
 		shutdown.Register(server.Close)
+		// 异步归档附件 worker 的退出排空必须有期限；绝不调用无超时的 WaitIdle。
+		shutdown.Register(func() error {
+			drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := logimage.ShutdownAttachments(drainCtx); err != nil {
+				log.Warnf("archive attachment drain timed out or failed: %v", err)
+			}
+			return nil
+		})
 
 		task.Init()
 		go task.RUN()

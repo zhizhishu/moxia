@@ -39,10 +39,14 @@ const (
 	// 跟随价库的行(新增 / 变了)直接写进价格表。手动改过的行永远不动。
 	SettingKeyPriceAutoSyncEnabled SettingKey = "price_auto_sync_enabled"
 	// 自动更新时, 涨跌超过一半的改动先不写, 页面上提醒管理员确认。
-	SettingKeyPriceSyncHoldBigChange    SettingKey = "price_sync_hold_big_change"
-	SettingKeyRelayLogKeepPeriod        SettingKey = "relay_log_keep_period"        // 日志保存时间范围(天)
-	SettingKeyStatsKeepPeriod           SettingKey = "stats_keep_period"            // 用量与总览统计(stats_usage_rollups)保留天数; 0=永久, 与请求日志清理互不影响
-	SettingKeyRelayLogKeepEnabled       SettingKey = "relay_log_keep_enabled"       // 是否保留历史日志
+	SettingKeyPriceSyncHoldBigChange SettingKey = "price_sync_hold_big_change"
+	SettingKeyRelayLogKeepPeriod     SettingKey = "relay_log_keep_period"  // 日志保存时间范围(天)
+	SettingKeyStatsKeepPeriod        SettingKey = "stats_keep_period"      // 用量与总览统计(stats_usage_rollups)保留天数; 0=永久, 与请求日志清理互不影响
+	SettingKeyRelayLogKeepEnabled    SettingKey = "relay_log_keep_enabled" // 是否保留历史日志
+	// SettingKeyArchiveAsyncEnabled 控制零等待异步归档侧通道（图片附件后台解码/哈希/写盘与附件归属）。
+	// 默认关：关闭时入口只做一次 atomic.Load 分支，相对旧路径零新增分配/锁/系统调用；
+	// 打开后仅把可见附件交给有界队列，满载/慢盘/停机只丢附件并记原因，不阻塞转发、流、工具调用、主日志与计费。
+	SettingKeyArchiveAsyncEnabled       SettingKey = "archive_async_enabled"
 	SettingKeyRelayLogMaxStorageGB      SettingKey = "relay_log_max_storage_gb"     // 日志最大保存容量(GB), 0 表示不限制
 	SettingKeyAnthropicAutoCacheControl SettingKey = "anthropic_auto_cache_control" // Anthropic 出站自动为稳定长前缀注入 cache_control
 	SettingKeyRelayStreamKeepaliveSec   SettingKey = "relay_stream_keepalive_interval_seconds"
@@ -627,6 +631,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyRelayLogKeepPeriod, Value: "30"},          // 默认日志保存30天(与日志页“1个月”快捷范围对齐；旧版7天会让“1个月”只查到7天)
 		{Key: SettingKeyStatsKeepPeriod, Value: "0"},              // 默认永久保留折叠用量；日志照常按自己的天数/容量清理，统计不跟着丢
 		{Key: SettingKeyRelayLogKeepEnabled, Value: "true"},       // 默认保留历史日志
+		{Key: SettingKeyArchiveAsyncEnabled, Value: "false"},      // 默认关：异步归档侧通道为显式 opt-in
 		{Key: SettingKeyRelayLogMaxStorageGB, Value: "0"},         // 默认不按容量裁剪，避免升级后意外删除日志
 		{Key: SettingKeyRelayLogReclaimEnabled, Value: "true"},    // 默认开：删日志只标空闲不还文件，一直不回收会让库无限膨胀；用户可随时关
 		{Key: SettingKeyAnthropicAutoCacheControl, Value: "true"}, // 默认开启稳定前缀缓存断点，提升 provider 原生命中率
@@ -946,7 +951,7 @@ func (s *Setting) Validate() error {
 			return fmt.Errorf("%s must be spread or fill_first (empty uses the default)", s.Key)
 		}
 	case SettingKeyMCPEnabled,
-		SettingKeyRelayLogKeepEnabled, SettingKeyAnthropicAutoCacheControl, SettingKeyOpenAIAutoPromptCacheKey,
+		SettingKeyRelayLogKeepEnabled, SettingKeyArchiveAsyncEnabled, SettingKeyAnthropicAutoCacheControl, SettingKeyOpenAIAutoPromptCacheKey,
 		SettingKeyClaudeHeaderStabilize, SettingKeyCodexFastMode, SettingKeyRelayClaudeCLIShapeKeys,
 		SettingKeyUserRegistrationEnabled, SettingKeyUpstreamErrorStatusPass, SettingKeyCheckInEnabled,
 		SettingKeyDebugLoadBalancer, SettingKeyEmailVerificationEnabled, SettingKeyEmailSMTPSSL,

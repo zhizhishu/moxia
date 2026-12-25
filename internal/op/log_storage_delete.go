@@ -33,6 +33,9 @@ func relayLogDeleteBatchTx(tx *gorm.DB, ids []int64) error {
 			return err
 		}
 	}
+	if err := relayLogAttachmentDeleteByLogIDs(tx, ids); err != nil {
+		return err
+	}
 	if err := relayLogDeleteBodyRefsTx(tx, ids); err != nil {
 		return err
 	}

@@ -86,6 +86,8 @@ type RelayMetrics struct {
 	InternalResponse *transformerModel.InternalLLMResponse
 	// Already accepted typed messages, frozen before routing rewrites the shared request.
 	submittedMessages []byte
+	// archive 是入口一次 Load 的不可变归档策略快照（关闭时零值/零分配）。
+	archive archiveCaptureMeta
 	// 真实出站请求体快照（TransformRequest + param_override 之后的字节，按用户决定
 	// 原样记录、不脱敏）。字段与写入规则见 upstream_body_log.go；空 = 未采集。
 	upstreamBodyLog

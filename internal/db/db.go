@@ -98,6 +98,7 @@ func InitDB(dbType, dsn string, debug bool) error {
 		&model.StatsUsageRollup{},
 		&model.RelayLog{},
 		&model.RelayLogImage{},
+		&model.RelayLogAttachment{},
 		&model.RelayLogBodyChunk{},
 		&model.RelayLogBodyRef{},
 		&model.RelayLogBodyWork{},

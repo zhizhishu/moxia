@@ -152,6 +152,7 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	// 初始化 Metrics
 	metrics := NewRelayMetrics(apiKeyID, userID, c.GetString("request_ip"), requestModel, internalRequest)
 	metrics.LogID = requestLogID
+	metrics.beginArchiveCapture()
 	if internalTestChannel == nil {
 		metrics.quota, err = admitRelayUserQuota(c, requestModel)
 		if err != nil {

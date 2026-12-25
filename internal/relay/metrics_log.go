@@ -47,6 +47,7 @@ func countResponseOutputImages(resp *transformerModel.InternalLLMResponse) int {
 
 // buildRelayLog assembles the row saveLog persists. It does not write.
 func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration time.Duration, attempts []model.ChannelAttempt, channelID int, channelName string) model.RelayLog {
+	m.setArchiveAttemptFromAttempts(attempts)
 	actualModel := m.ActualModel
 	if actualModel == "" {
 		actualModel = m.RequestModel
@@ -155,7 +156,7 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 	// 请求内容。marshal、ParamOverride 合并、剥二进制都在副本上完成，正文按原样落库
 	// （见文件头「落库正文的脱敏边界」），InternalRequest 与真正发出去的 body 一个字节不动。
 	if m.InternalRequest != nil {
-		relayLog.RequestContent = m.upstreamBodyLog.contentWithImages(func(c *imageCapture) string {
+		relayLog.RequestContent = m.upstreamBodyLog.contentWithImagesField("request_content", func(c *imageCapture) string {
 			return m.requestTranscriptForLog(c)
 		})
 	}
@@ -176,7 +177,7 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 
 	// 响应内容
 	if m.InternalResponse != nil {
-		relayLog.ResponseContent = m.upstreamBodyLog.contentWithImages(func(c *imageCapture) string {
+		relayLog.ResponseContent = m.upstreamBodyLog.contentWithImagesField("response_content", func(c *imageCapture) string {
 			respForLog := filterResponseForLogWith(m.InternalResponse, c)
 			respJSON, jsonErr := json.Marshal(respForLog)
 			if jsonErr != nil {

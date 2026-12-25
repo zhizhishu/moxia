@@ -38,6 +38,10 @@ type upstreamBodyLog struct {
 	cacheSummaryPending *model.OutboundCacheSummary
 	cacheSummarySent    *model.OutboundCacheSummary
 	cacheSummaryStaged  bool
+	// archive 是本请求的归档捕获上下文（关闭时 policy=nil，不参与任何分支/分配）。
+	archive archiveCaptureMeta
+	// attachments 是异步附件归属描述（pending/omitted），随日志落库写进侧表。
+	attachments []model.RelayLogAttachment
 }
 
 // set 记录一份 JSON（或其它文本）出站请求体。
@@ -55,7 +59,7 @@ func (l *upstreamBodyLog) set(body []byte) {
 	if l == nil || len(body) == 0 {
 		return
 	}
-	capture := newLogImageCapture()
+	capture := newLogImageCaptureFor("upstream_request_body", &l.archive)
 	l.store(stripInlineBinaryWith(string(body), capture), int64(len(body)), capture)
 }
 
@@ -67,6 +71,7 @@ func (l *upstreamBodyLog) store(logged string, totalBytes int64, capture *imageC
 			fmt.Sprintf("\n...[truncated: %d bytes total]", totalBytes)
 	}
 	logged, l.upstreamImageHashes = capture.commit(logged)
+	l.attachments = append(l.attachments, capture.takeAttachments()...)
 	l.upstreamRequestBody = logged
 }
 
@@ -79,6 +84,7 @@ func (l *upstreamBodyLog) applyTo(relayLog *model.RelayLog) {
 		return
 	}
 	relayLog.ImageHashes = append(relayLog.ImageHashes, l.contentImageHashes...)
+	relayLog.Attachments = append(relayLog.Attachments, l.attachments...)
 	if l.upstreamRequestBody == "" {
 		return
 	}
@@ -129,7 +135,7 @@ func captureOutboundMultipartBody(sink *upstreamBodyLog, bc *bodycache.BodyCache
 	if sink == nil || bc == nil || !upstreamRequestBodyLogEnabled() {
 		return
 	}
-	capture := newLogImageCapture()
+	capture := newLogImageCaptureFor("upstream_request_body", &sink.archive)
 	summary, total, err := summarizeOutboundMultipart(bc, srcBoundary, outBoundary, newModel, capture)
 	if err != nil {
 		log.Warnf("failed to summarize multipart upstream request body for log: %v", err)
@@ -300,6 +306,23 @@ func binaryPartPlaceholder(head []byte, size int64, declaredType string, capture
 	mime := strings.TrimSpace(declaredType)
 	if i := strings.IndexByte(mime, ';'); i >= 0 {
 		mime = strings.TrimSpace(mime[:i])
+	}
+	if capture != nil && capture.archive != nil {
+		if capture.archive.meta.policy != nil && capture.archive.meta.policy.Enabled {
+			kind := multipartBinaryKind(mime)
+			if kind == "image" {
+				if size > int64(logimage.MaxImageBytes) {
+					return omittedPlaceholderJSON("image", mime, int(size), omitReasonTooLarge)
+				}
+				inner, reason := capture.archive.registerRaw(data, "image", mime)
+				if inner != "" {
+					return quoteLogString(inner)
+				}
+				if reason != "" {
+					return omittedPlaceholderJSON("image", mime, int(size), reason)
+				}
+			}
+		}
 	}
 	if sniffed, _, ok := logimage.Sniff(data); ok {
 		mime = sniffed

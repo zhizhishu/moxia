@@ -70,6 +70,8 @@ type imageCapture struct {
 	byHash map[string]*capturedImage
 	order  []string
 	total  int
+	// archive 非空时走零等待异步侧通道（不在前台 decode/sniff/hash/stat/写盘）。
+	archive *archiveImageCapture
 }
 
 func newImageCapture() *imageCapture {
@@ -79,6 +81,9 @@ func newImageCapture() *imageCapture {
 // placeholder 返回 raw 这个 JSON 字符串值的替代文本（已加引号）。c 为 nil、
 // 不是图片、或解不出可识别的图片时与 placeholderJSON 完全一致。
 func (c *imageCapture) placeholder(kind, mime string, size int, raw string) string {
+	if c != nil && c.archive != nil {
+		return c.archive.placeholder(kind, mime, size, raw)
+	}
 	if c == nil || kind != "image" {
 		return placeholderJSON(kind, mime, size)
 	}
@@ -95,6 +100,9 @@ func (c *imageCapture) placeholder(kind, mime string, size int, raw string) stri
 // capture 尝试登记一张图。成功返回带 id 的占位符本体；存不了但需要写明原因时
 // 返回 reason；认不出是图片（或根本不是 base64）时两者都为空。
 func (c *imageCapture) capture(raw string, declaredSize int) (inner, reason string) {
+	if c != nil && c.archive != nil {
+		return c.archive.captureWithMeta(raw, declaredSize, "image", "unknown")
+	}
 	b64, ok := inlineBase64Payload(raw)
 	if !ok {
 		return "", ""
@@ -117,6 +125,9 @@ func (c *imageCapture) capture(raw string, declaredSize int) (inner, reason stri
 // 这是 JSON 里原地替换的规矩；multipart 摘要里没有被替换的原值，传 -1 不做这项检查。
 // 认不出是图片时两个返回值都为空。
 func (c *imageCapture) register(data []byte, maxInnerLen int) (inner, reason string) {
+	if c != nil && c.archive != nil {
+		return c.archive.registerRaw(data, "image", "unknown")
+	}
 	if len(data) > logimage.MaxImageBytes {
 		return "", omitReasonTooLarge
 	}
@@ -151,6 +162,9 @@ func (c *imageCapture) register(data []byte, maxInnerLen int) (inner, reason str
 // 写盘队列（被截断掉的那些不存，免得留下没人引用的文件）；入队失败的把占位符
 // 换回 omitted（更短，不会突破截断上限）。返回改好的正文与已入队的哈希。
 func (c *imageCapture) commit(logged string) (string, []string) {
+	if c != nil && c.archive != nil {
+		return c.archive.commit(logged)
+	}
 	if c == nil || len(c.order) == 0 {
 		return logged, nil
 	}
@@ -264,12 +278,23 @@ func quoteLogString(s string) string {
 // 截断放在 commit 之前，是为了让"占位符被截掉的那张图"根本不进队列：否则文件写下去了、
 // 正文里却找不到引用，只能等孤儿清扫（1 小时）才回收。
 func (l *upstreamBodyLog) contentWithImages(build func(c *imageCapture) string) string {
-	capture := newLogImageCapture()
+	return l.contentWithImagesField("request_content", build)
+}
+
+func (l *upstreamBodyLog) contentWithImagesField(field string, build func(c *imageCapture) string) string {
+	var meta *archiveCaptureMeta
+	if l != nil {
+		meta = &l.archive
+	}
+	capture := newLogImageCaptureFor(field, meta)
 	content := build(capture)
 	content = capLogColumn(content)
 	content, saved := capture.commit(content)
-	if l != nil && len(saved) > 0 {
-		l.contentImageHashes = append(l.contentImageHashes, saved...)
+	if l != nil {
+		if len(saved) > 0 {
+			l.contentImageHashes = append(l.contentImageHashes, saved...)
+		}
+		l.attachments = append(l.attachments, capture.takeAttachments()...)
 	}
 	return content
 }
@@ -277,6 +302,9 @@ func (l *upstreamBodyLog) contentWithImages(build func(c *imageCapture) string) 
 // captureDataURL 给一个已解码的 Go 字符串（不是 JSON 文本）里的 data:image/...;base64,
 // 登记图片，成功返回占位符本体。认不出、存不了都返回空串（调用方退回旧占位）。
 func (c *imageCapture) captureDataURL(u string) string {
+	if c != nil && c.archive != nil {
+		return c.archive.captureDataURL(u)
+	}
 	if c == nil || !strings.HasPrefix(u, "data:") {
 		return ""
 	}

@@ -91,6 +91,9 @@ func relayLogFlushToDB(ctx context.Context) error {
 		if err := db.WriteExec(ctx, func(conn *gorm.DB) error {
 			relayLogSearchIndexUpsert(conn, fresh)
 			relayLogImageRefsInsert(conn, fresh)
+			if err := relayLogAttachmentInsertInitialTx(conn, fresh); err != nil {
+				log.Warnf("relay log attachment rows not written: %v", err)
+			}
 			return nil
 		}); err != nil {
 			log.Warnf("relay log projections not written: %v", err)
