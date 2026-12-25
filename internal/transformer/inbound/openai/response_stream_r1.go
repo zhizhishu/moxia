@@ -72,7 +72,15 @@ func (i *ResponseInbound) handleCompactionSnapshotSlots(delta *model.Message, co
 
 func (i *ResponseInbound) emitSnapshotMessageSlot(slot model.ResponsesOutputSlot, state *compactionSnapshotState) [][]byte {
 	if i.messageItemID != "" && snapshotOpenMessageMatches(i, slot) {
-		return i.closeMessageItem()
+		var events [][]byte
+		current := i.accumulatedText.String()
+		if slot.Text != "" && strings.HasPrefix(slot.Text, current) && len(slot.Text) > len(current) {
+			// Same item identity with a fuller terminal snapshot: emit only the
+			// suffix that has not reached the client yet before closing it.
+			events = append(events, i.emitTextContent(slot.Text[len(current):])...)
+		}
+		events = append(events, i.closeMessageItem()...)
+		return events
 	}
 	if i.snapshotCompletedItemMatches(slot, state, "message") {
 		return nil
@@ -97,7 +105,7 @@ func (i *ResponseInbound) emitSnapshotMessageSlot(slot model.ResponsesOutputSlot
 
 func snapshotOpenMessageMatches(i *ResponseInbound, slot model.ResponsesOutputSlot) bool {
 	if id := slotItemID(slot); id != "" {
-		if id == strings.TrimSpace(i.messageUpstreamID) || id == strings.TrimSpace(i.messageItemID) {
+		if id == strings.TrimSpace(i.messageOpenUpstreamID) || id == strings.TrimSpace(i.messageItemID) {
 			return true
 		}
 	}
@@ -166,17 +174,21 @@ func (i *ResponseInbound) emitSnapshotCompactionSlot(slot model.ResponsesOutputS
 			break
 		}
 	}
+	identity := compactionItemIdentity(slot.Raw)
 	var key string
 	switch {
 	case id != "":
 		key = "id:" + id
 	case hasMeta:
-		key = inboundCompactionLifecycleKey("", meta.SourceSlot, meta.OutputIndex, meta.HasOutputIndex, "")
+		key = i.resolveAnonymousCompactionKey(inboundCompactionLifecycleKey("", meta.SourceSlot, meta.OutputIndex, meta.HasOutputIndex, ""), identity)
 		if key == "" {
-			key = fmt.Sprintf("item:%s#%d", compactionItemIdentity(slot.Raw), len(i.compactionOutputIdx))
+			key = fmt.Sprintf("item:%s#%d", identity, len(i.compactionOutputIdx))
 		}
 	default:
-		key = fmt.Sprintf("item:%s#%d", compactionItemIdentity(slot.Raw), len(i.compactionOutputIdx))
+		key = i.resolveAnonymousCompactionKey("", identity)
+		if key == "" {
+			key = fmt.Sprintf("item:%s#%d", identity, len(i.compactionOutputIdx))
+		}
 	}
 	if i.compactionDone[key] {
 		return nil

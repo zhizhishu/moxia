@@ -12,11 +12,13 @@ import (
 // as [message A, compaction, message B] instead of flattening text and moving
 // compactions to the end.
 type responsesStreamSlotBuilder struct {
-	slots        []model.ResponsesOutputSlot
-	builders     map[int]*strings.Builder
-	lastReason   int
-	seenTool     map[int]bool
-	hasCompacted bool
+	slots            []model.ResponsesOutputSlot
+	builders         map[int]*strings.Builder
+	lastReason       int
+	seenTool         map[int]bool
+	hasCompacted     bool
+	pendingMessageID *string
+	pendingPhase     *string
 }
 
 func newResponsesStreamSlotBuilder() *responsesStreamSlotBuilder {
@@ -32,11 +34,50 @@ func (b *responsesStreamSlotBuilder) appendSlot(slot model.ResponsesOutputSlot) 
 	return len(b.slots) - 1
 }
 
+func cloneSlotStringPtr(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	copy := *value
+	return &copy
+}
+
+func (b *responsesStreamSlotBuilder) setMessageIdentity(id, phase *string) {
+	if id != nil {
+		if trimmed := strings.TrimSpace(*id); trimmed != "" {
+			b.pendingMessageID = &trimmed
+		}
+	}
+	if phase != nil {
+		b.pendingPhase = cloneSlotStringPtr(phase)
+	}
+}
+
 func (b *responsesStreamSlotBuilder) addText(text string) {
 	n := len(b.slots)
-	if n == 0 || b.slots[n-1].Kind != "message" {
-		idx := b.appendSlot(model.ResponsesOutputSlot{Kind: "message"})
+	needNew := n == 0 || b.slots[n-1].Kind != "message"
+	if !needNew && b.pendingMessageID != nil && b.slots[n-1].ItemID != nil {
+		lastID := strings.TrimSpace(*b.slots[n-1].ItemID)
+		pendingID := strings.TrimSpace(*b.pendingMessageID)
+		if lastID != "" && pendingID != "" && lastID != pendingID {
+			needNew = true
+		}
+	}
+	if needNew {
+		idx := b.appendSlot(model.ResponsesOutputSlot{
+			Kind:   "message",
+			ItemID: cloneSlotStringPtr(b.pendingMessageID),
+			Phase:  cloneSlotStringPtr(b.pendingPhase),
+		})
 		b.builders[idx] = &strings.Builder{}
+	} else {
+		idx := len(b.slots) - 1
+		if b.slots[idx].ItemID == nil && b.pendingMessageID != nil {
+			b.slots[idx].ItemID = cloneSlotStringPtr(b.pendingMessageID)
+		}
+		if b.slots[idx].Phase == nil && b.pendingPhase != nil {
+			b.slots[idx].Phase = cloneSlotStringPtr(b.pendingPhase)
+		}
 	}
 	idx := len(b.slots) - 1
 	if b.builders[idx] == nil {

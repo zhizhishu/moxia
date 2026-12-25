@@ -12,12 +12,21 @@ func (o *ResponseOutbound) terminalOutputChoice(response *ResponsesResponse) *mo
 		return nil
 	}
 	converted := convertToLLMResponseFromResponses(response)
+	return o.finishTerminalOutputChoice(response, converted)
+}
+
+func (o *ResponseOutbound) finishTerminalOutputChoice(response *ResponsesResponse, converted *model.InternalLLMResponse) *model.Choice {
 	if converted == nil || len(converted.Choices) == 0 || converted.Choices[0].Message == nil {
 		return nil
 	}
 	message := cloneTerminalOutputMessage(converted.Choices[0].Message)
+	undeliveredText, slotUndelivered := o.terminalMessageDelivery(response)
 	if o.hasTextStream {
 		message.Content = model.MessageContent{}
+		if undeliveredText != "" && !outboundSlotsContainCompaction(message.ResponsesOutputSlots) {
+			text := undeliveredText
+			message.Content.Content = &text
+		}
 	}
 	if o.hasReasoningStream {
 		message.ReasoningContent = nil
@@ -41,7 +50,7 @@ func (o *ResponseOutbound) terminalOutputChoice(response *ResponsesResponse) *mo
 		}
 	}
 	message.ToolCalls = o.terminalToolCallDeltas(response.Output)
-	if terminalOutputMessageIsEmpty(message) {
+	if terminalOutputMessageIsEmpty(message) && !terminalSlotsHaveUndelivered(slotUndelivered) {
 		return nil
 	}
 	return &model.Choice{Index: 0, Message: message}

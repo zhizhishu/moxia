@@ -123,6 +123,13 @@ func mergeResponsesOutputSlot(existing, snapshot model.ResponsesOutputSlot) mode
 	if len(out.Raw) == 0 {
 		out.Raw = append(json.RawMessage(nil), existing.Raw...)
 	}
+	if (out.Kind == "compaction" || out.Kind == "web_search") &&
+		len(existing.Raw) > 0 && len(snapshot.Raw) > 0 &&
+		compactionItemIdentity(existing.Raw) == compactionItemIdentity(snapshot.Raw) {
+		// Same opaque item already delivered in another field order: keep the
+		// original streamed bytes instead of rewriting them.
+		out.Raw = append(json.RawMessage(nil), existing.Raw...)
+	}
 	return out
 }
 
@@ -164,17 +171,39 @@ func mergeResponsesOutputSlots(existing, snapshot []model.ResponsesOutputSlot) [
 	if allMatched {
 		out := make([]model.ResponsesOutputSlot, len(snapshot))
 		for i, s := range snapshot {
-			out[i] = mergeResponsesOutputSlot(existing[match[i]], s)
+			if match[i] >= 0 {
+				out[i] = mergeResponsesOutputSlot(existing[match[i]], s)
+			} else {
+				out[i] = cloneResponsesOutputSlot(s)
+			}
 		}
 		return out
 	}
-	out := cloneResponsesOutputSlots(existing)
+	mergedExisting := make(map[int]model.ResponsesOutputSlot, len(existing))
+	newBefore := make(map[int][]model.ResponsesOutputSlot)
 	for i, s := range snapshot {
 		if match[i] >= 0 {
-			out[match[i]] = mergeResponsesOutputSlot(out[match[i]], s)
+			mergedExisting[match[i]] = mergeResponsesOutputSlot(existing[match[i]], s)
+			continue
+		}
+		anchor := len(existing)
+		for k := i + 1; k < len(snapshot); k++ {
+			if match[k] >= 0 {
+				anchor = match[k]
+				break
+			}
+		}
+		newBefore[anchor] = append(newBefore[anchor], cloneResponsesOutputSlot(s))
+	}
+	out := make([]model.ResponsesOutputSlot, 0, len(existing)+len(snapshot))
+	for pos := 0; pos < len(existing); pos++ {
+		out = append(out, newBefore[pos]...)
+		if merged, ok := mergedExisting[pos]; ok {
+			out = append(out, merged)
 		} else {
-			out = append(out, cloneResponsesOutputSlot(s))
+			out = append(out, cloneResponsesOutputSlot(existing[pos]))
 		}
 	}
+	out = append(out, newBefore[len(existing)]...)
 	return out
 }

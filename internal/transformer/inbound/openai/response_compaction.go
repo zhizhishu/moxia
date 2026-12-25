@@ -53,6 +53,12 @@ func (i *ResponseInbound) ensureCompactionState() {
 	if i.compactionDone == nil {
 		i.compactionDone = make(map[string]bool)
 	}
+	if i.compactionIdentityByKey == nil {
+		i.compactionIdentityByKey = make(map[string]string)
+	}
+	if i.compactionOpenAnon == nil {
+		i.compactionOpenAnon = make(map[string][]string)
+	}
 }
 
 // handleCompactionEvents is the legacy entry point kept for callers that have
@@ -77,6 +83,9 @@ func (i *ResponseInbound) handleCompactionEventsWithSlots(events []model.Respons
 			// No identity, source slot, or output_index presence: never silently
 			// merge it with slot 0 or mark an ambiguous slot as completed.
 			continue
+		}
+		if compactionRawID(event.ItemRaw) == "" && event.Type == "output_item.done" {
+			key = i.resolveAnonymousCompactionKey(key, compactionItemIdentity(event.ItemRaw))
 		}
 		if i.compactionDone[key] {
 			continue
@@ -109,6 +118,9 @@ func (i *ResponseInbound) handleCompactionEventsWithSlots(events []model.Respons
 		if key == "" {
 			continue
 		}
+		if compactionRawID(raw) == "" {
+			key = i.resolveAnonymousCompactionKey(key, compactionItemIdentity(raw))
+		}
 		if i.compactionDone[key] {
 			continue
 		}
@@ -137,6 +149,14 @@ func (i *ResponseInbound) emitCompactionAdded(key string, item ResponsesItem) []
 	out = append(out, i.closeMessageItem()...)
 	idx := i.compactionIndexFor(key)
 	i.compactionAnnounced[key] = true
+	if compactionRawID(item.Raw) == "" {
+		identity := compactionItemIdentity(item.Raw)
+		if identity != "" {
+			i.ensureCompactionState()
+			i.compactionIdentityByKey[key] = identity
+			i.compactionOpenAnon[identity] = append(i.compactionOpenAnon[identity], key)
+		}
+	}
 	out = append(out, i.enqueueEvent(&ResponsesStreamEvent{
 		Type:        "response.output_item.added",
 		OutputIndex: &idx,
@@ -165,5 +185,6 @@ func (i *ResponseInbound) emitCompactionDone(key string, item ResponsesItem) [][
 		OutputIndex: &idx,
 		Item:        &item,
 	}))
+	i.dropOpenCompactionKey(key)
 	return out
 }

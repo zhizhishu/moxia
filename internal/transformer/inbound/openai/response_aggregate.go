@@ -169,7 +169,17 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 						sourceOutputSlots[choice.Index] = snapshot
 					}
 				}
+				if delta.ResponsesItemID != nil {
+					if id := strings.TrimSpace(*delta.ResponsesItemID); id != "" {
+						msg.ResponsesItemID = &id
+					}
+				}
+				if delta.ResponsesPhase != nil {
+					msg.ResponsesPhase = delta.ResponsesPhase
+				}
+				snapshotHasCompaction := len(delta.ResponsesOutputSlots) > 0 && responsesOutputSlotsContainCompaction(delta.ResponsesOutputSlots)
 				builder := builderFor(choice.Index)
+				builder.setMessageIdentity(delta.ResponsesItemID, delta.ResponsesPhase)
 				msg.ResponsesAnnotations = append(msg.ResponsesAnnotations, delta.ResponsesAnnotations...)
 				msg.ResponsesWebSearchItems = append(msg.ResponsesWebSearchItems, delta.ResponsesWebSearchItems...)
 				for _, raw := range delta.ResponsesWebSearchItems {
@@ -220,8 +230,10 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 					existingChoice.Message.Role = delta.Role
 				}
 
-				// Append content
-				if delta.Content.Content != nil {
+				// Append content. A compaction snapshot's slots already carry the
+				// authoritative per-segment text, so feeding its flattened text into
+				// the delta builder would duplicate segments around compaction.
+				if delta.Content.Content != nil && !snapshotHasCompaction {
 					streamTextBuffer(contentBuf, choice.Index).WriteString(*delta.Content.Content)
 					builder.addText(*delta.Content.Content)
 				}
@@ -233,7 +245,7 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 					for _, part := range delta.Content.MultipleContent {
 						if part.ResponsesImage != nil {
 							builder.addImage(part.ResponsesImage.Index)
-						} else if part.Type == "text" && part.Text != nil {
+						} else if part.Type == "text" && part.Text != nil && !snapshotHasCompaction {
 							builder.addText(*part.Text)
 						}
 					}

@@ -54,3 +54,41 @@ func inboundCompactionLifecycleKey(itemID, sourceSlot string, outputIndex int, h
 	}
 	return ""
 }
+
+// resolveAnonymousCompactionKey maps a done/snapshot copy of an anonymous
+// compaction item onto an already-announced open slot with the same semantic
+// identity (one-to-one, in announcement order) so the original slot closes in
+// place instead of opening a duplicate added/done pair.
+func (i *ResponseInbound) resolveAnonymousCompactionKey(baseKey, identity string) string {
+	i.ensureCompactionState()
+	if baseKey != "" && (i.compactionAnnounced[baseKey] || i.compactionDone[baseKey]) {
+		return baseKey
+	}
+	if identity == "" {
+		return baseKey
+	}
+	if open := i.compactionOpenAnon[identity]; len(open) > 0 {
+		return open[0]
+	}
+	return baseKey
+}
+
+func (i *ResponseInbound) dropOpenCompactionKey(key string) {
+	identity := i.compactionIdentityByKey[key]
+	if identity == "" {
+		return
+	}
+	open := i.compactionOpenAnon[identity]
+	for idx, candidate := range open {
+		if candidate != key {
+			continue
+		}
+		open = append(open[:idx], open[idx+1:]...)
+		break
+	}
+	if len(open) == 0 {
+		delete(i.compactionOpenAnon, identity)
+	} else {
+		i.compactionOpenAnon[identity] = open
+	}
+}

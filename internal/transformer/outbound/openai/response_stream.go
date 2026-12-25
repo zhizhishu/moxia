@@ -87,16 +87,23 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 	case "response.output_text.delta":
 		if streamEvent.Delta != "" {
 			o.hasTextStream = true
+			o.recordStreamedText(&streamEvent)
+		}
+		deltaMessage := &model.Message{
+			Role: "assistant",
+			Content: model.MessageContent{
+				Content: lo.ToPtr(streamEvent.Delta),
+			},
+		}
+		if streamEvent.ItemID != nil {
+			if id := strings.TrimSpace(*streamEvent.ItemID); id != "" {
+				deltaMessage.ResponsesItemID = lo.ToPtr(id)
+			}
 		}
 		resp.Choices = []model.Choice{
 			{
 				Index: 0,
-				Delta: &model.Message{
-					Role: "assistant",
-					Content: model.MessageContent{
-						Content: lo.ToPtr(streamEvent.Delta),
-					},
-				},
+				Delta: deltaMessage,
 			},
 		}
 

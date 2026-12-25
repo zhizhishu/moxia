@@ -112,13 +112,19 @@ func (i *ResponseInbound) TransformStream(ctx context.Context, stream *model.Int
 			// delta, so emitTextContent can open the item with it.
 			if choice.Delta != nil && choice.Delta.ResponsesItemID != nil {
 				if id := strings.TrimSpace(*choice.Delta.ResponsesItemID); id != "" {
-					// A citation can identify a new message before its first text.
-					if i.messageItemID != "" && i.messageUpstreamID != "" && id != i.messageItemID &&
-						(len(choice.Delta.ResponsesAnnotations) > 0 || len(i.messageAnnotations) > 0 || len(i.webSearchAnnounced) > 0) {
-						events = append(events, i.closeMessageItem()...)
-						i.messagePhase = nil
+					if i.messageItemID != "" {
+						// A citation can identify a new message before its first text.
+						if i.messageUpstreamID != "" && id != i.messageItemID &&
+							(len(choice.Delta.ResponsesAnnotations) > 0 || len(i.messageAnnotations) > 0 || len(i.webSearchAnnounced) > 0) {
+							events = append(events, i.closeMessageItem()...)
+							i.messagePhase = nil
+							i.messageUpstreamID = id
+						}
+						// Otherwise keep the open item's id frozen; a terminal snapshot's
+						// message id must not re-key an already-open message.
+					} else {
+						i.messageUpstreamID = id
 					}
-					i.messageUpstreamID = id
 				}
 			}
 			// Carry a message item's `phase` (e.g. "commentary") from the upstream

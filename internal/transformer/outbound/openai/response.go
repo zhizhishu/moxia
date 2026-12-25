@@ -85,6 +85,10 @@ type ResponseOutbound struct {
 	compactionAnonSeq             int
 	compactionPendingAnon         map[string][]string
 	compactionDoneAnonRaw         map[string]int
+	compactionOpenAnon            map[string][]string
+	streamedTextByOutputIndex     map[int]string
+	streamedTextByItemID          map[string]string
+	streamedTextUnkeyed           string
 	imageItemsDone                map[string]bool
 	skipResponseMetadata          bool
 	upstreamTerminalSeen          bool

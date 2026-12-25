@@ -12,6 +12,11 @@ import (
 )
 
 func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...bool) *model.InternalLLMResponse {
+	native := len(nativeImages) != 0 && nativeImages[0]
+	return convertToLLMResponseFromResponsesSelecting(resp, native, nil)
+}
+
+func convertToLLMResponseFromResponsesSelecting(resp *ResponsesResponse, native bool, includeImage func(index int, item ResponsesItem) bool) *model.InternalLLMResponse {
 	if resp == nil {
 		return &model.InternalLLMResponse{
 			Object: "chat.completion",
@@ -161,7 +166,10 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 				outputSlots = append(outputSlots, model.ResponsesOutputSlot{Kind: "reasoning", Text: text, Signature: sig})
 			}
 		case "image_generation_call":
-			part := responsesImagePart(outputItem, index, len(nativeImages) != 0 && nativeImages[0])
+			if includeImage != nil && !includeImage(index, outputItem) {
+				continue
+			}
+			part := responsesImagePart(outputItem, index, native)
 			if part.ImageURL != nil || part.ResponsesImage != nil {
 				contentParts = append(contentParts, part)
 				outputSlots = append(outputSlots, model.ResponsesOutputSlot{Kind: "image", Index: index})
@@ -391,35 +399,48 @@ func (o *ResponseOutbound) firstImageDone(id string, index int) bool {
 }
 
 func (o *ResponseOutbound) terminalImageChoice(response *ResponsesResponse) *model.Choice {
+	hasImage := false
+	for _, item := range response.Output {
+		if item.Type == "image_generation_call" {
+			hasImage = true
+			break
+		}
+	}
+	if !hasImage {
+		return o.terminalOutputChoice(response)
+	}
+	converted := convertToLLMResponseFromResponsesSelecting(response, !o.skipResponseMetadata, func(index int, item ResponsesItem) bool {
+		return o.firstImageDone(item.ID, index)
+	})
 	var parts []model.MessageContentPart
-	var stripped *ResponsesResponse
-	for index, item := range response.Output {
-		if item.Type != "image_generation_call" {
-			continue
-		}
-		if stripped == nil {
-			copyResponse := *response
-			copyResponse.Output = append([]ResponsesItem(nil), response.Output...)
-			stripped = &copyResponse
-		}
-		stripped.Output[index] = ResponsesItem{} // preserve tool output indexes.
-		if o.firstImageDone(item.ID, index) {
-			part := responsesImagePart(item, index, !o.skipResponseMetadata)
-			if part.ImageURL != nil || part.ResponsesImage != nil {
+	if converted != nil && len(converted.Choices) > 0 && converted.Choices[0].Message != nil {
+		for _, part := range converted.Choices[0].Message.Content.MultipleContent {
+			if part.ResponsesImage != nil || part.ImageURL != nil {
 				parts = append(parts, part)
 			}
 		}
 	}
-	if stripped == nil {
-		return o.terminalOutputChoice(response)
-	}
-	choice := o.terminalOutputChoice(stripped)
+	choice := o.finishTerminalOutputChoice(response, converted)
 	if len(parts) == 0 {
 		return choice
 	}
 	if choice == nil {
 		choice = &model.Choice{Message: &model.Message{Role: "assistant"}}
 	}
-	choice.Message.Content.MultipleContent = append(choice.Message.Content.MultipleContent, parts...)
+	if o.hasTextStream {
+		choice.Message.Content.MultipleContent = append(choice.Message.Content.MultipleContent, parts...)
+		return choice
+	}
+	content := choice.Message.Content.MultipleContent
+	if len(content) > 0 && content[0].Type == "text" && content[0].Text != nil &&
+		content[0].ResponsesImage == nil && content[0].ImageURL == nil {
+		text := *content[0].Text
+		choice.Message.Content.Content = &text
+		content = content[1:]
+	}
+	if len(content) == 0 {
+		content = append(content, parts...)
+	}
+	choice.Message.Content.MultipleContent = content
 	return choice
 }

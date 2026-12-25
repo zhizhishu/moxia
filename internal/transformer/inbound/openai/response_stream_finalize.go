@@ -108,6 +108,7 @@ func (i *ResponseInbound) closeMessageItem() [][]byte {
 	// never inherits this item's upstream id.
 	i.messageItemID = ""
 	i.messageUpstreamID = ""
+	i.messageOpenUpstreamID = ""
 	i.messageAnnotations = nil
 	i.messageAnnotationIndex = 0
 	i.accumulatedText.Reset()

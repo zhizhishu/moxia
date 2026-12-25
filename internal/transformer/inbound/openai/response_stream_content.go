@@ -192,6 +192,7 @@ func (i *ResponseInbound) emitTextContent(content string) [][]byte {
 	// replays the id the upstream minted; only mint a msg_ fallback when the
 	// upstream sent none.
 	if i.messageItemID == "" {
+		i.messageOpenUpstreamID = i.messageUpstreamID
 		if i.messageUpstreamID != "" {
 			i.messageItemID = i.messageUpstreamID
 		} else {

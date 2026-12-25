@@ -94,6 +94,9 @@ func (o *ResponseOutbound) ensureCompactionState() {
 	if o.compactionDoneAnonRaw == nil {
 		o.compactionDoneAnonRaw = make(map[string]int)
 	}
+	if o.compactionOpenAnon == nil {
+		o.compactionOpenAnon = make(map[string][]string)
+	}
 }
 
 func (o *ResponseOutbound) allocateCompactionAnonSlot() string {
@@ -107,7 +110,7 @@ func (o *ResponseOutbound) allocateCompactionAnonSlot() string {
 // two distinct anonymous items with identical content are never merged.
 func (o *ResponseOutbound) resolveCompactionSourceSlot(streamEvent *ResponsesStreamEvent, raw []byte) (sourceSlot, rawKey string) {
 	o.ensureCompactionState()
-	rawKey = string(raw)
+	rawKey = compactionSemanticKey(raw)
 	id := ""
 	if streamEvent != nil && streamEvent.Item != nil {
 		id = strings.TrimSpace(streamEvent.Item.ID)
@@ -125,11 +128,11 @@ func (o *ResponseOutbound) resolveCompactionSourceSlot(streamEvent *ResponsesStr
 		o.compactionSourceByID[id] = key
 		return key, rawKey
 	}
-	if streamEvent != nil && streamEvent.OutputIndexPresent {
-		return fmt.Sprintf("idx:%d", streamEvent.OutputIndex), rawKey
-	}
 	isDone := streamEvent != nil && streamEvent.Type == "response.output_item.done"
 	if !isDone {
+		if streamEvent != nil && streamEvent.OutputIndexPresent {
+			return fmt.Sprintf("idx:%d", streamEvent.OutputIndex), rawKey
+		}
 		key := o.allocateCompactionAnonSlot()
 		if streamEvent != nil {
 			pendingKey := compactionAnonPendingKey(rawKey, streamEvent.OutputIndex, streamEvent.OutputIndexPresent)
@@ -145,6 +148,13 @@ func (o *ResponseOutbound) resolveCompactionSourceSlot(streamEvent *ResponsesStr
 		keys = append(keys, compactionAnonPendingKey(rawKey, 0, false))
 		if key := o.popCompactionAnonPending(keys...); key != "" {
 			return key, rawKey
+		}
+		if key := o.takeOpenCompactionAnon(rawKey); key != "" {
+			o.removePendingCompactionAnonSlot(key)
+			return key, rawKey
+		}
+		if streamEvent.OutputIndexPresent {
+			return fmt.Sprintf("idx:%d", streamEvent.OutputIndex), rawKey
 		}
 	}
 	return o.allocateCompactionAnonSlot(), rawKey
@@ -177,6 +187,13 @@ func handleCompactionStreamEvent(o *ResponseOutbound, streamEvent *ResponsesStre
 		}
 	} else if o.compactionAnnounced[lifecycle] {
 		return nil, true
+	}
+	if id == "" {
+		if isDone {
+			o.removeOpenCompactionAnon(rawKey, sourceSlot)
+		} else {
+			o.recordOpenCompactionAnon(rawKey, sourceSlot)
+		}
 	}
 
 	delta := &model.Message{Role: "assistant"}
@@ -234,7 +251,7 @@ func (o *ResponseOutbound) keepUnfinishedCompactions(output []ResponsesItem, mes
 		if len(raw) == 0 {
 			continue
 		}
-		rawKey := string(raw)
+		rawKey := compactionSemanticKey(raw)
 		if remainingAnon[rawKey] > 0 {
 			remainingAnon[rawKey]--
 			skipAnon[index] = true
@@ -281,8 +298,13 @@ func (o *ResponseOutbound) keepUnfinishedCompactions(output []ResponsesItem, mes
 		if len(raw) == 0 {
 			continue
 		}
-		rawKey := string(raw)
-		slotKey := o.allocateCompactionAnonSlot()
+		rawKey := compactionSemanticKey(raw)
+		slotKey := o.takeOpenCompactionAnon(rawKey)
+		if slotKey == "" {
+			slotKey = o.allocateCompactionAnonSlot()
+		} else {
+			o.removePendingCompactionAnonSlot(slotKey)
+		}
 		message.ResponsesCompactionItems = append(message.ResponsesCompactionItems, raw)
 		message.ResponsesCompactionItemSlots = append(message.ResponsesCompactionItemSlots, model.ResponsesCompactionSlot{
 			OutputIndex:    index,
@@ -291,5 +313,6 @@ func (o *ResponseOutbound) keepUnfinishedCompactions(output []ResponsesItem, mes
 			SourceSlot:     slotKey,
 		})
 		o.compactionDoneAnonRaw[rawKey]++
+		o.compactionDone[compactionLifecycleKey("", slotKey)] = true
 	}
 }

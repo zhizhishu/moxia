@@ -68,6 +68,10 @@ type ResponseInbound struct {
 	// Cleared alongside messageItemID so a later message item never inherits a
 	// stale upstream id.
 	messageUpstreamID string
+	// messageOpenUpstreamID freezes the upstream id captured when the current
+	// message item was opened, so a later terminal snapshot cannot re-key an
+	// already-open message onto a different upstream id.
+	messageOpenUpstreamID string
 
 	// Annotations may precede the first text delta; emit them once the part opens.
 	messageAnnotations     []ResponsesAnnotation
@@ -83,6 +87,11 @@ type ResponseInbound struct {
 	compactionOutputIdx map[string]int
 	compactionAnnounced map[string]bool
 	compactionDone      map[string]bool
+	// compactionIdentityByKey and compactionOpenAnon track anonymous items
+	// announced but not yet done, so a terminal snapshot closes the original
+	// slot by semantic identity instead of opening a duplicate slot.
+	compactionIdentityByKey map[string]string
+	compactionOpenAnon      map[string][]string
 
 	// glmInlineBuffer holds a GLM text run that is turning into inline tool call
 	// markup. GLM upstreams emit tool calls as literal text markup split across
