@@ -160,31 +160,31 @@ func TestScopedDebugCaptureRejectsPrefixHeadersAndMalformedShapes(t *testing.T) 
 
 func TestScopedDebugCaptureTightensProtocolHeaderShapes(t *testing.T) {
 	valid := map[string]string{
-		"Accept":                                "application/json, */*;q=0.8",
-		"Accept-Encoding":                       "gzip, deflate, br, zstd",
-		"Accept-Language":                       "zh-CN,zh;q=0.9,en;q=0.8",
-		"Cache-Control":                         "max-age=0, no-cache",
-		"Connection":                            "keep-alive",
-		"Content-Encoding":                      "gzip",
-		"Transfer-Encoding":                     "chunked",
-		"Server":                                "nginx/1.25.3 (Ubuntu)",
-		"User-Agent":                            "codex_cli_rs/0.42.0 (Ubuntu; x86_64)",
-		"Anthropic-Beta":                        "remote_compaction_v2, delta.sequence_number",
-		"X-Codex-Turn-Metadata":                 `{"turn_id":"turn-1","session_id":"sess-1","timestamp":1700000000000}`,
+		"Accept":                                 "application/json, */*;q=0.8",
+		"Accept-Encoding":                        "gzip, deflate, br, zstd",
+		"Accept-Language":                        "zh-CN,zh;q=0.9,en;q=0.8",
+		"Cache-Control":                          "max-age=0, no-cache",
+		"Connection":                             "keep-alive",
+		"Content-Encoding":                       "gzip",
+		"Transfer-Encoding":                      "chunked",
+		"Server":                                 "nginx/1.25.3 (Ubuntu)",
+		"User-Agent":                             "codex_cli_rs/0.42.0 (Ubuntu; x86_64)",
+		"Anthropic-Beta":                         "remote_compaction_v2, delta.sequence_number",
+		"X-Codex-Turn-Metadata":                  `{"turn_id":"turn-1","session_id":"sess-1","timestamp":1700000000000}`,
 		"X-Openai-Internal-Codex-Responses-Lite": "true",
 	}
 	invalid := map[string]string{
-		"Accept":                                "secret sentence with spaces",
-		"Accept-Encoding":                       "gzip;q=abc",
-		"Accept-Language":                       "not a language!",
-		"Cache-Control":                         "max-age=0, echo secret",
-		"Connection":                            "keep-alive, bad text",
-		"Content-Encoding":                      "gzip, evil text",
-		"Transfer-Encoding":                     "chunked, bad text",
-		"Server":                                "secret@text",
-		"User-Agent":                            strings.Repeat("a", 300),
-		"Anthropic-Beta":                        "beta with spaces",
-		"X-Codex-Turn-Metadata":                 `{"note":"private user text"}`,
+		"Accept":                                 "secret sentence with spaces",
+		"Accept-Encoding":                        "gzip;q=abc",
+		"Accept-Language":                        "not a language!",
+		"Cache-Control":                          "max-age=0, echo secret",
+		"Connection":                             "keep-alive, bad text",
+		"Content-Encoding":                       "gzip, evil text",
+		"Transfer-Encoding":                      "chunked, bad text",
+		"Server":                                 "secret@text",
+		"User-Agent":                             strings.Repeat("a", 300),
+		"Anthropic-Beta":                         "beta with spaces",
+		"X-Codex-Turn-Metadata":                  `{"note":"private user text"}`,
 		"X-Openai-Internal-Codex-Responses-Lite": "yes",
 	}
 	inbound := http.Header{}
@@ -237,6 +237,37 @@ func TestScopedDebugCaptureTightensProtocolHeaderShapes(t *testing.T) {
 	}
 	if got := scopedHeaderValue("X-Codex-Turn-Metadata", []string{`{"originator":"codex_app_server"}`}, nil); got != `{"originator":"codex_app_server"}` {
 		t.Fatalf("valid compact turn metadata lost: %q", got)
+	}
+}
+
+func TestScopedDebugCaptureCollapsesCaseDuplicateHeaderKeys(t *testing.T) {
+	inbound := http.Header{
+		"Anthropic-Version":   {"2023-06-01"},
+		"anthropic-version":   {"2023-06-01"},
+		"X-Dup":               {"alpha"},
+		"x-dup":               {"beta"},
+		"Authorization":       {"Bearer inbound-secret-one"},
+		"aUtHoRiZaTiOn":       {"Bearer inbound-secret-two"},
+	}
+	projected := scopedHeaderProjection(inbound, nil, true)
+	seen := map[string]int{}
+	for _, h := range projected {
+		key := strings.ToLower(h.Name)
+		seen[key]++
+		if scopedSensitiveHeader(h.Name) {
+			t.Fatalf("sensitive inbound duplicate stored: %+v", h)
+		}
+	}
+	if seen["anthropic-version"] != 1 || seen["x-dup"] != 1 || len(projected) != 2 {
+		t.Fatalf("case-duplicate inbound headers persisted more than once: %+v", projected)
+	}
+
+	outbound := scopedHeaderProjection(http.Header{
+		"Authorization": {"Bearer outbound-secret-one"},
+		"authorization": {"Bearer outbound-secret-two"},
+	}, nil, false)
+	if len(outbound) != 1 || outbound[0].Value != dbmodel.RelayLogDebugHeaderHiddenTag {
+		t.Fatalf("case-duplicate outbound credential must collapse to one hidden record: %+v", outbound)
 	}
 }
 

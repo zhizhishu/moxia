@@ -435,34 +435,62 @@ func debugHeaders(h http.Header) []dbmodel.RelayLogDebugHeader {
 	return debugHeaderList(h, nil)
 }
 
-func debugHeaderList(h http.Header, mask func(name, value string) string) []dbmodel.RelayLogDebugHeader {
-	if len(h) == 0 {
-		return nil
-	}
+type debugHeaderGroup struct {
+	name   string
+	values []string
+}
+
+// groupDebugHeaders collapses header map keys that differ only in case into one
+// logical record. Go canonicalizes real wire headers, but observation fixtures and
+// adapters can hand us mixed-case variants; persisting both would duplicate the
+// same diagnostic key.
+func groupDebugHeaders(h http.Header) []debugHeaderGroup {
 	names := make([]string, 0, len(h))
 	for name := range h {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	out := make([]dbmodel.RelayLogDebugHeader, 0, min(len(names), dbmodel.RelayLogDebugMaxHeaders))
+	groups := make([]debugHeaderGroup, 0, len(names))
+	index := make(map[string]int, len(names))
 	for _, name := range names {
+		key := strings.ToLower(strings.TrimSpace(name))
+		if key == "" {
+			key = name
+		}
+		if i, ok := index[key]; ok {
+			groups[i].values = append(groups[i].values, h[name]...)
+			continue
+		}
+		index[key] = len(groups)
+		groups = append(groups, debugHeaderGroup{name: name, values: append([]string(nil), h[name]...)})
+	}
+	return groups
+}
+
+func debugHeaderList(h http.Header, mask func(name, value string) string) []dbmodel.RelayLogDebugHeader {
+	if len(h) == 0 {
+		return nil
+	}
+	groups := groupDebugHeaders(h)
+	out := make([]dbmodel.RelayLogDebugHeader, 0, min(len(groups), dbmodel.RelayLogDebugMaxHeaders))
+	for _, group := range groups {
 		if len(out) >= dbmodel.RelayLogDebugMaxHeaders {
 			break
 		}
 		var value string
 		if mask != nil {
-			for _, entry := range h[name] {
-				if mask(name, entry) == dbmodel.RelayLogDebugHeaderHiddenTag {
+			for _, entry := range group.values {
+				if mask(group.name, entry) == dbmodel.RelayLogDebugHeaderHiddenTag {
 					value = dbmodel.RelayLogDebugHeaderHiddenTag
 					break
 				}
 			}
 		}
 		if value == "" {
-			value = strings.Join(h[name], ", ")
+			value = strings.Join(group.values, ", ")
 		}
 		value = truncateUTF8(value, dbmodel.RelayLogDebugMaxHeaderValue)
-		out = append(out, dbmodel.RelayLogDebugHeader{Name: truncateUTF8(name, 128), Value: value})
+		out = append(out, dbmodel.RelayLogDebugHeader{Name: truncateUTF8(group.name, 128), Value: value})
 	}
 	return out
 }

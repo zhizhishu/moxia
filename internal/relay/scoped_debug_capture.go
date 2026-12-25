@@ -14,7 +14,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -137,37 +136,52 @@ func scopedHeaderProjection(h http.Header, secrets []string, inbound bool) []dbm
 	if len(h) == 0 {
 		return nil
 	}
-	names := make([]string, 0, len(h))
-	for name := range h {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	out := make([]dbmodel.RelayLogDebugHeader, 0, min(len(names), dbmodel.RelayLogDebugMaxHeaders))
-	for _, name := range names {
+	groups := groupDebugHeaders(h)
+	out := make([]dbmodel.RelayLogDebugHeader, 0, min(len(groups), dbmodel.RelayLogDebugMaxHeaders))
+	for _, group := range groups {
 		if len(out) >= dbmodel.RelayLogDebugMaxHeaders {
 			break
 		}
-		if scopedSensitiveHeader(name) {
+		if scopedSensitiveHeader(group.name) {
 			if inbound {
 				// 入站认证头/Cookie 连名字都不保存，避免把凭据形态带进日志。
 				continue
 			}
 			out = append(out, dbmodel.RelayLogDebugHeader{
-				Name:  truncateUTF8(name, 128),
+				Name:  truncateUTF8(group.name, 128),
 				Value: dbmodel.RelayLogDebugHeaderHiddenTag,
 			})
 			continue
 		}
 		value := dbmodel.RelayLogDebugHeaderHiddenTag
-		if scopedProtocolHeader(name) {
-			value = scopedHeaderValue(name, h[name], secrets)
+		if scopedProtocolHeader(group.name) {
+			value = scopedHeaderValue(group.name, group.values, secrets)
 		}
 		out = append(out, dbmodel.RelayLogDebugHeader{
-			Name:  truncateUTF8(name, 128),
+			Name:  truncateUTF8(group.name, 128),
 			Value: value,
 		})
 	}
 	return out
+}
+
+func scopedNumericProtocolHeader(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "content-length", "openai-processing-ms", "x-stainless-timeout",
+		"x-stainless-read-timeout", "x-stainless-connect-timeout", "x-stainless-retry-count":
+		return true
+	default:
+		return false
+	}
+}
+
+func scopedHeaderHasExactSecret(raw string, secrets []string) bool {
+	for _, secret := range secrets {
+		if secret != "" && strings.Contains(raw, secret) {
+			return true
+		}
+	}
+	return false
 }
 
 // scopedHeaderValue 在截断前检查所有重复值：任一值形态不符、命中已知凭据或凭据形状就整头隐藏。
@@ -179,11 +193,17 @@ func scopedHeaderValue(name string, values []string, secrets []string) string {
 	if shape == nil {
 		return dbmodel.RelayLogDebugHeaderHiddenTag
 	}
+	numeric := scopedNumericProtocolHeader(name)
 	for _, raw := range values {
 		if raw == "" {
 			continue
 		}
-		if !shape(raw) || adminSafeUpstreamText(raw, secrets...) != raw {
+		if !shape(raw) || scopedHeaderHasExactSecret(raw, secrets) {
+			return dbmodel.RelayLogDebugHeaderHiddenTag
+		}
+		// Numeric protocol metadata (timeouts/lengths) must be capped, not hidden:
+		// xredact's long-hex rule would otherwise misclassify a 4096-digit timeout.
+		if !numeric && adminSafeUpstreamText(raw, secrets...) != raw {
 			return dbmodel.RelayLogDebugHeaderHiddenTag
 		}
 	}
