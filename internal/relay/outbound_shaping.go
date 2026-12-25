@@ -2,8 +2,8 @@ package relay
 
 import (
 	"net/http"
-	"strconv"
 	"net/http/httptest"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
