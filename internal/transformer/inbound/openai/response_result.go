@@ -210,6 +210,18 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 		}
 	}
 
+	// A real upstream Responses status wins over the finish-reason projection:
+	// an incomplete response that carries tool calls must stay incomplete rather
+	// than being promoted to completed by the tool_calls finish reason.
+	switch strings.ToLower(strings.TrimSpace(resp.ResponsesStatus)) {
+	case "incomplete":
+		result.Status = lo.ToPtr("incomplete")
+	case "failed", "error", "cancelled":
+		result.Status = lo.ToPtr("failed")
+	case "completed":
+		result.Status = lo.ToPtr("completed")
+	}
+
 	result.Output = insertResponseImages(result.Output, images)
 	// If no output items, create empty message
 	if len(result.Output) == 0 {

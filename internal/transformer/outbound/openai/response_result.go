@@ -18,6 +18,10 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 		}
 	}
 
+	status := ""
+	if resp.Status != nil {
+		status = strings.ToLower(strings.TrimSpace(*resp.Status))
+	}
 	result := &model.InternalLLMResponse{
 		ID:                resp.ID,
 		Object:            "chat.completion",
@@ -25,6 +29,7 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 		Created:           resp.CreatedAt,
 		ServiceTier:       resp.ServiceTier,
 		SystemFingerprint: resp.SystemFingerprint,
+		ResponsesStatus:   status,
 	}
 
 	var (
@@ -170,17 +175,19 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 		}
 	}
 
-	// Set finish reason based on status
-	if len(toolCalls) > 0 {
-		choice.FinishReason = lo.ToPtr("tool_calls")
-	} else if resp.Status != nil {
-		switch strings.ToLower(strings.TrimSpace(*resp.Status)) {
-		case "completed":
+	// Set finish reason based on status. A terminal non-completed status wins over
+	// tool calls: an incomplete response that carries a tool call must still report
+	// "length" so downstream keeps status=incomplete instead of completed.
+	switch status {
+	case "failed", "error", "cancelled":
+		choice.FinishReason = lo.ToPtr("error")
+	case "incomplete":
+		choice.FinishReason = lo.ToPtr("length")
+	default:
+		if len(toolCalls) > 0 {
+			choice.FinishReason = lo.ToPtr("tool_calls")
+		} else if status == "completed" {
 			choice.FinishReason = lo.ToPtr("stop")
-		case "failed", "error", "cancelled":
-			choice.FinishReason = lo.ToPtr("error")
-		case "incomplete":
-			choice.FinishReason = lo.ToPtr("length")
 		}
 	}
 

@@ -308,7 +308,7 @@ runIterator:
 				if releaseGate != nil {
 					defer releaseGate.Release()
 				}
-				return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, clientSessionKey, forwardCompactCursor, releaseGate)
+				return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, clientSessionKey, forwardCompactCursor, usedKey.ID, releaseGate)
 			}()
 			if errors.Is(fwdErr, errRescuePlanRevoked) {
 				span.End(model.AttemptSkipped, 0, errRescuePlanRevoked.strategy)

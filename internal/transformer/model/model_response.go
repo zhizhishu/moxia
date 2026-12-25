@@ -60,6 +60,12 @@ type InternalLLMResponse struct {
 	// e.g. "free", "standard", "premium"
 	ServiceTier string `json:"service_tier,omitempty"`
 
+	// ResponsesStatus carries the upstream Responses API terminal status
+	// (completed/incomplete/...) verbatim so the non-stream inbound projection
+	// reports the real status even when the choice also carries tool calls. It is
+	// internal-only and never serialized into any client-facing protocol body.
+	ResponsesStatus string `json:"-"`
+
 	// Error is the error information, will present if request to llm service failed with status >= 400.
 	Error *ResponseError `json:"error,omitempty"`
 }

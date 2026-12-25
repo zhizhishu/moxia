@@ -154,6 +154,17 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	prepared := preparedOutboundAttempt{originalStream: original.stream}
 
 	rawPassthrough := ra.rawResponsesPassthroughActive()
+	if !rawPassthrough && ra.rawResponsesPassthroughEligible() {
+		// The raw-passthrough contract still runs the session ownership rules; when
+		// they would strip/rewrite anything this attempt takes the existing
+		// conversion path so the protection is identical to before.
+		if reason, stripEncrypted := ra.rawPassthroughOwnershipFallbackReason(); reason != "" {
+			log.Infof("never responses passthrough falls back to conversion on channel %s: %s", ra.channel.Name, reason)
+			if stripEncrypted {
+				stripResponsesEncryptedContent(req)
+			}
+		}
+	}
 	if rawPassthrough {
 		prepared.forwardedPreviousResponseID = req.PreviousResponseID
 	} else {

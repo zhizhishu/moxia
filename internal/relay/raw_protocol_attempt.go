@@ -44,7 +44,7 @@ func rawProtocolAttempt(
 	clientSessionKey string,
 	forwardCompactCursor bool,
 ) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, upstreamResponseID string, err error) {
-	return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, channelKey, firstTokenTimeOutSec, metrics, actualModel, clientSessionKey, forwardCompactCursor, nil)
+	return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, channelKey, firstTokenTimeOutSec, metrics, actualModel, clientSessionKey, forwardCompactCursor, 0, nil)
 }
 
 // rawProtocolAttemptWithGate 转发一次 raw 协议请求。gateTicket 是选路循环为本次尝试
@@ -66,6 +66,7 @@ func rawProtocolAttemptWithGate(
 	actualModel string,
 	clientSessionKey string,
 	forwardCompactCursor bool,
+	channelKeyID int,
 	gateTicket *balancer.GateAdmission,
 ) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, upstreamResponseID string, err error) {
 	targetURL, err := rawProtocolTargetURL(channel, options)
@@ -82,6 +83,21 @@ func rawProtocolAttemptWithGate(
 	var contentType string
 	var outBoundary string
 	rawCompact := rawCompactPassthroughActive(options, channel)
+	compactForeignOwner := false
+	if rawCompact {
+		reqTokenID, reqUserID := 0, 0
+		if metrics != nil {
+			reqTokenID, reqUserID = metrics.APIKeyID, metrics.UserID
+		} else if c != nil {
+			reqTokenID, reqUserID = c.GetInt("api_key_id"), c.GetInt("user_id")
+		}
+		if reason := rawCompactSessionOwnershipFallbackReason(ctx, jsonPayload, channel, channelKeyID, reqTokenID, reqUserID); reason != "" {
+			log.Infof("raw responses compact passthrough falls back to conversion on channel %s: %s", channel.Name, reason)
+			rawCompact = false
+			compactForeignOwner = true
+			forwardCompactCursor = false
+		}
+	}
 
 	if rawCompact {
 		src, rerr := bc.NewReader()
@@ -132,6 +148,9 @@ func rawProtocolAttemptWithGate(
 		}
 		if isResponsesCompactRawProtocol(options) && !forwardCompactCursor {
 			delete(attemptPayload, "previous_response_id")
+		}
+		if compactForeignOwner {
+			removeEncryptedContentFields(attemptPayload)
 		}
 		if isResponsesCompactRawProtocol(options) {
 			sanitizeRawResponsesPayloadInputItemIDs(attemptPayload)

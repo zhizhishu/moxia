@@ -1,6 +1,9 @@
 package relay
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
 	"sort"
 	"strings"
@@ -49,7 +52,10 @@ func rawResponsesChannelAllowsPassthrough(channel *dbmodel.Channel) bool {
 	return true
 }
 
-func (ra *relayAttempt) rawResponsesPassthroughActive() bool {
+// rawResponsesPassthroughEligible reports whether this attempt matches the raw
+// passthrough channel/request contract, ignoring session ownership. Callers that
+// only need the final decision use rawResponsesPassthroughActive.
+func (ra *relayAttempt) rawResponsesPassthroughEligible() bool {
 	if ra == nil || ra.channel == nil || ra.internalRequest == nil {
 		return false
 	}
@@ -82,6 +88,116 @@ func (ra *relayAttempt) rawResponsesPassthroughActive() bool {
 		return false
 	}
 	return true
+}
+
+func (ra *relayAttempt) rawResponsesPassthroughActive() bool {
+	if !ra.rawResponsesPassthroughEligible() {
+		return false
+	}
+	reason, _ := ra.rawPassthroughOwnershipFallbackReason()
+	return reason == ""
+}
+
+// rawPassthroughSessionProbe reads the session-ownership inputs from the untouched
+// raw client body. Reading RawRequest keeps the decision stable after the regular
+// conversion path strips or rewrites the mutable internal request fields.
+func rawPassthroughSessionProbe(raw []byte) (previous string, storeDisabled, hasEncrypted bool) {
+	if len(raw) == 0 {
+		return "", false, false
+	}
+	hasEncrypted = bytes.Contains(raw, []byte(`"encrypted_content"`))
+	if !bytes.Contains(raw, []byte(`"previous_response_id"`)) {
+		return "", false, hasEncrypted
+	}
+	var probe struct {
+		PreviousResponseID *string `json:"previous_response_id"`
+		Store              *bool   `json:"store"`
+	}
+	if json.Unmarshal(raw, &probe) != nil {
+		return "", false, hasEncrypted
+	}
+	if probe.PreviousResponseID != nil {
+		previous = strings.TrimSpace(*probe.PreviousResponseID)
+	}
+	storeDisabled = probe.Store != nil && !*probe.Store
+	return previous, storeDisabled, hasEncrypted
+}
+
+// rawPassthroughOwnershipFallbackReason runs the existing session-cursor and
+// encrypted-content ownership rules as a READ-ONLY check. An empty reason means
+// the raw passthrough may forward the original bytes untouched; a non-empty reason
+// means this attempt must take the regular conversion path so the existing
+// protection strips/rewrites the request exactly as before. The bool reports
+// whether foreign-owner encrypted content must be stripped explicitly: the
+// conversion path drops the cursor first, which would otherwise hide the owner
+// from its own encrypted-content check.
+func (ra *relayAttempt) rawPassthroughOwnershipFallbackReason() (string, bool) {
+	if ra == nil || ra.internalRequest == nil || ra.channel == nil {
+		return "", false
+	}
+	previous, storeDisabled, hasEncrypted := rawPassthroughSessionProbe(ra.internalRequest.RawRequest)
+	if previous == "" && !hasEncrypted {
+		return "", false
+	}
+	var (
+		owner responsesSessionEntry
+		ok    bool
+	)
+	if previous != "" {
+		owner, ok = responsesSessionOwnerWithContext(ra.context(), previous)
+	}
+	tenantMatches := ok && responsesSessionOwnerMatches(owner, ra.apiKeyID, ra.userID)
+	attemptMatches := tenantMatches && ra.channel.ID == owner.channelID && ra.usedKey.ID == owner.channelKeyID
+	foreignOwner := ok && !attemptMatches
+	if previous != "" {
+		switch {
+		case ok && !tenantMatches:
+			return "foreign_session_cursor_owner", hasEncrypted
+		case tenantMatches:
+			source := strings.TrimSpace(owner.source)
+			if strings.EqualFold(source, responseSessionSourceChat) ||
+				(source == "" && looksLikeChatCompletionID(previous)) {
+				return "chat_sourced_session_cursor", false
+			}
+			if !attemptMatches {
+				return "session_cursor_channel_key_mismatch", hasEncrypted
+			}
+		case storeDisabled || !ra.canTrustStickyForUnknownResponsesCursor():
+			return "unknown_session_cursor", false
+		}
+	}
+	if hasEncrypted && foreignOwner {
+		return "foreign_encrypted_content_owner", true
+	}
+	return "", false
+}
+
+// rawCompactSessionOwnershipFallbackReason is the read-only ownership check for
+// the /responses/compact raw passthrough. Only a recorded owner that belongs to a
+// different tenant or another channel/key triggers the conversion fallback; an
+// unknown cursor is left on the raw path (round-6 compact contract).
+func rawCompactSessionOwnershipFallbackReason(ctx context.Context, payload map[string]any, channel *dbmodel.Channel, channelKeyID, reqTokenID, reqUserID int) string {
+	if channel == nil {
+		return ""
+	}
+	previous := rawProtocolPreviousResponseID(payload)
+	if previous == "" {
+		return ""
+	}
+	owner, ok := responsesSessionOwnerWithContext(ctx, previous)
+	if !ok {
+		return ""
+	}
+	if !responsesSessionOwnerMatches(owner, reqTokenID, reqUserID) {
+		return "foreign_session_cursor_owner"
+	}
+	if channel.ID != owner.channelID {
+		return "session_cursor_channel_mismatch"
+	}
+	if channelKeyID != 0 && channelKeyID != owner.channelKeyID {
+		return "session_cursor_key_mismatch"
+	}
+	return ""
 }
 
 // keepNeverResponsesResponseIdentity reports whether the client projection must
