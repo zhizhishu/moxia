@@ -230,6 +230,8 @@ func TestScopedDebugCaptureTightensProtocolHeaderShapes(t *testing.T) {
 		`{"turn_id":{"nested":"x"}}`,
 		`{"turn_id":"turn-1","timestamp":1234567890123456789012345}`,
 		`{"turn_id":"turn-1","extra":"secret"}`,
+		`{"turn_id":"turn-1","turn_id":"turn-2"}`,
+		`{"turn_id":"bad value","turn_id":"turn-1"}`,
 	} {
 		if got := scopedHeaderValue("X-Codex-Turn-Metadata", []string{value}, nil); got != dbmodel.RelayLogDebugHeaderHiddenTag {
 			t.Fatalf("malformed turn metadata must be hidden: %s -> %q", value, got)
@@ -457,5 +459,69 @@ func TestScopedDebugCaptureProjectsSafeProtocolAndTiming(t *testing.T) {
 	}
 	if len(raw) > dbmodel.RelayLogDebugMaxTotalBytes {
 		t.Fatalf("scoped debug info exceeds cap: %d", len(raw))
+	}
+}
+
+func TestDiagnosticDebugJSONDedupesHeaderKeys(t *testing.T) {
+	regular := debugHeaders(http.Header{
+		"Anthropic-Version": {"2023-06-01"},
+		"anthropic-version": {"2023-06-01"},
+		"X-Dup":             {"alpha"},
+		"x-dup":             {"beta"},
+	})
+	seen := map[string]int{}
+	for _, h := range regular {
+		seen[strings.ToLower(h.Name)]++
+	}
+	if len(regular) != 2 || seen["anthropic-version"] != 1 || seen["x-dup"] != 1 {
+		t.Fatalf("regular debug headers kept duplicate keys: %+v", regular)
+	}
+	if regular[1].Name != "X-Dup" || regular[1].Value != "alpha, beta" {
+		t.Fatalf("regular debug merged header drifted: %+v", regular)
+	}
+
+	row := dbmodel.RelayLog{
+		DebugInfo: &dbmodel.RelayLogDebugInfo{
+			InboundHeaders: []dbmodel.RelayLogDebugHeader{
+				{Name: "X-Inbound", Value: "one"},
+				{Name: "x-inbound", Value: "two"},
+			},
+			Calls: []dbmodel.RelayLogDebugCall{{
+				ChannelID: 1,
+				RequestHeaders: []dbmodel.RelayLogDebugHeader{
+					{Name: "Authorization", Value: "Bearer first"},
+					{Name: "authorization", Value: "Bearer second"},
+					{Name: "X-Dup", Value: "alpha"},
+					{Name: "x-dup", Value: "beta"},
+				},
+				ResponseHeaders: []dbmodel.RelayLogDebugHeader{
+					{Name: "Set-Cookie", Value: "a=1"},
+					{Name: "set-cookie", Value: "b=2"},
+				},
+			}},
+		},
+	}
+	op.ProjectOperatorLogContent(&row)
+	if row.DebugInfo == nil {
+		t.Fatal("operator projection dropped debug info")
+	}
+	if got := row.DebugInfo.InboundHeaders; len(got) != 1 || got[0].Name != "X-Inbound" || got[0].Value != "one, two" {
+		t.Fatalf("operator inbound debug headers kept duplicate keys: %+v", got)
+	}
+	req := row.DebugInfo.Calls[0].RequestHeaders
+	if len(req) != 2 || req[0].Name != "Authorization" || req[0].Value != dbmodel.RelayLogDebugHeaderHiddenTag ||
+		req[1].Name != "X-Dup" || req[1].Value != "alpha, beta" {
+		t.Fatalf("operator request debug headers kept duplicate keys: %+v", req)
+	}
+	respHeaders := row.DebugInfo.Calls[0].ResponseHeaders
+	if len(respHeaders) != 1 || respHeaders[0].Value != dbmodel.RelayLogDebugHeaderHiddenTag {
+		t.Fatalf("operator response debug headers kept duplicate keys: %+v", respHeaders)
+	}
+	raw, err := json.Marshal(row.DebugInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(raw), `"name":"X-Dup"`) != 1 || strings.Count(string(raw), `"name":"X-Inbound"`) != 1 {
+		t.Fatalf("serialized diagnostic JSON still carries duplicate header keys: %s", raw)
 	}
 }

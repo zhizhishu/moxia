@@ -1,5 +1,7 @@
 package model
 
+import "strings"
+
 // 日志模式（log_mode）：普通 / 调试。
 //
 // 普通（默认）：运行日志只打 warn 及以上；中继日志照旧记录，不多存任何东西。
@@ -62,6 +64,52 @@ type RelayLogDebugInfo struct {
 type RelayLogDebugHeader struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+}
+
+// DedupeRelayLogDebugHeaders collapses case-insensitive duplicate header names
+// into one record while preserving first-seen order and distinct value order.
+// Older persisted debug rows and manually built diagnostic lists can carry
+// case-variant duplicates; every diagnostic output should emit one key per name.
+func DedupeRelayLogDebugHeaders(headers []RelayLogDebugHeader) []RelayLogDebugHeader {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make([]RelayLogDebugHeader, 0, len(headers))
+	index := make(map[string]int, len(headers))
+	values := make([]map[string]struct{}, 0, len(headers))
+	for _, h := range headers {
+		key := strings.ToLower(strings.TrimSpace(h.Name))
+		if key == "" {
+			key = h.Name
+		}
+		if i, ok := index[key]; ok {
+			if h.Value == "" || out[i].Value == RelayLogDebugHeaderHiddenTag {
+				continue
+			}
+			if h.Value == RelayLogDebugHeaderHiddenTag {
+				out[i].Value = RelayLogDebugHeaderHiddenTag
+				continue
+			}
+			if _, dup := values[i][h.Value]; dup {
+				continue
+			}
+			values[i][h.Value] = struct{}{}
+			if out[i].Value == "" {
+				out[i].Value = h.Value
+			} else {
+				out[i].Value += ", " + h.Value
+			}
+			continue
+		}
+		index[key] = len(out)
+		seen := map[string]struct{}{}
+		if h.Value != "" {
+			seen[h.Value] = struct{}{}
+		}
+		values = append(values, seen)
+		out = append(out, h)
+	}
+	return out
 }
 
 type RelayLogDebugRoute struct {

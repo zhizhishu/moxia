@@ -32,6 +32,7 @@ func ProjectOperatorLogContent(row *model.RelayLog) {
 		for i := range info.InboundHeaders {
 			info.InboundHeaders[i].Value = projectOperatorLogText(info.InboundHeaders[i].Value)
 		}
+		info.InboundHeaders = model.DedupeRelayLogDebugHeaders(info.InboundHeaders)
 		info.Calls = slices.Clone(info.Calls)
 		for i := range info.Calls {
 			call := &info.Calls[i]
@@ -65,5 +66,5 @@ func projectOperatorHeaders(headers []model.RelayLogDebugHeader) []model.RelayLo
 			headers[i].Value = projectOperatorLogText(h.Value)
 		}
 	}
-	return headers
+	return model.DedupeRelayLogDebugHeaders(headers)
 }

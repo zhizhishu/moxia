@@ -452,7 +452,7 @@ func scopedTurnMetadataHeader(v string) bool {
 	if len(trimmed) < 2 || len(trimmed) > 512 || !scopedASCIIPrintable(trimmed, 512) {
 		return false
 	}
-	if trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' || !json.Valid([]byte(trimmed)) {
+	if trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' || !json.Valid([]byte(trimmed)) || scopedJSONObjectHasDuplicateKeys(trimmed) {
 		return false
 	}
 	var fields map[string]json.RawMessage

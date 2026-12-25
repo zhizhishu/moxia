@@ -11,6 +11,7 @@ package relay
 // 采集只读请求/响应对象，不改动真实传输字节。
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -224,6 +225,37 @@ func scopedJoinedHeaderSafe(v string) bool {
 		}
 	}
 	return true
+}
+
+// scopedJSONObjectHasDuplicateKeys reports whether a raw JSON object repeats a
+// key. encoding/json silently keeps the last duplicate, so shape validation must
+// reject duplicates before any nested JSON header value enters diagnostic output.
+func scopedJSONObjectHasDuplicateKeys(raw string) bool {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return true
+	}
+	seen := map[string]struct{}{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return true
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return true
+		}
+		if _, dup := seen[key]; dup {
+			return true
+		}
+		seen[key] = struct{}{}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func scopedDebugURL(u *url.URL, secrets []string) string {
