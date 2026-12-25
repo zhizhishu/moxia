@@ -71,6 +71,9 @@ func (i *MessagesInbound) TransformRequest(ctx context.Context, body []byte) (*m
 	if anthropicReq.Metadata != nil {
 		chatReq.Metadata["user_id"] = anthropicReq.Metadata.UserID
 	}
+	if strings.TrimSpace(anthropicReq.AnthropicVersion) != "" {
+		chatReq.TransformOptions.AnthropicVersion = strings.TrimSpace(anthropicReq.AnthropicVersion)
+	}
 
 	// Convert messages
 	messages := make([]model.Message, 0, len(anthropicReq.Messages))
@@ -227,7 +230,8 @@ func (i *MessagesInbound) TransformRequest(ctx context.Context, body []byte) (*m
 							Name:      lo.FromPtr(block.Name),
 							Arguments: string(block.Input),
 						},
-						CacheControl: convertToLLMCacheControl(block.CacheControl),
+						CacheControl:  convertToLLMCacheControl(block.CacheControl),
+						ServerToolUse: block.Type == "server_tool_use",
 					})
 					hasContent = true
 				}

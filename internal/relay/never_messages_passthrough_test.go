@@ -1,0 +1,196 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+)
+
+func TestNeverMessagesPassthroughKeepsRawBodyByteExact(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupRelayChannelGateDB(t)
+	upstream := newMessagesCaptureUpstream(t, messagesAnthropicJSONReply)
+	createMessagesD4Channel(t, upstream.baseURL(), "claude-opus-5-5", nil)
+
+	rawBody := "{\n  \"messages\": [{\"role\":\"user\",\"content\":\"hi\"}],\n  \"model\": \"claude-opus-5-5\",\n  \"max_tokens\": 16,\n  \"safeguards\": {\"b\": 1, \"a\": 2}\n}"
+	rec := doMessagesD4Request(t, rawBody, map[string]string{
+		"Anthropic-Version": "2023-06-01",
+		"X-Api-Key":         "sk-messages-d4-client-secret",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	shots := upstream.captured()
+	if len(shots) != 1 {
+		t.Fatalf("upstream calls=%d", len(shots))
+	}
+	if string(shots[0].body) != rawBody {
+		t.Fatalf("raw messages body changed:\n got=%q\nwant=%q", string(shots[0].body), rawBody)
+	}
+	for name, values := range shots[0].header {
+		for _, v := range values {
+			if strings.Contains(v, "sk-messages-d4-client-secret") {
+				t.Fatalf("client credential leaked upstream in header %s", name)
+			}
+		}
+	}
+}
+
+func TestNeverMessagesPassthroughFallsBackForMapping(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupRelayChannelGateDB(t)
+	upstream := newMessagesCaptureUpstream(t, messagesAnthropicJSONReply)
+	createMessagesD4Channel(t, upstream.baseURL(), "claude-opus-5-5", func(ch *dbmodel.Channel) {
+		ch.ModelMapping = map[string]string{"claude-client": "claude-opus-5-5"}
+	})
+	rawBody := "{ \"messages\": [{\"role\":\"user\",\"content\":\"hi\"}], \"model\": \"claude-client\", \"max_tokens\": 16 }"
+	rec := doMessagesD4Request(t, rawBody, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	shots := upstream.captured()
+	if len(shots) != 1 {
+		t.Fatalf("upstream calls=%d", len(shots))
+	}
+	if string(shots[0].body) == rawBody {
+		t.Fatal("mapping channel must not use raw messages passthrough")
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(shots[0].body, &payload); err != nil {
+		t.Fatalf("upstream body invalid: %v body=%s", err, shots[0].body)
+	}
+	if payload["model"] != "claude-opus-5-5" {
+		t.Fatalf("upstream model=%v, want mapped claude-opus-5-5", payload["model"])
+	}
+}
+
+func TestNeverMessagesPassthroughFallsBackForPromptRewrite(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayChannelGateDB(t)
+	upstream := newMessagesCaptureUpstream(t, messagesAnthropicJSONReply)
+	createMessagesD4Channel(t, upstream.baseURL(), "claude-opus-5-5", nil)
+	rule := dbmodel.PromptRule{
+		Name:        "d4-prompt-rule",
+		Enabled:     true,
+		Text:        "D4_PROMPT_MARKER",
+		Position:    dbmodel.PromptRulePositionBefore,
+		PlanMode:    dbmodel.PromptRulePlanModeAll,
+		ChannelMode: dbmodel.PromptRuleChannelModeAll,
+		ModelMode:   dbmodel.PromptRuleModelModeAll,
+		Audience:    dbmodel.PromptAudienceAll,
+	}
+	if err := op.PromptRuleCreate(&rule, ctx); err != nil {
+		t.Fatalf("create prompt rule: %v", err)
+	}
+	rawBody := "{ \"messages\": [{\"role\":\"user\",\"content\":\"hi\"}], \"model\": \"claude-opus-5-5\", \"max_tokens\": 16 }"
+	rec := doMessagesD4Request(t, rawBody, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	shots := upstream.captured()
+	if len(shots) != 1 {
+		t.Fatalf("upstream calls=%d", len(shots))
+	}
+	if string(shots[0].body) == rawBody {
+		t.Fatal("prompt rewrite must disable raw messages passthrough")
+	}
+	if !strings.Contains(string(shots[0].body), "D4_PROMPT_MARKER") {
+		t.Fatalf("prompt rewrite missing from upstream body: %s", shots[0].body)
+	}
+}
+
+func TestNeverMessagesPassthroughFallsBackForOwnershipConflict(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayChannelGateDB(t)
+	clearResponsesSessionCacheForTest()
+	t.Cleanup(clearResponsesSessionCacheForTest)
+	upstream := newMessagesCaptureUpstream(t, messagesAnthropicJSONReply)
+	channel := createMessagesD4Channel(t, upstream.baseURL(), "claude-opus-5-5", nil)
+	reloaded, err := op.ChannelGet(channel.ID, ctx)
+	if err != nil || len(reloaded.Keys) == 0 {
+		t.Fatalf("reload channel: %v", err)
+	}
+	keyID := reloaded.Keys[0].ID
+	ownerKeyID, ownerUserID := createNeverPassthroughTestKey(t, "d4-owner", "d4-owner-key")
+	borrowerKeyID, borrowerUserID := createNeverPassthroughTestKey(t, "d4-borrower", "d4-borrower-key")
+	const cursor = "resp_d4_foreign_owner"
+	const encrypted = "gAAAAABd4foreignowner"
+	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID, ownerKeyID, ownerUserID, "", responseSessionSourceResponses)
+
+	rawBody := `{"model":"claude-opus-5-5","max_tokens":16,"previous_response_id":"` + cursor + `","encrypted_content":"` + encrypted + `","messages":[{"role":"user","content":"hi"}]}`
+	rec := doMessagesD4RequestAs(t, rawBody, nil, borrowerKeyID, borrowerUserID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	shots := upstream.captured()
+	if len(shots) != 1 {
+		t.Fatalf("upstream calls=%d", len(shots))
+	}
+	if string(shots[0].body) == rawBody {
+		t.Fatal("ownership conflict must disable raw messages passthrough")
+	}
+	if strings.Contains(string(shots[0].body), cursor) || strings.Contains(string(shots[0].body), encrypted) {
+		t.Fatalf("foreign ownership data reached upstream: %s", shots[0].body)
+	}
+}
+
+func TestNeverMessagesPassthroughFallsBackForAuditAndReplyGuard(t *testing.T) {
+	t.Run("request_audit_required_uses_conversion_and_still_blocks", func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		setupRelayChannelGateDB(t)
+		upstream := newMessagesCaptureUpstream(t, messagesAnthropicJSONReply)
+		createMessagesD4Channel(t, upstream.baseURL(), "claude-opus-5-5", nil)
+		cfg := `{"enabled":true,"scope":"global","block_response_mode":"http_400","rules":[{"id":"d4","enabled":true,"literals":["D4_AUDIT_BLOCK"],"action":"block","threshold":0.5}]}`
+		if err := op.SettingSetString(dbmodel.SettingKeyRequestAudit, cfg); err != nil {
+			t.Fatalf("set audit: %v", err)
+		}
+		t.Cleanup(func() { _ = op.SettingSetString(dbmodel.SettingKeyRequestAudit, "") })
+
+		passingBody := "{ \"messages\": [{\"role\":\"user\",\"content\":\"hi\"}], \"model\": \"claude-opus-5-5\", \"max_tokens\": 16 }"
+		rec := doMessagesD4Request(t, passingBody, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("passing audit status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		shots := upstream.captured()
+		if len(shots) != 1 || string(shots[0].body) == passingBody {
+			t.Fatalf("audited channel must use conversion path, shots=%d body=%s", len(shots), shots)
+		}
+
+		blockingBody := "{ \"messages\": [{\"role\":\"user\",\"content\":\"D4_AUDIT_BLOCK\"}], \"model\": \"claude-opus-5-5\", \"max_tokens\": 16 }"
+		rec = doMessagesD4Request(t, blockingBody, nil)
+		if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "request_audit_blocked") {
+			t.Fatalf("audit block was bypassed: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if upstream.hitCount() != 1 {
+			t.Fatalf("blocked request dispatched upstream: hits=%d", upstream.hitCount())
+		}
+	})
+
+	t.Run("reply_guard_required_uses_conversion", func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		setupRelayChannelGateDB(t)
+		upstream := newMessagesCaptureUpstream(t, messagesAnthropicJSONReply)
+		createMessagesD4Channel(t, upstream.baseURL(), "claude-opus-5-5", nil)
+		cfg := `{"enabled":true,"scope":"global","reply_guard":{"enabled":true,"rules":[{"id":"brand","name":"brand","enabled":true,"keywords":["DeepSeek"]}]}}`
+		if err := op.SettingSetString(dbmodel.SettingKeyRequestAudit, cfg); err != nil {
+			t.Fatalf("set reply guard: %v", err)
+		}
+		t.Cleanup(func() { _ = op.SettingSetString(dbmodel.SettingKeyRequestAudit, "") })
+
+		rawBody := "{ \"messages\": [{\"role\":\"user\",\"content\":\"hi\"}], \"model\": \"claude-opus-5-5\", \"max_tokens\": 16 }"
+		rec := doMessagesD4Request(t, rawBody, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		shots := upstream.captured()
+		if len(shots) != 1 || string(shots[0].body) == rawBody {
+			t.Fatalf("reply-guard channel must use conversion path: shots=%d body=%s", len(shots), shots)
+		}
+	})
+}

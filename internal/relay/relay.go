@@ -190,7 +190,11 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 	responsesToolCallTerminalSeen := false
 	requireResponsesCompleted := ra.requiresUpstreamResponsesCompleted(outAdapter)
 	nativeState := newNativeResponsesStreamState(ra, outAdapter)
+	messagesTerm := newMessagesTerminal(ra, outAdapter)
 	streamTerminalSeen := func() bool {
+		if messagesTerm.active {
+			return messagesTerm.Complete()
+		}
 		if !seenMeaningfulChunk {
 			return false
 		}
@@ -217,6 +221,11 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		case inbound.InboundTypeOpenAIChat, inbound.InboundTypeOpenAIResponse, inbound.InboundTypeAnthropic:
 		default:
 			return false
+		}
+		if messagesTerm.active {
+			// A real upstream Messages turn completes only on message_stop.
+			// stop_reason (message_delta), [DONE], and bare EOF cannot sign it.
+			return !messagesTerm.Complete()
 		}
 		return !upstreamTerminalSeen && !streamDoneSeen && !sawUpstreamCompletion &&
 			!upstreamFinishSeen && !responsesToolCallTerminalSeen
@@ -490,6 +499,12 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			// Classify once; after a native terminal only [DONE] is accepted (late
 			// business events are ignored without resetting timers or progress).
 			eventClass := classifyStreamEvent(r.data)
+			messagesTerm.Observe(r.eventType, eventClass)
+			if messagesTerm.active && eventClass.isDone {
+				// A Messages producer must end with message_stop; a transport
+				// [DONE] sentinel is not a substitute.
+				continue
+			}
 			if nativeState != nil && nativeState.terminalSeen && !eventClass.isDone {
 				continue
 			}
@@ -499,6 +514,9 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				upstreamResponsesCompletedSeen = true
 			}
 			isTerminalEvent := eventClass.isTerminal(r.eventType)
+			if messagesTerm.active {
+				isTerminalEvent = eventClass.eventType == "message_stop"
+			}
 			if isTerminalEvent {
 				disarmToolCallCompletionFallback()
 			} else if ra.shouldTreatResponsesToolCallDoneAsTerminal(outAdapter, eventClass) {
@@ -508,7 +526,11 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			if isTerminalEvent {
 				upstreamTerminalSeen = true
 			}
-			if eventClass.isCompleted(r.eventType) {
+			completedNow := eventClass.isCompleted(r.eventType)
+			if messagesTerm.active {
+				completedNow = eventClass.eventType == "message_stop"
+			}
+			if completedNow {
 				sawUpstreamCompletion = true
 			}
 			if nativeState == nil && requireResponsesCompleted && responsesStreamEventIsPrelude(eventType) {

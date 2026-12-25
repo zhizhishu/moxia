@@ -116,6 +116,13 @@ type ToolCall struct {
 
 	// CacheControl is used for provider-specific cache control (e.g., Anthropic).
 	CacheControl *CacheControl `json:"-"`
+
+	// ServerToolUse marks an Anthropic server_tool_use block (web_search, etc.).
+	// It is tracked as a tool call so stream deltas stay bound to their original
+	// block index/type/id, but it is never a client-executed tool task: Anthropic
+	// outbound re-emits type server_tool_use and Anthropic inbound emits
+	// server_tool_use instead of tool_use. Help field, never serialized.
+	ServerToolUse bool `json:"-"`
 }
 
 type ToolFunction struct {

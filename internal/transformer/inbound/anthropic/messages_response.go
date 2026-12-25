@@ -14,27 +14,49 @@ import (
 func (i *MessagesInbound) TransformResponse(ctx context.Context, response *model.InternalLLMResponse) ([]byte, error) {
 	// Store the response for later retrieval
 	i.storedResponse = response
+	resp := projectNativeMessage(response)
+	return json.Marshal(resp)
+}
 
+// projectNativeMessage projects an internal response back to the Anthropic
+// Messages shape. It preserves native content blocks (including server_tool_use
+// ordered by the original block sequence), exact stop_reason/stop_sequence
+// values, and explicit nulls for absent stop metadata.
+func projectNativeMessage(response *model.InternalLLMResponse) *Message {
 	resp := &Message{
-		ID:    response.ID,
+		ID:    "",
 		Type:  "message",
 		Role:  "assistant",
-		Model: response.Model,
+		Model: "",
+	}
+	if response == nil {
+		return resp
+	}
+	resp.ID = response.ID
+	resp.Model = response.Model
+
+	if len(response.AnthropicNativeBlocks) > 0 {
+		blocks := make([]MessageContentBlock, 0, len(response.AnthropicNativeBlocks))
+		for _, raw := range response.AnthropicNativeBlocks {
+			var block MessageContentBlock
+			if err := json.Unmarshal(raw, &block); err == nil && strings.TrimSpace(block.Type) != "" {
+				blocks = append(blocks, block)
+			}
+		}
+		resp.Content = blocks
 	}
 
-	// Convert choices to content blocks
 	if len(response.Choices) > 0 {
 		choice := response.Choices[0]
 
 		var message *model.Message
-
 		if choice.Message != nil {
 			message = choice.Message
 		} else if choice.Delta != nil {
 			message = choice.Delta
 		}
 
-		if message != nil {
+		if message != nil && len(response.AnthropicNativeBlocks) == 0 {
 			var contentBlocks []MessageContentBlock
 
 			// Handle reasoning content (thinking) first if present.
@@ -98,8 +120,12 @@ func (i *MessagesInbound) TransformResponse(ctx context.Context, response *model
 						input = json.RawMessage("{}")
 					}
 
+					blockType := "tool_use"
+					if toolCall.ServerToolUse {
+						blockType = "server_tool_use"
+					}
 					contentBlocks = append(contentBlocks, MessageContentBlock{
-						Type:  "tool_use",
+						Type:  blockType,
 						ID:    toolCall.ID,
 						Name:  &toolCall.Function.Name,
 						Input: input,
@@ -110,8 +136,14 @@ func (i *MessagesInbound) TransformResponse(ctx context.Context, response *model
 			resp.Content = contentBlocks
 		}
 
-		// Convert finish reason
-		if choice.FinishReason != nil {
+		// Preserve native stop metadata first; only fall back to the chat-shaped
+		// finish_reason mapping when the upstream did not provide it.
+		if response.AnthropicStopReasonPresent || response.AnthropicStopReason != nil {
+			if response.AnthropicStopReason != nil {
+				v := *response.AnthropicStopReason
+				resp.StopReason = &v
+			}
+		} else if choice.FinishReason != nil {
 			switch *choice.FinishReason {
 			case "stop":
 				stopReason := "end_turn"
@@ -122,9 +154,24 @@ func (i *MessagesInbound) TransformResponse(ctx context.Context, response *model
 			case "tool_calls":
 				stopReason := "tool_use"
 				resp.StopReason = &stopReason
+			case "content_filter":
+				stopReason := "refusal"
+				resp.StopReason = &stopReason
 			default:
 				resp.StopReason = choice.FinishReason
 			}
+		}
+	} else if response.AnthropicStopReasonPresent || response.AnthropicStopReason != nil {
+		if response.AnthropicStopReason != nil {
+			v := *response.AnthropicStopReason
+			resp.StopReason = &v
+		}
+	}
+
+	if response.AnthropicStopSequencePresent || response.AnthropicStopSequence != nil {
+		if response.AnthropicStopSequence != nil {
+			v := *response.AnthropicStopSequence
+			resp.StopSequence = &v
 		}
 	}
 
@@ -132,8 +179,7 @@ func (i *MessagesInbound) TransformResponse(ctx context.Context, response *model
 	if response.Usage != nil {
 		resp.Usage = convertAnthropicClientUsage(response.Usage)
 	}
-
-	return json.Marshal(resp)
+	return resp
 }
 
 // anthropicRedactedThinkingMagicSignature is the sentinel Anthropic accepts on a
@@ -190,12 +236,11 @@ func appendThinkingBlock(blocks []MessageContentBlock, message *model.Message) [
 func (i *MessagesInbound) finalizeMessageEvents(usage *model.Usage) ([][]byte, error) {
 	msgDeltaEvent := StreamEvent{
 		Type: "message_delta",
-	}
-
-	if i.stopReason != nil {
-		msgDeltaEvent.Delta = &StreamDelta{
-			StopReason: i.stopReason,
-		}
+		Delta: &StreamDelta{
+			IsMessageDelta: true,
+			StopReason:     i.stopReason,
+			StopSequence:   i.stopSequence,
+		},
 	}
 	if usage != nil {
 		msgDeltaEvent.Usage = i.convertUsage(usage)
@@ -240,12 +285,27 @@ func convertAnthropicClientUsage(usage *model.Usage) *Usage {
 		return nil
 	}
 	anthropicUsage := &Usage{
-		InputTokens:              usage.PromptTokens,
-		OutputTokens:             usage.CompletionTokens,
-		CacheCreationInputTokens: usage.CacheCreationInputTokens,
+		InputTokens:                     usage.PromptTokens,
+		OutputTokens:                    usage.CompletionTokens,
+		CacheCreationInputTokens:        usage.CacheCreationInputTokens,
+		CacheCreation5mInputTokens:      usage.CacheCreation5mInputTokens,
+		CacheCreation1hInputTokens:      usage.CacheCreation1hInputTokens,
+		InputTokensPresent:              true,
+		OutputTokensPresent:             true,
+		CacheCreationInputTokensPresent: true,
+		OutputZeroReported:              usage.CompletionTokensReported,
+	}
+	if usage.CacheCreation5mInputTokens != 0 || usage.CacheCreation1hInputTokens != 0 {
+		anthropicUsage.CacheCreation = &CacheCreationUsage{
+			Ephemeral5mInputTokens: usage.CacheCreation5mInputTokens,
+			Ephemeral1hInputTokens: usage.CacheCreation1hInputTokens,
+		}
+		anthropicUsage.CacheCreation5mPresent = true
+		anthropicUsage.CacheCreation1hPresent = true
 	}
 	if usage.PromptTokensDetails != nil {
 		anthropicUsage.CacheReadInputTokens = usage.PromptTokensDetails.CachedTokens
+		anthropicUsage.CacheReadInputTokensPresent = true
 	}
 	if !usage.AnthropicUsage && !usage.SeparateCacheInputTokens {
 		anthropicUsage.InputTokens -= anthropicUsage.CacheReadInputTokens + anthropicUsage.CacheCreationInputTokens
@@ -304,6 +364,24 @@ func (i *MessagesInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 		// Capture usage from the last chunk that has it
 		if chunk.Usage != nil {
 			result.Usage = chunk.Usage
+		}
+		if chunk.AnthropicStopReasonPresent || chunk.AnthropicStopReason != nil {
+			result.AnthropicStopReasonPresent = chunk.AnthropicStopReasonPresent || result.AnthropicStopReasonPresent
+			if chunk.AnthropicStopReason != nil {
+				v := *chunk.AnthropicStopReason
+				result.AnthropicStopReason = &v
+			} else {
+				result.AnthropicStopReason = nil
+			}
+		}
+		if chunk.AnthropicStopSequencePresent || chunk.AnthropicStopSequence != nil {
+			result.AnthropicStopSequencePresent = chunk.AnthropicStopSequencePresent || result.AnthropicStopSequencePresent
+			if chunk.AnthropicStopSequence != nil {
+				v := *chunk.AnthropicStopSequence
+				result.AnthropicStopSequence = &v
+			} else {
+				result.AnthropicStopSequence = nil
+			}
 		}
 
 		for _, choice := range chunk.Choices {

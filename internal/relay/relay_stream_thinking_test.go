@@ -108,11 +108,10 @@ func TestAnthropicStreamToNonStreamPreservesSignatureOnlyThinking(t *testing.T) 
 	}
 }
 
-// TestAnthropicStreamToNonStreamSignatureOnlyFinishWithoutMessageStop covers the
-// truncated-envelope variant: the upstream delivers the signature and the
-// message_delta finish reason but closes before message_stop. Signature-only
-// content must count as real content exactly like text content does, otherwise
-// the forced non-stream path rejects a completed turn as an empty stream.
+// TestAnthropicStreamToNonStreamSignatureOnlyFinishWithoutMessageStop locks the
+// strict Messages completion contract: a real upstream message_stop is the only
+// terminal. A message_delta stop_reason followed by EOF must be rejected as an
+// upstream truncation rather than promoted to a successful aggregate.
 func TestAnthropicStreamToNonStreamSignatureOnlyFinishWithoutMessageStop(t *testing.T) {
 	const signature = "EosnCkYICxIMMb3LzNrMuSIGONLY"
 	body := anthropicNonStreamSSE(
@@ -123,16 +122,16 @@ func TestAnthropicStreamToNonStreamSignatureOnlyFinishWithoutMessageStop(t *test
 		anthropicMessageDeltaEnd,
 	)
 
-	raw, err := runAnthropicStreamToNonStream(t, body)
-	if err != nil {
-		t.Fatalf("signature-only stream ending after finish must aggregate: %v", err)
+	ra, rec, err := runAnthropicStreamToNonStreamAttempt(t, body)
+	var local *localRelayError
+	if !errors.As(err, &local) || local.code != "moxia_upstream_stream_truncated" {
+		t.Fatalf("finish without message_stop must be rejected as truncated, got %v body=%q", err, rec.Body.String())
 	}
-	parsed := decodeAnthropicMessage(t, raw)
-	if len(parsed.Content) != 1 || parsed.Content[0].Type != "thinking" {
-		t.Fatalf("content = %#v, want one thinking block", parsed.Content)
+	if ra.outputIncompleteReason != dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal {
+		t.Fatalf("truncated stream missing log diagnostic: %q", ra.outputIncompleteReason)
 	}
-	if parsed.Content[0].Signature == nil || *parsed.Content[0].Signature != signature {
-		t.Fatalf("signature = %#v, want %q", parsed.Content[0].Signature, signature)
+	if strings.Contains(rec.Body.String(), signature) {
+		t.Fatalf("truncated stream must not deliver partial thinking JSON: %q", rec.Body.String())
 	}
 }
 

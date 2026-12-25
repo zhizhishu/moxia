@@ -48,6 +48,12 @@ type TransformOptions struct {
 	// the header instead of forwarding a non-standard body field.
 	AnthropicBetas []string `json:"-"`
 
+	// AnthropicVersion is the actual Anthropic-Version the caller asked for
+	// (header, or body anthropic_version for Bedrock-style requests). Empty means
+	// the legacy 2023-06-01 contract. Outbound resolves the Messages contract
+	// from this value and never downgrades it to bypass a newer contract.
+	AnthropicVersion string `json:"-"`
+
 	// SuppressClaudeIdentity, when true, tells the Anthropic outbound transformer
 	// NOT to synthesize the Claude CLI billing-header / agent-identity system
 	// blocks. The relay sets this when a channel's cloak mode is "never" — e.g. a

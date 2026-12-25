@@ -226,6 +226,7 @@ func (ra *relayAttempt) handleStreamResponseAsNonStream(ctx context.Context, res
 	// successful aggregate fabricates a tool invocation with incomplete args.
 	upstreamFinishSeen := false
 	requireResponsesCompleted := ra.requiresUpstreamResponsesCompleted(outAdapter)
+	messagesTerm := newMessagesTerminal(ra, outAdapter)
 readLoop:
 	for {
 		select {
@@ -287,6 +288,12 @@ readLoop:
 			// prelude / completed / tool-call-done / [DONE] checks share one decode
 			// instead of re-parsing the payload for each of them.
 			eventClass := classifyStreamEvent(r.data)
+			messagesTerm.Observe("", eventClass)
+			if messagesTerm.active && eventClass.isDone {
+				// Only a real message_stop completes a Messages upstream; ignore
+				// a transport [DONE] sentinel instead of letting it finalize.
+				continue
+			}
 			eventType := eventClass.eventType
 			if requireResponsesCompleted && responsesStreamEventIsPrelude(eventType) {
 				if _, err := outAdapter.TransformStream(ctx, []byte(r.data)); err != nil {
@@ -294,7 +301,11 @@ readLoop:
 				}
 				continue
 			}
-			if eventClass.isCompleted(eventType) {
+			completedNow := eventClass.isCompleted(eventType)
+			if messagesTerm.active {
+				completedNow = eventClass.eventType == "message_stop"
+			}
+			if completedNow {
 				sawUpstreamCompletion = true
 				disarmToolCallCompletionFallback()
 				// A terminal completion ends the turn even with zero output tokens, so
@@ -353,7 +364,8 @@ readLoop:
 	// Gemini's original clean-EOF synthesis is intentionally unchanged: its
 	// inbound has no compatible in-band error terminal (same protocol exception
 	// as the streaming truncation detector).
-	if seenMeaningfulChunk && !streamDoneSeen && !sawUpstreamCompletion && !upstreamFinishSeen {
+	if seenMeaningfulChunk && ((messagesTerm.active && !messagesTerm.Complete()) ||
+		(!messagesTerm.active && !streamDoneSeen && !sawUpstreamCompletion && !upstreamFinishSeen)) {
 		switch ra.inboundType {
 		case inbound.InboundTypeOpenAIChat, inbound.InboundTypeOpenAIResponse, inbound.InboundTypeAnthropic:
 			ra.outputIncompleteReason = dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal

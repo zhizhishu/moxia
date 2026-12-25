@@ -17,17 +17,27 @@ import (
 
 type MessageOutbound struct {
 	// Stream state tracking
-	streamID    string
-	streamModel string
-	streamUsage *model.Usage
-	toolIndex   int
-	toolCalls   map[int]*model.ToolCall
-	initialized bool
+	streamID       string
+	streamModel    string
+	streamUsage    *model.Usage
+	streamRawUsage *anthropicModel.Usage
+	toolIndex      int
+	toolCalls      map[int]*model.ToolCall
+	blocks         map[int64]*messagesBlockState
+	initialized    bool
 }
 
 func (o *MessageOutbound) TransformRequest(ctx context.Context, request *model.InternalLLMRequest, baseUrl, key string) (*http.Request, error) {
 	if request == nil {
 		return nil, fmt.Errorf("request is nil")
+	}
+
+	// Resolve the actual authorized Messages contract before any shaping: a
+	// newer contract rejects forbidden sampling fields locally instead of
+	// silently dropping them or downgrading the version header.
+	contract := resolveMessagesContract(request)
+	if err := validateMessagesContract(request, contract); err != nil {
+		return nil, err
 	}
 
 	// Convert to Anthropic request format
@@ -70,7 +80,7 @@ func (o *MessageOutbound) TransformRequest(ctx context.Context, request *model.I
 	// flag to request SSE. Some routers key their Claude device/profile
 	// emulation on that client shape, so do not switch Accept for stream=true.
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Anthropic-Version", "2023-06-01")
+	req.Header.Set("Anthropic-Version", contract.Version)
 	applyAnthropicAuthHeaders(req, baseUrl, key)
 	// Advertise the same encoding preference as the genuine claude-cli
 	// (gzip, deflate, br, zstd) on EVERY request — stream or not. The real CLI sends

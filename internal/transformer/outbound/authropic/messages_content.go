@@ -53,6 +53,13 @@ func toolUseInput(arguments string) json.RawMessage {
 	return json.RawMessage("{}")
 }
 
+func anthropicToolBlockType(toolCall model.ToolCall) string {
+	if toolCall.ServerToolUse {
+		return "server_tool_use"
+	}
+	return "tool_use"
+}
+
 func convertToolResultBlock(msg model.Message) anthropicModel.MessageContentBlock {
 	block := anthropicModel.MessageContentBlock{
 		Type:         "tool_result",
@@ -163,7 +170,7 @@ func convertAssistantWithToolCalls(msg model.Message) []anthropicModel.MessagePa
 	// Add tool calls
 	for _, toolCall := range msg.ToolCalls {
 		blocks = append(blocks, anthropicModel.MessageContentBlock{
-			Type:         "tool_use",
+			Type:         anthropicToolBlockType(toolCall),
 			ID:           sanitizeClaudeToolID(toolCall.ID),
 			Name:         &toolCall.Function.Name,
 			Input:        toolUseInput(toolCall.Function.Arguments),
@@ -346,7 +353,7 @@ func convertMultiplePartContent(msg model.Message) anthropicModel.MessageContent
 	// Add tool calls if present
 	for _, toolCall := range msg.ToolCalls {
 		blocks = append(blocks, anthropicModel.MessageContentBlock{
-			Type:         "tool_use",
+			Type:         anthropicToolBlockType(toolCall),
 			ID:           sanitizeClaudeToolID(toolCall.ID),
 			Name:         &toolCall.Function.Name,
 			Input:        toolUseInput(toolCall.Function.Arguments),

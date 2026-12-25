@@ -9,6 +9,25 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
+func (i *MessagesInbound) closeOpenContentBlock(events *[][]byte) error {
+	if !i.hasTextContentStarted && !i.hasThinkingContentStarted && !i.hasToolContentStarted {
+		return nil
+	}
+	i.hasTextContentStarted = false
+	i.hasThinkingContentStarted = false
+	i.hasToolContentStarted = false
+	stopEvent := StreamEvent{
+		Type:  "content_block_stop",
+		Index: &i.contentIndex,
+	}
+	data, err := json.Marshal(stopEvent)
+	if err != nil {
+		return fmt.Errorf("failed to marshal content_block_stop event: %w", err)
+	}
+	*events = append(*events, formatSSEEvent("content_block_stop", data))
+	return nil
+}
+
 func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.InternalLLMResponse) ([]byte, error) {
 	// Handle [DONE] marker
 	if stream.Object == "[DONE]" {
@@ -352,12 +371,16 @@ func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.Int
 					// Remember which Anthropic block index this tool_call index owns, so its
 					// later argument deltas (which may interleave with other indices) go here.
 					i.toolCallBlockIndex[toolCallIndex] = i.contentIndex
+					blockType := "tool_use"
+					if deltaToolCall.ServerToolUse {
+						blockType = "server_tool_use"
+					}
 
 					startEvent := StreamEvent{
 						Type:  "content_block_start",
 						Index: &i.contentIndex,
 						ContentBlock: &MessageContentBlock{
-							Type:  "tool_use",
+							Type:  blockType,
 							ID:    deltaToolCall.ID,
 							Name:  &deltaToolCall.Function.Name,
 							Input: json.RawMessage("{}"),
@@ -415,39 +438,62 @@ func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.Int
 			// emitting content_block_stop here would be an orphan stop with no matching
 			// content_block_start, which strict clients reject. Every path that opens a
 			// block sets one of these flags before the block is open.
-			if i.hasTextContentStarted || i.hasThinkingContentStarted || i.hasToolContentStarted {
-				stopEvent := StreamEvent{
-					Type:  "content_block_stop",
-					Index: &i.contentIndex,
-				}
-				data, err := json.Marshal(stopEvent)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-				}
-				events = append(events, formatSSEEvent("content_block_stop", data))
+			if err := i.closeOpenContentBlock(&events); err != nil {
+				return nil, err
 			}
 
-			// Convert finish reason to Anthropic format
-			var stopReason string
-			switch *choice.FinishReason {
-			case "stop":
-				stopReason = "end_turn"
-			case "length":
-				stopReason = "max_tokens"
-			case "tool_calls":
-				stopReason = "tool_use"
-			default:
-				stopReason = "end_turn"
+			if stream.AnthropicStopReasonPresent || stream.AnthropicStopReason != nil {
+				if stream.AnthropicStopReason != nil {
+					stopReason := *stream.AnthropicStopReason
+					i.stopReason = &stopReason
+				} else {
+					i.stopReason = nil
+				}
+			} else {
+				// Convert finish reason to Anthropic format
+				var stopReason string
+				switch *choice.FinishReason {
+				case "stop":
+					stopReason = "end_turn"
+				case "length":
+					stopReason = "max_tokens"
+				case "tool_calls":
+					stopReason = "tool_use"
+				case "content_filter":
+					stopReason = "refusal"
+				default:
+					stopReason = "end_turn"
+				}
+				i.stopReason = &stopReason
 			}
-
-			// Store the stop reason, but don't generate message_delta yet
-			// We'll wait for the usage chunk to combine them
-			i.stopReason = &stopReason
+			if stream.AnthropicStopSequencePresent || stream.AnthropicStopSequence != nil {
+				if stream.AnthropicStopSequence != nil {
+					stopSequence := *stream.AnthropicStopSequence
+					i.stopSequence = &stopSequence
+				} else {
+					i.stopSequence = nil
+				}
+			}
 		}
 	}
 
-	// Handle usage chunk after finish_reason
-	if stream.Usage != nil && i.hasFinished && !i.messageStopped {
+	// Handle the real upstream message_stop. It is the only terminal that
+	// finalizes the client message; a missing stop_reason must still emit
+	// message_delta with explicit null stop fields and then message_stop.
+	if stream.AnthropicMessageStop && !i.messageStopped {
+		if !i.hasFinished {
+			i.hasFinished = true
+			if err := i.closeOpenContentBlock(&events); err != nil {
+				return nil, err
+			}
+		}
+		finalEvents, err := i.finalizeMessageEvents(stream.Usage)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, finalEvents...)
+	} else if stream.Usage != nil && i.hasFinished && !i.messageStopped {
+		// Handle usage chunk after finish_reason
 		finalEvents, err := i.finalizeMessageEvents(stream.Usage)
 		if err != nil {
 			return nil, err

@@ -181,6 +181,27 @@ func convertToLLMResponse(resp *anthropicModel.Message) *model.InternalLLMRespon
 		textParts         []string
 	)
 
+	needsNativeProjection := false
+	for _, block := range resp.Content {
+		switch block.Type {
+		case "text", "tool_use", "thinking", "redacted_thinking":
+		default:
+			// server_tool_use and server-side result blocks have no internal chat
+			// equivalent; keep the original blocks ordered for Anthropic projection
+			// without turning server tools into client-executed tool tasks.
+			needsNativeProjection = true
+		}
+	}
+	if needsNativeProjection {
+		for _, block := range resp.Content {
+			raw, err := anthropicModel.EncodeJSONNoHTMLEscape(block)
+			if err != nil {
+				continue
+			}
+			result.AnthropicNativeBlocks = append(result.AnthropicNativeBlocks, json.RawMessage(raw))
+		}
+	}
+
 	for _, block := range resp.Content {
 		switch block.Type {
 		case "text":
@@ -191,19 +212,17 @@ func convertToLLMResponse(resp *anthropicModel.Message) *model.InternalLLMRespon
 					Text: block.Text,
 				})
 			}
-		case "tool_use":
+		case "tool_use", "server_tool_use":
 			if block.ID != "" && block.Name != nil {
 				input := "{}"
 				if len(block.Input) > 0 {
 					input = string(block.Input)
 				}
 				toolCalls = append(toolCalls, model.ToolCall{
-					ID:   block.ID,
-					Type: "function",
-					Function: model.FunctionCall{
-						Name:      *block.Name,
-						Arguments: input,
-					},
+					ID:            block.ID,
+					Type:          "function",
+					Function:      model.FunctionCall{Name: *block.Name, Arguments: input},
+					ServerToolUse: block.Type == "server_tool_use",
 				})
 			}
 		case "thinking":
@@ -245,6 +264,16 @@ func convertToLLMResponse(resp *anthropicModel.Message) *model.InternalLLMRespon
 
 	result.Choices = []model.Choice{choice}
 	result.Usage = convertAnthropicUsage(resp.Usage)
+	if resp.StopReason != nil {
+		v := *resp.StopReason
+		result.AnthropicStopReason = &v
+		result.AnthropicStopReasonPresent = true
+	}
+	if resp.StopSequence != nil {
+		v := *resp.StopSequence
+		result.AnthropicStopSequence = &v
+		result.AnthropicStopSequencePresent = true
+	}
 
 	return result
 }
@@ -268,6 +297,10 @@ func convertStopReason(stopReason *string) *string {
 	default:
 		return stopReason
 	}
+}
+
+func mergeMessagesUsage(prev, delta *anthropicModel.Usage) *anthropicModel.Usage {
+	return anthropicModel.MergeMessagesUsage(prev, delta)
 }
 
 // mergeAnthropicStreamUsage 把 message_delta 里的增量 usage 合并进已有的累积 usage。
@@ -325,17 +358,26 @@ func convertAnthropicUsage(usage *anthropicModel.Usage) *model.Usage {
 	if usage == nil {
 		return nil
 	}
-
-	result := &model.Usage{
-		PromptTokens:             usage.InputTokens,
-		CompletionTokens:         usage.OutputTokens,
-		TotalTokens:              usage.InputTokens + usage.OutputTokens + usage.CacheReadInputTokens + usage.CacheCreationInputTokens,
-		CacheCreationInputTokens: usage.CacheCreationInputTokens,
-		AnthropicUsage:           true,
+	// The flat cache_creation_input_tokens total already contains the nested
+	// 5m/1h breakdown. Only derive it from the split when the flat total was
+	// genuinely absent (not merely an explicit 0).
+	cacheWrite := usage.CacheCreationInputTokens
+	if !usage.CacheCreationInputTokensPresent && cacheWrite == 0 {
+		cacheWrite = usage.CacheCreation5mInputTokens + usage.CacheCreation1hInputTokens
 	}
 
-	result.CompletionTokensReported = usage.OutputZeroReported
-	if usage.CacheReadInputTokens > 0 {
+	result := &model.Usage{
+		PromptTokens:               usage.InputTokens,
+		CompletionTokens:           usage.OutputTokens,
+		TotalTokens:                usage.InputTokens + usage.OutputTokens + usage.CacheReadInputTokens + cacheWrite,
+		CacheCreationInputTokens:   cacheWrite,
+		CacheCreation5mInputTokens: usage.CacheCreation5mInputTokens,
+		CacheCreation1hInputTokens: usage.CacheCreation1hInputTokens,
+		AnthropicUsage:             true,
+	}
+
+	result.CompletionTokensReported = usage.OutputZeroReported || (usage.OutputTokensPresent && usage.OutputTokens == 0)
+	if usage.CacheReadInputTokens > 0 || usage.CacheReadInputTokensPresent {
 		result.PromptTokensDetails = &model.PromptTokensDetails{
 			CachedTokens: usage.CacheReadInputTokens,
 		}

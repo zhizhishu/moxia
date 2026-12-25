@@ -121,6 +121,11 @@ func (m *RelayMetrics) buildBillingSnapshot(actualModel string, usage *transform
 	inputTokens := usage.PromptTokens
 	cacheReadTokens := usage.PromptTokensDetails.CachedTokens
 	cacheWriteTokens := usage.CacheCreationInputTokens
+	// The nested TTL split is a breakdown of the write total, never an extra
+	// amount. Only derive the total from the split when no flat total exists.
+	if cacheWriteTokens == 0 && (usage.CacheCreation5mInputTokens > 0 || usage.CacheCreation1hInputTokens > 0) {
+		cacheWriteTokens = usage.CacheCreation5mInputTokens + usage.CacheCreation1hInputTokens
+	}
 	if !usage.AnthropicUsage && !usage.SeparateCacheInputTokens {
 		inputTokens -= cacheReadTokens + cacheWriteTokens
 		if inputTokens < 0 {

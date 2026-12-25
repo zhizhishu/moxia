@@ -82,6 +82,15 @@ func failureEvidenceFromError(err error, statusCode int, upstreamAnswered bool, 
 			ev.Message = "upstream stream failed without an error message"
 		}
 	}
+	var clientReqErr *transformmodel.ClientRequestError
+	if errors.As(err, &clientReqErr) && clientReqErr != nil {
+		if clientReqErr.StatusCode != 0 {
+			ev.StatusCode = clientReqErr.StatusCode
+		}
+		ev.Code, ev.Type = clientReqErr.Code, clientReqErr.Type
+		ev.Message = clientReqErr.Message
+		ev.ExplicitClientRejection = true
+	}
 	var responseErr *transformmodel.ResponseError
 	if errors.As(err, &responseErr) && responseErr != nil {
 		ev.StreamError = responseErr.StatusCode == 0

@@ -340,6 +340,10 @@ type relayRequest struct {
 	// 指针：各 racer 副本与救援重跑都继承同一份（同一请求的同一份内容），
 	// 它们只读不写，表本身在 requestaudit.PolicyReplay 里带锁。
 	policyReplay *policyReplayPlan
+
+	// requestAudit 是本请求的发包前审查快照（nil = 不审）。供 Claude Messages
+	// 原样透传判定：该渠道需要审查时走常规转换路径，不绕过审核视图。
+	requestAudit *requestAuditPlan
 }
 
 // relayAttempt 尝试级上下文

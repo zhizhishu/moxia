@@ -1,12 +1,14 @@
 package relay
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
+	transformmodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // Project a separate wire representation. No part of the error or its audit
@@ -20,6 +22,26 @@ func relayErrorResponseFor(err error, s clientErrorScope) (status int, typ, code
 
 func classifyClientError(err error, s clientErrorScope) (int, string, string, string) {
 	const unavailable = "service temporarily unavailable, please retry"
+	var clientReqErr *transformmodel.ClientRequestError
+	if errors.As(err, &clientReqErr) && clientReqErr != nil {
+		status := clientReqErr.StatusCode
+		if status < 400 || status >= 600 {
+			status = http.StatusBadRequest
+		}
+		typ := clientReqErr.Type
+		if typ == "" {
+			typ = "invalid_request_error"
+		}
+		code := clientReqErr.Code
+		if code == "" {
+			code = typ
+		}
+		msg := clientReqErr.Message
+		if msg == "" {
+			msg = "invalid request"
+		}
+		return status, typ, code, msg
+	}
 	ev := failureEvidenceFromError(err, 0, false, false)
 	localStatus, localCode, _, isLocal := localRelayErrorDetails(err)
 	if isLocal && localStatus == http.StatusServiceUnavailable &&

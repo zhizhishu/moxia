@@ -134,6 +134,9 @@ func parseRequest(inboundType inbound.InboundType, c *gin.Context) (*model.Inter
 	// outbound beta merge) then see the client's real betas; every emitter dedupes,
 	// so nothing double-appends.
 	if inboundType == inbound.InboundTypeAnthropic {
+		if version := strings.TrimSpace(c.Request.Header.Get("Anthropic-Version")); version != "" {
+			internalRequest.TransformOptions.AnthropicVersion = version
+		}
 		for _, raw := range strings.Split(c.Request.Header.Get("Anthropic-Beta"), ",") {
 			if beta := strings.TrimSpace(raw); beta != "" {
 				internalRequest.TransformOptions.AnthropicBetas = append(

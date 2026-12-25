@@ -154,6 +154,13 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	prepared := preparedOutboundAttempt{originalStream: original.stream}
 
 	rawPassthrough := ra.rawResponsesPassthroughActive()
+	nativeMessages := ra.planNativeMessages(adapter)
+	if nativeMessages.FallbackReason != "" {
+		log.Infof("never messages passthrough falls back to conversion on channel %s: %s", ra.channel.Name, nativeMessages.FallbackReason)
+		if nativeMessages.StripOwnership {
+			stripNativeMessagesOwnership(req)
+		}
+	}
 	if !rawPassthrough && ra.rawResponsesPassthroughEligible() {
 		// The raw-passthrough contract still runs the session ownership rules; when
 		// they would strip/rewrite anything this attempt takes the existing
@@ -233,6 +240,14 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	}
 	if rawPassthrough {
 		raw := req.RawRequest
+		outboundRequest.Body = io.NopCloser(bytes.NewReader(raw))
+		outboundRequest.GetBody = func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(raw)), nil
+		}
+		outboundRequest.ContentLength = int64(len(raw))
+		outboundRequest.TransferEncoding = nil
+	} else if nativeMessages.Active && len(nativeMessages.Body) > 0 {
+		raw := nativeMessages.Body
 		outboundRequest.Body = io.NopCloser(bytes.NewReader(raw))
 		outboundRequest.GetBody = func() (io.ReadCloser, error) {
 			return io.NopCloser(bytes.NewReader(raw)), nil

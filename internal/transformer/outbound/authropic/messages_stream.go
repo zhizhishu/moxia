@@ -13,6 +13,71 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
+// messagesBlockState binds an upstream content block to its original block
+// index/type/id. Stream argument deltas are routed through this mapping instead
+// of the most recently started block, so A(client tool) -> B(server tool) -> C
+// (client tool) cannot cross-contaminate arguments. server_tool_use stays
+// marked as a server block and is never turned into a client tool_use task.
+type messagesBlockState struct {
+	blockType  string
+	id         string
+	name       string
+	toolIndex  int
+	isTool     bool
+	serverTool bool
+}
+
+func (o *MessageOutbound) observeMessagesBlock(event *anthropicModel.StreamEvent) *messagesBlockState {
+	if event == nil || event.ContentBlock == nil {
+		return nil
+	}
+	if o.blocks == nil {
+		o.blocks = make(map[int64]*messagesBlockState)
+	}
+	idx := int64(0)
+	if event.Index != nil {
+		idx = *event.Index
+	}
+	block := event.ContentBlock
+	state := &messagesBlockState{
+		blockType: block.Type,
+		id:        block.ID,
+		name:      lo.FromPtr(block.Name),
+		toolIndex: -1,
+	}
+	switch block.Type {
+	case "tool_use", "server_tool_use":
+		o.toolIndex++
+		state.toolIndex = o.toolIndex
+		state.isTool = true
+		state.serverTool = block.Type == "server_tool_use"
+		toolCall := model.ToolCall{
+			Index:         o.toolIndex,
+			ID:            block.ID,
+			Type:          "function",
+			ServerToolUse: state.serverTool,
+			Function: model.FunctionCall{
+				Name:      state.name,
+				Arguments: "",
+			},
+		}
+		o.toolCalls[o.toolIndex] = &toolCall
+	}
+	o.blocks[idx] = state
+	return state
+}
+
+func (o *MessageOutbound) blockState(index *int64) *messagesBlockState {
+	if o.blocks == nil {
+		return nil
+	}
+	idx := int64(0)
+	if index != nil {
+		idx = *index
+	}
+	return o.blocks[idx]
+}
+
 func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte) (*model.InternalLLMResponse, error) {
 	eventData = bytes.TrimSpace(eventData)
 	if len(eventData) == 0 {
@@ -29,6 +94,7 @@ func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte)
 	// Initialize state if needed
 	if !o.initialized {
 		o.toolCalls = make(map[int]*model.ToolCall)
+		o.blocks = make(map[int64]*messagesBlockState)
 		o.toolIndex = -1
 		o.initialized = true
 	}
@@ -60,12 +126,9 @@ func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte)
 			resp.ID = o.streamID
 			resp.Model = o.streamModel
 
-			if streamEvent.Message.Usage != nil &&
-				(streamEvent.Message.Usage.InputTokens > 0 ||
-					streamEvent.Message.Usage.OutputTokens > 0 ||
-					streamEvent.Message.Usage.CacheReadInputTokens > 0 ||
-					streamEvent.Message.Usage.CacheCreationInputTokens > 0) {
-				o.streamUsage = convertAnthropicUsage(streamEvent.Message.Usage)
+			if streamEvent.Message.Usage != nil {
+				o.streamRawUsage = anthropicModel.MergeMessagesUsage(nil, streamEvent.Message.Usage)
+				o.streamUsage = convertAnthropicUsage(o.streamRawUsage)
 				resp.Usage = o.streamUsage
 			}
 		}
@@ -82,19 +145,16 @@ func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte)
 	case "content_block_start":
 		if streamEvent.ContentBlock != nil {
 			switch streamEvent.ContentBlock.Type {
-			case "tool_use":
-				o.toolIndex++
-				toolCall := model.ToolCall{
-					Index: o.toolIndex,
-					ID:    streamEvent.ContentBlock.ID,
-					Type:  "function",
-					Function: model.FunctionCall{
-						Name:      lo.FromPtr(streamEvent.ContentBlock.Name),
-						Arguments: "",
-					},
+			case "tool_use", "server_tool_use":
+				state := o.observeMessagesBlock(&streamEvent)
+				if state == nil || !state.isTool {
+					return nil, nil
 				}
-				o.toolCalls[o.toolIndex] = &toolCall
-
+				toolCall := *o.toolCalls[state.toolIndex]
+				if raw := strings.TrimSpace(string(streamEvent.ContentBlock.Input)); raw != "" && raw != "null" && raw != "{}" {
+					toolCall.Function.Arguments = raw
+					o.toolCalls[state.toolIndex].Function.Arguments = raw
+				}
 				resp.Choices = []model.Choice{
 					{
 						Index: 0,
@@ -109,6 +169,7 @@ func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte)
 				// start event (no deltas follow). Surface it into the internal model
 				// via ReasoningSignature with the redacted marker — instead of
 				// dropping it — so the payload can be replayed on the next turn.
+				o.observeMessagesBlock(&streamEvent)
 				if data := strings.TrimSpace(streamEvent.ContentBlock.Data); data != "" {
 					resp.Choices = []model.Choice{
 						{
@@ -123,9 +184,11 @@ func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte)
 					return nil, nil
 				}
 			case "text", "thinking":
+				o.observeMessagesBlock(&streamEvent)
 				// These are handled in content_block_delta
 				return nil, nil
 			default:
+				o.observeMessagesBlock(&streamEvent)
 				return nil, nil
 			}
 		}
@@ -147,17 +210,21 @@ func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte)
 					}
 				}
 			case "input_json_delta":
-				if streamEvent.Delta.PartialJSON != nil && o.toolIndex >= 0 {
+				state := o.blockState(streamEvent.Index)
+				if streamEvent.Delta.PartialJSON != nil && state != nil && state.isTool {
 					choice.Delta.ToolCalls = []model.ToolCall{
 						{
-							Index: o.toolIndex,
-							ID:    o.toolCalls[o.toolIndex].ID,
-							Type:  "function",
+							Index:         state.toolIndex,
+							ID:            state.id,
+							Type:          "function",
+							ServerToolUse: state.serverTool,
 							Function: model.FunctionCall{
 								Arguments: *streamEvent.Delta.PartialJSON,
 							},
 						},
 					}
+				} else {
+					return nil, nil
 				}
 			case "thinking_delta":
 				if streamEvent.Delta.Thinking != nil {
@@ -176,37 +243,43 @@ func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte)
 
 	case "message_delta":
 		if streamEvent.Usage != nil {
-			usage := convertAnthropicUsage(streamEvent.Usage)
-			// 🔴 message_delta 的 usage 是**增量**：Anthropic 只在 message_start 里给
-			// cache_read_input_tokens / cache_creation_input_tokens，message_delta 一般
-			// 只带 output_tokens。旧代码用 convertAnthropicUsage(delta) **重建**整个结构，
-			// 只把 PromptTokens 从上一份补回来，于是 cache 相关字段被写成 0，
-			// 再由 `o.streamUsage = usage` 覆盖掉 message_start 里那份真值。
-			// message_stop 把它当最终 usage 发出去，后果是：
-			//   - commit 计费按 cacheRead×BaseCacheReadPrice / cacheWrite×BaseCacheWritePrice
-			//     算出来的两个成本项恒为 0（走 Anthropic 渠道的流式请求系统性少收缓存费，
-			//     而 Claude Code 默认形态就是流式 + 带 prompt cache）；
-			//   - 日志与前端显示 cache_hit=0 / cache_write=0，看着像"根本没命中缓存"；
-			//   - 客户端 total_tokens 被重算成 prompt+output，丢掉 cache 部分。
-			// 修法：合并而非重建 —— 增量里为 0 的字段保留上一份的值。
-			if o.streamUsage != nil {
-				usage = mergeAnthropicStreamUsage(o.streamUsage, usage)
+			// message_delta usage is cumulative; merge by field presence so an
+			// explicit 0 overwrites prev, an omitted cache field inherits prev,
+			// and the nested cache_creation split never adds to the flat total.
+			if o.streamRawUsage == nil {
+				o.streamRawUsage = anthropicModel.MergeMessagesUsage(nil, streamEvent.Usage)
+			} else {
+				o.streamRawUsage = anthropicModel.MergeMessagesUsage(o.streamRawUsage, streamEvent.Usage)
 			}
-			o.streamUsage = usage
+			o.streamUsage = convertAnthropicUsage(o.streamRawUsage)
 		}
 
-		if streamEvent.Delta != nil && streamEvent.Delta.StopReason != nil {
-			finishReason := convertStopReason(streamEvent.Delta.StopReason)
-			resp.Choices = []model.Choice{
-				{
-					Index:        0,
-					FinishReason: finishReason,
-				},
+		if streamEvent.Delta != nil {
+			if streamEvent.Delta.StopReason != nil {
+				stopReason := *streamEvent.Delta.StopReason
+				resp.AnthropicStopReason = &stopReason
+				resp.AnthropicStopReasonPresent = true
+				finishReason := convertStopReason(streamEvent.Delta.StopReason)
+				resp.Choices = []model.Choice{
+					{
+						Index:        0,
+						FinishReason: finishReason,
+					},
+				}
+			}
+			if streamEvent.Delta.StopSequence != nil {
+				stopSequence := *streamEvent.Delta.StopSequence
+				resp.AnthropicStopSequence = &stopSequence
+				resp.AnthropicStopSequencePresent = true
 			}
 		}
 
 	case "message_stop":
 		resp.Choices = []model.Choice{}
+		resp.AnthropicMessageStop = true
+		if o.streamUsage == nil && o.streamRawUsage != nil {
+			o.streamUsage = convertAnthropicUsage(o.streamRawUsage)
+		}
 		if o.streamUsage != nil {
 			resp.Usage = o.streamUsage
 		}

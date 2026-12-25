@@ -15,6 +15,7 @@ import (
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/utils/xredact"
 )
 
@@ -226,6 +227,18 @@ func clientAbortErrorDetails(err error) (status int, code string, strategy strin
 }
 
 func relayErrorDetails(err error) (status int, code string, strategy string, ok bool) {
+	var clientReqErr *transformerModel.ClientRequestError
+	if errors.As(err, &clientReqErr) && clientReqErr != nil {
+		status := clientReqErr.StatusCode
+		if status < 400 || status >= 600 {
+			status = http.StatusBadRequest
+		}
+		code := clientReqErr.Code
+		if code == "" {
+			code = "invalid_request_error"
+		}
+		return status, code, "local_request_contract;upstream_forwarded=false", true
+	}
 	if status, code, strategy, ok := upstreamErrorDetails(err); ok {
 		return status, code, strategy, true
 	}
@@ -792,6 +805,10 @@ func matchRequestInvalidText(lower string) bool {
 
 // Deterministic payload refusals are terminal across keys, channels and rescue rounds.
 func isDeterministicClientRejection(err error) bool {
+	var clientReqErr *transformerModel.ClientRequestError
+	if errors.As(err, &clientReqErr) && clientReqErr != nil {
+		return true
+	}
 	if _, code, _, ok := localRelayErrorDetails(err); ok && code == redactBodyTooLargeCode {
 		// A body over the redaction scan limit is refused for the same reason no matter
 		// which channel is picked (the scan runs before that channel's send), so sweeping

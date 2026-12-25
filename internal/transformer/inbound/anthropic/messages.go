@@ -20,6 +20,7 @@ type MessagesInbound struct {
 	modelName                 string
 	contentIndex              int64
 	stopReason                *string
+	stopSequence              *string
 	toolCallIndices           map[int]bool // Track which tool call indices we've seen
 	// toolCallBlockIndex maps an upstream tool_call index to the Anthropic content-block index
 	// its tool_use occupies, so interleaved/parallel argument deltas are routed to the correct

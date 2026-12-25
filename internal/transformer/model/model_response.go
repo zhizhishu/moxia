@@ -66,6 +66,24 @@ type InternalLLMResponse struct {
 	// internal-only and never serialized into any client-facing protocol body.
 	ResponsesStatus string `json:"-"`
 
+	// AnthropicStopReason / AnthropicStopSequence preserve the native Messages
+	// stop metadata verbatim (including absent vs explicit null) so a Messages
+	// round-trip does not coerce pause_turn/refusal/stop_sequence to end_turn.
+	// AnthropicStopReasonPresent records that a message_delta carried the field
+	// (even when its value was null); AnthropicMessageStop records a real
+	// upstream message_stop event. All are help fields, never serialized.
+	AnthropicStopReason          *string `json:"-"`
+	AnthropicStopSequence        *string `json:"-"`
+	AnthropicStopReasonPresent   bool    `json:"-"`
+	AnthropicStopSequencePresent bool    `json:"-"`
+	AnthropicMessageStop         bool    `json:"-"`
+
+	// AnthropicNativeBlocks preserves the upstream Messages content blocks in
+	// order when the response contains blocks that have no internal chat
+	// equivalent (server_tool_use, *_tool_result, ...). Only the Anthropic
+	// inbound projects them back; other protocols ignore this help field.
+	AnthropicNativeBlocks []json.RawMessage `json:"-"`
+
 	// Error is the error information, will present if request to llm service failed with status >= 400.
 	Error *ResponseError `json:"error,omitempty"`
 }
@@ -331,6 +349,27 @@ func (d *CompletionTokensDetails) HasReasoningTokens() bool {
 type PromptTokensDetails struct {
 	AudioTokens  int64 `json:"audio_tokens"`
 	CachedTokens int64 `json:"cached_tokens"`
+}
+
+// ClientRequestError is a deterministic local request rejection raised by an
+// outbound adapter before any upstream dispatch (for example a forbidden
+// sampling field under a newer Anthropic Messages contract). The relay maps it
+// to its status/code/message and treats it as terminal with zero dispatch.
+type ClientRequestError struct {
+	StatusCode int
+	Type       string
+	Code       string
+	Message    string
+}
+
+func (e *ClientRequestError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Message != "" {
+		return e.Message
+	}
+	return "invalid request"
 }
 
 // ResponseError represents an error response.

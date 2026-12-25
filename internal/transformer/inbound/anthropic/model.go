@@ -896,6 +896,31 @@ type StreamDelta struct {
 
 	// For "message_delta"
 	StopSequence *string `json:"stop_sequence,omitempty"`
+
+	// IsMessageDelta marks the delta as a message_delta payload so its stop
+	// fields are emitted explicitly (null when absent), preserving the real
+	// Anthropic wire shape instead of omitting the keys. Never serialized.
+	IsMessageDelta bool `json:"-"`
+}
+
+func (d StreamDelta) MarshalJSON() ([]byte, error) {
+	if d.IsMessageDelta {
+		return EncodeJSONNoHTMLEscape(struct {
+			Type         *string `json:"type,omitempty"`
+			Text         *string `json:"text,omitempty"`
+			PartialJSON  *string `json:"partial_json,omitempty"`
+			Thinking     *string `json:"thinking,omitempty"`
+			Signature    *string `json:"signature,omitempty"`
+			StopReason   *string `json:"stop_reason"`
+			StopSequence *string `json:"stop_sequence"`
+		}{
+			Type: d.Type, Text: d.Text, PartialJSON: d.PartialJSON,
+			Thinking: d.Thinking, Signature: d.Signature,
+			StopReason: d.StopReason, StopSequence: d.StopSequence,
+		})
+	}
+	type alias StreamDelta
+	return EncodeJSONNoHTMLEscape(alias(d))
 }
 
 // StreamMessage represents the message part of a stream event.
@@ -917,12 +942,12 @@ type Message struct {
 	Model   string                `json:"model"`
 	// Any of "end_turn", "max_tokens", "stop_sequence", "tool_use", "pause_turn",
 	// "refusal".
-	StopReason *string `json:"stop_reason,omitempty"`
+	StopReason *string `json:"stop_reason"`
 	// Which custom stop sequence was generated, if any.
 	//
 	// This value will be a non-null string if one of your custom stop sequences was
 	// generated.
-	StopSequence *string `json:"stop_sequence,omitempty"`
+	StopSequence *string `json:"stop_sequence"`
 	Usage        *Usage  `json:"usage,omitempty"`
 }
 
@@ -939,6 +964,14 @@ type AnthropicError struct {
 	Error      ErrorDetail `json:"error"`
 }
 
+// CacheCreationUsage is the nested per-TTL cache-write breakdown Anthropic
+// reports under usage.cache_creation. The flat cache_creation_input_tokens total
+// already includes both buckets; the split must never be added on top of it.
+type CacheCreationUsage struct {
+	Ephemeral5mInputTokens int64 `json:"ephemeral_5m_input_tokens,omitempty"`
+	Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens,omitempty"`
+}
+
 // Usage represents usage information in Anthropic format.
 type Usage struct {
 	// The number of input tokens which were used to bill.
@@ -953,6 +986,26 @@ type Usage struct {
 	// The number of input tokens read from the cache.
 	CacheReadInputTokens int64 `json:"cache_read_input_tokens,omitempty"`
 
+	// CacheCreation preserves the nested TTL split (5m / 1h) when the upstream
+	// reports it. Its buckets are a breakdown of CacheCreationInputTokens, not
+	// an additional amount to charge.
+	CacheCreation *CacheCreationUsage `json:"cache_creation,omitempty"`
+
 	// Available options: standard, priority, batch
 	ServiceTier string `json:"service_tier,omitempty"`
+
+	// Field-presence flags (never serialized): a merge must distinguish an
+	// explicit zero from an omitted field so message_delta can overwrite a
+	// previous cumulative value with 0 instead of silently keeping the old one.
+	InputTokensPresent              bool  `json:"-"`
+	OutputTokensPresent             bool  `json:"-"`
+	CacheCreationInputTokensPresent bool  `json:"-"`
+	CacheReadInputTokensPresent     bool  `json:"-"`
+	CacheCreation5mInputTokens      int64 `json:"-"`
+	CacheCreation1hInputTokens      int64 `json:"-"`
+	CacheCreation5mPresent          bool  `json:"-"`
+	CacheCreation1hPresent          bool  `json:"-"`
+	// TotalTokens is a help field carrying the Anthropic total (input + output +
+	// cache read + cache write); never serialized on the wire.
+	TotalTokens int64 `json:"-"`
 }

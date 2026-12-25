@@ -155,6 +155,7 @@ func newHandlerRelayPhases(
 		requestState:        requestState,
 		totalTimeoutSec:     group.TotalTimeOut,
 		policyReplay:        policyReplay,
+		requestAudit:        requestAudit,
 	}
 	// 第三道钟（见 request_total_timeout.go）：整次请求的绝对时长上限。死线在此刻钉死——
 	// 之后任何事件、换家、救援回合都只能消耗剩下的部分，无法重置或延长它。
