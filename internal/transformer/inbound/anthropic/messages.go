@@ -16,6 +16,7 @@ type MessagesInbound struct {
 	hasToolContentStarted     bool
 	hasFinished               bool
 	messageStopped            bool
+	nativeStopReasonSeen      bool
 	messageID                 string
 	modelName                 string
 	contentIndex              int64

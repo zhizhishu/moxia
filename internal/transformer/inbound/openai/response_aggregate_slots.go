@@ -102,6 +102,34 @@ func (b *responsesStreamSlotBuilder) addImage(index int) {
 	b.lastReason = -1
 }
 
+func cloneResponsesOutputSlots(slots []model.ResponsesOutputSlot) []model.ResponsesOutputSlot {
+	if len(slots) == 0 {
+		return nil
+	}
+	out := make([]model.ResponsesOutputSlot, len(slots))
+	copy(out, slots)
+	for i := range out {
+		out[i].Raw = append(json.RawMessage(nil), out[i].Raw...)
+		if len(out[i].Annotations) > 0 {
+			annotations := make([]json.RawMessage, len(out[i].Annotations))
+			for j := range out[i].Annotations {
+				annotations[j] = append(json.RawMessage(nil), out[i].Annotations[j]...)
+			}
+			out[i].Annotations = annotations
+		}
+	}
+	return out
+}
+
+func responsesOutputSlotsContainCompaction(slots []model.ResponsesOutputSlot) bool {
+	for _, slot := range slots {
+		if slot.Kind == "compaction" {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *responsesStreamSlotBuilder) materialize(message *model.Message) []model.ResponsesOutputSlot {
 	if b == nil || !b.hasCompacted {
 		return nil

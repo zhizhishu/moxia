@@ -63,6 +63,11 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 						u.CacheCreation.Ephemeral1hInputTokens = n
 					}
 				}
+				if !u.CacheCreationInputTokensPresent {
+					u.CacheCreationInputTokens = u.CacheCreation5mInputTokens + u.CacheCreation1hInputTokens
+					u.CacheCreationInputTokensPresent = true
+					u.CacheCreationInputTokensDerived = true
+				}
 			}
 		}
 	}
@@ -109,11 +114,15 @@ func mergeMessagesUsage(prev, delta *Usage) *Usage {
 	}
 
 	// Cache-write total: an explicit flat total always wins. If only the nested
-	// TTL split arrived, derive the total from that split. Never add the split
-	// to a flat total.
-	if delta.CacheCreationInputTokensPresent {
+	// TTL split arrived, derive the total from that split. A total derived from
+	// an earlier split stays derived so later TTL-only updates may recompute it;
+	// an explicitly reported flat total (including 0) locks the total. Never add
+	// the split to a flat total.
+	deltaFlatExplicit := delta.CacheCreationInputTokensPresent && !delta.CacheCreationInputTokensDerived
+	if deltaFlatExplicit {
 		merged.CacheCreationInputTokens = delta.CacheCreationInputTokens
 		merged.CacheCreationInputTokensPresent = true
+		merged.CacheCreationInputTokensDerived = false
 	}
 	if delta.CacheCreation5mPresent || delta.CacheCreation1hPresent {
 		if merged.CacheCreation == nil {
@@ -129,12 +138,13 @@ func mergeMessagesUsage(prev, delta *Usage) *Usage {
 			merged.CacheCreation1hPresent = true
 			merged.CacheCreation.Ephemeral1hInputTokens = delta.CacheCreation1hInputTokens
 		}
-		if !merged.CacheCreationInputTokensPresent {
+		if !merged.CacheCreationInputTokensPresent || merged.CacheCreationInputTokensDerived {
 			merged.CacheCreationInputTokens = merged.CacheCreation5mInputTokens + merged.CacheCreation1hInputTokens
 			merged.CacheCreationInputTokensPresent = true
+			merged.CacheCreationInputTokensDerived = true
 		}
 	}
-	if delta.CacheCreationInputTokensPresent && delta.CacheCreationInputTokens == 0 &&
+	if deltaFlatExplicit && delta.CacheCreationInputTokens == 0 &&
 		!delta.CacheCreation5mPresent && !delta.CacheCreation1hPresent {
 		// An explicit zero flat total supersedes any stale TTL breakdown carried
 		// over from an earlier frame; it must not be re-derived from old buckets.
@@ -143,6 +153,7 @@ func mergeMessagesUsage(prev, delta *Usage) *Usage {
 		merged.CacheCreation5mPresent = false
 		merged.CacheCreation1hPresent = false
 		merged.CacheCreation = nil
+		merged.CacheCreationInputTokensDerived = false
 	}
 
 	if delta.ServiceTier != "" {
@@ -178,6 +189,7 @@ func normalizeMessagesUsage(u *Usage) *Usage {
 		(u.CacheCreation5mInputTokens > 0 || u.CacheCreation1hInputTokens > 0) {
 		u.CacheCreationInputTokens = u.CacheCreation5mInputTokens + u.CacheCreation1hInputTokens
 		u.CacheCreationInputTokensPresent = true
+		u.CacheCreationInputTokensDerived = true
 	}
 	u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
 	return u

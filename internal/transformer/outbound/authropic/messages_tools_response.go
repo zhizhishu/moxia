@@ -320,11 +320,16 @@ func mergeAnthropicStreamUsage(prev, delta *model.Usage) *model.Usage {
 	}
 	merged := *delta
 
-	if merged.PromptTokens == 0 {
+	if merged.PromptTokens == 0 && !merged.PromptTokensPresent {
 		merged.PromptTokens = prev.PromptTokens
+		merged.PromptTokensPresent = prev.PromptTokensPresent
 	}
-	if merged.CacheCreationInputTokens == 0 {
+	if merged.PromptTokens != 0 {
+		merged.PromptTokensPresent = true
+	}
+	if merged.CacheCreationInputTokens == 0 && !merged.CacheCreationInputTokensPresent && prev.CacheCreationInputTokensPresent {
 		merged.CacheCreationInputTokens = prev.CacheCreationInputTokens
+		merged.CacheCreationInputTokensPresent = true
 	}
 	if merged.CacheCreation5mInputTokens == 0 {
 		merged.CacheCreation5mInputTokens = prev.CacheCreation5mInputTokens
@@ -338,11 +343,24 @@ func mergeAnthropicStreamUsage(prev, delta *model.Usage) *model.Usage {
 	if merged.PromptTokensDetails != nil {
 		cached = merged.PromptTokensDetails.CachedTokens
 	}
-	if cached == 0 && prev.PromptTokensDetails != nil && prev.PromptTokensDetails.CachedTokens > 0 {
+	if merged.PromptTokensDetails == nil && merged.CacheReadInputTokensPresent {
+		merged.PromptTokensDetails = &model.PromptTokensDetails{}
+	}
+	if merged.PromptTokensDetails == nil && !merged.CacheReadInputTokensPresent && prev.PromptTokensDetails != nil {
 		merged.PromptTokensDetails = &model.PromptTokensDetails{
 			CachedTokens: prev.PromptTokensDetails.CachedTokens,
 		}
+		merged.CacheReadInputTokensPresent = prev.CacheReadInputTokensPresent || prev.PromptTokensDetails.CachedTokens > 0
+		cached = merged.PromptTokensDetails.CachedTokens
+	} else if cached == 0 && !merged.CacheReadInputTokensPresent && prev.PromptTokensDetails != nil && prev.PromptTokensDetails.CachedTokens > 0 {
+		merged.PromptTokensDetails = &model.PromptTokensDetails{
+			CachedTokens: prev.PromptTokensDetails.CachedTokens,
+		}
+		merged.CacheReadInputTokensPresent = true
 		cached = prev.PromptTokensDetails.CachedTokens
+	}
+	if cached != 0 {
+		merged.CacheReadInputTokensPresent = true
 	}
 
 	// 语义标记沿用 prev（true 一旦成立就不该被 delta 的零值翻回 false）。
@@ -368,12 +386,14 @@ func convertAnthropicUsage(usage *anthropicModel.Usage) *model.Usage {
 
 	result := &model.Usage{
 		PromptTokens:                    usage.InputTokens,
+		PromptTokensPresent:             usage.InputTokensPresent || usage.InputTokens != 0,
 		CompletionTokens:                usage.OutputTokens,
 		TotalTokens:                     usage.InputTokens + usage.OutputTokens + usage.CacheReadInputTokens + cacheWrite,
 		CacheCreationInputTokens:        cacheWrite,
 		CacheCreationInputTokensPresent: usage.CacheCreationInputTokensPresent || usage.CacheCreation5mPresent || usage.CacheCreation1hPresent || cacheWrite != 0,
 		CacheCreation5mInputTokens:      usage.CacheCreation5mInputTokens,
 		CacheCreation1hInputTokens:      usage.CacheCreation1hInputTokens,
+		CacheReadInputTokensPresent:     usage.CacheReadInputTokensPresent || usage.CacheReadInputTokens > 0,
 		AnthropicUsage:                  true,
 	}
 

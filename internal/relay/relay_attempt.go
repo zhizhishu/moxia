@@ -258,8 +258,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 		// 纯观测: 流式分支若已记下输出不完整, 带到审计 span 上; 状态/消息/返回值一律不变。
 		span.SetOutputIncompleteReason(ra.outputIncompleteReason)
 		ra.endAttemptSpan(span, dbmodel.AttemptSuccess, statusCode, "")
-		ra.commitCodexTurnState()
-		ra.collectResponse()
+		ra.commitSuccessfulResponseObservation()
 		// 失败/取消/被跳过的尝试不走这条分支，所以不计入 RPM。无论渠道有没有配
 		// RPMLimit 都记：渠道页要显示「本分钟 N」实时值，口径与 sub2api 的
 		// current_rpm 一致（那边也是所有转发成功都计数）；限流判定只在配了上限时读它。
@@ -309,8 +308,11 @@ func (ra *relayAttempt) attempt() attemptResult {
 	notePolicyReplayDenial(ra.relayRequest, fwdErr, recordStatusCode, ra.channel.ID)
 	dispatched := ra.metrics != nil && !ra.metrics.attemptDispatchAt.IsZero()
 	localNoDispatch := localUndispatchedClientError(fwdErr, recordStatusCode, ra.upstreamResponded, dispatched)
-	if !localNoDispatch {
+	keyCurrent := observedChannelKeyCurrent(ra.usedKey)
+	if !localNoDispatch && !committed {
 		op.ChannelKeyRecordUse(ra.usedKey, recordStatusCode, usedAt, 0)
+	}
+	if !localNoDispatch {
 		effects := localCircuitEffects(ra.channel, decision, recordStatusCode, fwdErr)
 		applyErrorDecisionEffects(effects, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey, ra.channel.DisableCircuitBreaker)
 	}
@@ -323,8 +325,8 @@ func (ra *relayAttempt) attempt() attemptResult {
 	breakerCounted := !localNoDispatch && decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
 	if breakerCounted && ra.channel.ResolveCircuitMode() != dbmodel.CircuitModeDirect {
 		recordProtection(ra.channel, ra.usedKey.ID, ra.apiKeyID, ra.clientSessionKey, runtimeModel,
-			ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), recordStatusCode, fwdErr, span.Duration())
-		if ra.iter != nil && ra.iter.IsStickyChannel(ra.channel.ID) {
+			ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), recordStatusCode, fwdErr, span.Duration(), ra.usedKey)
+		if keyCurrent && ra.iter != nil && ra.iter.IsStickyChannel(ra.channel.ID) {
 			balancer.ClearStickyWithSessionKey(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey))
 			log.Infof("cleared sticky route for api key %d model %s after channel %s failure", ra.apiKeyID, ra.requestModel, ra.channel.Name)
 		}
@@ -340,10 +342,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// message envelope was still buffered — that stream can still fail over cleanly.
 	// Only once meaningful content is flushed do we lose the ability to switch
 	// channels and must instead surface the failure as an in-band error event.
-	if committed {
-		writeCommittedStreamFailure(ra, fwdErr)
-		ra.collectResponse()
-	}
+	ra.settleCommittedFailure(committed, fwdErr, localNoDispatch, ra.usedKey, recordStatusCode, usedAt)
 	return attemptResult{
 		Success:    false,
 		Written:    committed,

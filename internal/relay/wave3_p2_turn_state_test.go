@@ -13,12 +13,26 @@ import (
 )
 
 func TestWave3P2TurnStateRequiresTurnIDOriginProtocolAndRawEndpoint(t *testing.T) {
+	ctx := setupRelayChannelGateDB(t)
 	resetCodexTurnStateStoreForTest()
 	t.Cleanup(resetCodexTurnStateStoreForTest)
+	channel := dbmodel.Channel{
+		Name: "turn-state-scope", Type: outbound.OutboundTypeOpenAIResponse, Enabled: true, Model: "gpt-5.6-sol",
+		BaseUrls: []dbmodel.BaseUrl{{URL: "https://upstream.example"}},
+		Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "scope-key"}},
+	}
+	if err := op.ChannelCreate(&channel, ctx); err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	reloaded, err := op.ChannelGet(channel.ID, ctx)
+	if err != nil || reloaded == nil || len(reloaded.Keys) != 1 {
+		t.Fatalf("reload channel: %v %#v", err, reloaded)
+	}
 	base := codexTurnStateScope{
 		userID: 1, apiKeyID: 2, sessionKey: "s", turnID: "turn",
-		channelID: 3, channelKeyID: 4, credentialGeneration: 5,
-		origin: "https://upstream.example", protocol: codexTurnStateProtocolResponses,
+		channelID: reloaded.ID, channelKeyID: reloaded.Keys[0].ID,
+		credentialGeneration: reloaded.Keys[0].CredentialGeneration,
+		origin:               "https://upstream.example", protocol: codexTurnStateProtocolResponses,
 	}
 	if !base.valid() {
 		t.Fatal("complete scope must be valid")
@@ -42,23 +56,34 @@ func TestWave3P2TurnStateRequiresTurnIDOriginProtocolAndRawEndpoint(t *testing.T
 		t.Fatalf("invalid scopes stored %d entries", entries)
 	}
 
-	// Origin and protocol are part of the key: the same tenant/turn/channel/key
-	// cannot read state minted for a different Base URL origin or protocol.
-	base.channelID = 3
-	base.channelKeyID = 4
+	// Positive control: a valid published key must hit the original entry before
+	// each single-dimension mutation is proven to miss.
 	codexTurnStatePut(base, "opaque")
-	if _, ok := codexTurnStateLookup(base); ok {
-		// No published channel fixture: lookup fails closed on deleted credentials.
+	if value, ok := codexTurnStateLookup(base); !ok || value != "opaque" {
+		t.Fatalf("positive cache lookup failed: value=%q ok=%v", value, ok)
 	}
-	otherOrigin := base
-	otherOrigin.origin = "https://other.example"
-	if value, ok := codexTurnStateLookup(otherOrigin); ok {
-		t.Fatalf("different origin inherited state %q", value)
+	for _, tc := range []struct {
+		name   string
+		mutate func(*codexTurnStateScope)
+	}{
+		{"user", func(s *codexTurnStateScope) { s.userID++ }},
+		{"api_key", func(s *codexTurnStateScope) { s.apiKeyID++ }},
+		{"session", func(s *codexTurnStateScope) { s.sessionKey = "other-session" }},
+		{"turn", func(s *codexTurnStateScope) { s.turnID = "other-turn" }},
+		{"channel", func(s *codexTurnStateScope) { s.channelID++ }},
+		{"channel_key", func(s *codexTurnStateScope) { s.channelKeyID++ }},
+		{"credential_generation", func(s *codexTurnStateScope) { s.credentialGeneration++ }},
+		{"origin", func(s *codexTurnStateScope) { s.origin = "https://other.example" }},
+		{"protocol", func(s *codexTurnStateScope) { s.protocol = "openai_chat" }},
+	} {
+		other := base
+		tc.mutate(&other)
+		if value, ok := codexTurnStateLookup(other); ok {
+			t.Fatalf("dimension %s inherited state %q", tc.name, value)
+		}
 	}
-	otherProtocol := base
-	otherProtocol.protocol = "openai_chat"
-	if value, ok := codexTurnStateLookup(otherProtocol); ok {
-		t.Fatalf("different protocol inherited state %q", value)
+	if value, ok := codexTurnStateLookup(base); !ok || value != "opaque" {
+		t.Fatalf("original entry was lost after negative checks: value=%q ok=%v", value, ok)
 	}
 
 	// Raw turn-state is gated to the Responses compact endpoint only.
@@ -67,9 +92,9 @@ func TestWave3P2TurnStateRequiresTurnIDOriginProtocolAndRawEndpoint(t *testing.T
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/completions", nil)
 	c.Request.Header.Set("Session-Id", "raw-session")
 	c.Request.Header.Set("X-Codex-Turn-Metadata", `{"turn_id":"raw-turn"}`)
-	channel := &dbmodel.Channel{ID: 8, Type: outbound.OutboundTypeOpenAIResponse, Enabled: true, BaseUrls: []dbmodel.BaseUrl{{URL: "https://upstream.example"}}, Keys: []dbmodel.ChannelKey{{ID: 9, Enabled: true, ChannelKey: "k"}}}
+	rawChannel := &dbmodel.Channel{ID: 8, Type: outbound.OutboundTypeOpenAIResponse, Enabled: true, BaseUrls: []dbmodel.BaseUrl{{URL: "https://upstream.example"}}, Keys: []dbmodel.ChannelKey{{ID: 9, Enabled: true, ChannelKey: "k"}}}
 	metrics := &rawProtocolRelayMetrics{APIKeyID: 2, UserID: 1}
-	if _, ok := rawCodexTurnStateScope(c, nil, channel, 9, "k", metrics, "", RawProtocolOptions{Endpoint: "/completions", Name: "completions"}, "https://upstream.example/v1/completions"); ok {
+	if _, ok := rawCodexTurnStateScope(c, nil, rawChannel, 9, "k", metrics, "", RawProtocolOptions{Endpoint: "/completions", Name: "completions"}, "https://upstream.example/v1/completions"); ok {
 		t.Fatal("non-Responses raw endpoint must not load turn-state scope")
 	}
 }

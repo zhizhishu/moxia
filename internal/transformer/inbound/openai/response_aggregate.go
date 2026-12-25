@@ -112,6 +112,11 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 	// choice. Different slots with identical content stay separate items.
 	compactionSeen := make(map[int]map[string]bool)
 	slotBuilders := make(map[int]*responsesStreamSlotBuilder)
+	// Terminal snapshots carry the upstream output item order (including message
+	// segments split around compaction items). Keep them per choice so a
+	// terminal-only [message A, compaction, message B] is not flattened into
+	// [compaction, message AB] by the delta aggregation order.
+	sourceOutputSlots := make(map[int][]model.ResponsesOutputSlot)
 	builderFor := func(choiceIndex int) *responsesStreamSlotBuilder {
 		builder := slotBuilders[choiceIndex]
 		if builder == nil {
@@ -149,6 +154,9 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 			if choice.Delta != nil {
 				delta := choice.Delta
 				msg := existingChoice.Message
+				if len(delta.ResponsesOutputSlots) > 0 {
+					sourceOutputSlots[choice.Index] = cloneResponsesOutputSlots(delta.ResponsesOutputSlots)
+				}
 				builder := builderFor(choice.Index)
 				msg.ResponsesAnnotations = append(msg.ResponsesAnnotations, delta.ResponsesAnnotations...)
 				msg.ResponsesWebSearchItems = append(msg.ResponsesWebSearchItems, delta.ResponsesWebSearchItems...)
@@ -289,11 +297,19 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 	}
 
 	materializeStreamText(choicesMap, contentBuf, reasoningBuf, toolArgsBuf)
-	for choiceIndex, builder := range slotBuilders {
-		if choice, ok := choicesMap[choiceIndex]; ok && choice.Message != nil {
-			if slots := builder.materialize(choice.Message); len(slots) > 0 {
-				choice.Message.ResponsesOutputSlots = slots
-			}
+	for choiceIndex, choice := range choicesMap {
+		if choice.Message == nil {
+			continue
+		}
+		var slots []model.ResponsesOutputSlot
+		if builder := slotBuilders[choiceIndex]; builder != nil {
+			slots = builder.materialize(choice.Message)
+		}
+		if source := sourceOutputSlots[choiceIndex]; len(source) > 0 && responsesOutputSlotsContainCompaction(source) {
+			slots = source
+		}
+		if len(slots) > 0 {
+			choice.Message.ResponsesOutputSlots = slots
 		}
 	}
 

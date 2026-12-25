@@ -150,6 +150,10 @@ func cloneInternalRequestForRetry(req *model.InternalLLMRequest) *model.Internal
 		return nil
 	}
 	clone := *req
+	if req.StreamOptions != nil {
+		streamOptions := *req.StreamOptions
+		clone.StreamOptions = &streamOptions
+	}
 	clone.Messages = append([]model.Message(nil), req.Messages...)
 	clone.Tools = append([]model.Tool(nil), req.Tools...)
 	clone.Include = append([]string(nil), req.Include...)

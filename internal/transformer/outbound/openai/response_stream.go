@@ -20,6 +20,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 
 	// Handle [DONE] marker
 	if bytes.HasPrefix(eventData, []byte("[DONE]")) {
+		o.upstreamTerminalSeen = true
 		return &model.InternalLLMResponse{
 			Object: "[DONE]",
 		}, nil
@@ -37,6 +38,10 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 		return nil, fmt.Errorf("failed to unmarshal stream event: %w", err)
 	}
 	o.noteStreamEventOutputIndex(&streamEvent)
+	switch streamEvent.Type {
+	case "response.completed", "response.done", "response.incomplete", "response.failed", "error":
+		o.upstreamTerminalSeen = true
+	}
 
 	resp := &model.InternalLLMResponse{
 		ID:      o.streamID,

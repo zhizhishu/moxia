@@ -224,6 +224,9 @@ func applyErrorDecisionEffects(decision errorjudge.Decision, channelID, keyID in
 		}
 		if scope != "" {
 			balancer.ApplyHoldScoped(channelID, keyID, modelName, scope, decision.Cooldown, decision.RuleID, endpoint, capability)
+			if !op.ChannelKeyObservationCurrent(key) {
+				rollbackObservedHold(channelID, keyID, modelName, scope)
+			}
 		}
 	}
 	if decision.KeyEffect == errorjudge.EffectDisableKey {

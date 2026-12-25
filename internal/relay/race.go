@@ -615,8 +615,7 @@ func runRaceContenders(
 		recordLoserResults(parentReq, endpoint, loserResults, &bestFailStatus)
 
 		if handleErr == nil {
-			winnerRA.commitCodexTurnState()
-			winnerRA.collectResponse()
+			winnerRA.commitSuccessfulResponseObservation()
 			winnerRA.metrics.ChannelKeyRemark = winnerRA.usedKey.Remark
 			// 胜出 racer 花的是渠道真实名额，与 relay.go 成功分支同一计数点。
 			costDelta := winnerRA.metrics.Stats.InputCost + winnerRA.metrics.Stats.OutputCost
@@ -650,7 +649,8 @@ func runRaceContenders(
 		recStatus := attemptStatusCode(winner.statusCode, handleErr)
 		dispatched := winnerRA.metrics != nil && !winnerRA.metrics.attemptDispatchAt.IsZero()
 		localNoDispatch := localUndispatchedClientError(handleErr, recStatus, winnerRA.upstreamResponded, dispatched)
-		if !localNoDispatch {
+		committed := winnerRA.wroteMeaningfulDownstream
+		if !localNoDispatch && !committed {
 			op.ChannelKeyRecordUse(winnerRA.usedKey, recStatus, usedAt, 0)
 		}
 		span.SetOutputIncompleteReason(winnerRA.outputIncompleteReason)
@@ -658,18 +658,14 @@ func runRaceContenders(
 
 		breakerCounted := !localNoDispatch && shouldRecordBreakerFailure(recStatus, handleErr)
 		if breakerCounted {
-			recordProtection(winner.channel, winnerRA.usedKey.ID, parentReq.apiKeyID, parentReq.clientSessionKey, winner.runtimeModel, endpoint, winner.capabilityKey, recStatus, handleErr, winnerDuration)
+			recordProtection(winner.channel, winnerRA.usedKey.ID, parentReq.apiKeyID, parentReq.clientSessionKey, winner.runtimeModel, endpoint, winner.capabilityKey, recStatus, handleErr, winnerDuration, winnerRA.usedKey)
 		}
 		if breakerCounted && !winner.channel.DisableCircuitBreaker {
-			applyCircuitErrorRulesScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, recStatus, handleErr, endpoint, winner.capabilityKey)
+			applyCircuitErrorRulesForObservedKey(winner.channel.ID, winnerRA.usedKey, winner.runtimeModel, recStatus, handleErr, endpoint, winner.capabilityKey)
 		}
 		winnerRA.metrics.ParamOverride = paramOverrideValue(winner.channel.ParamOverride)
 
-		committed := winnerRA.wroteMeaningfulDownstream
-		if committed {
-			writeCommittedStreamFailure(winnerRA, handleErr)
-			winnerRA.collectResponse()
-		}
+		winnerRA.settleCommittedFailure(committed, handleErr, localNoDispatch, winnerRA.usedKey, recStatus, usedAt)
 
 		retryAfter, _ := retryAfterFromError(handleErr)
 		return attemptResult{

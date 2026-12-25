@@ -259,10 +259,7 @@ runIterator:
 				span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(dialErr, attemptAuditSecrets(channel, usedKey.ChannelKey)...))
 				breakerCounted := shouldRecordBreakerFailure(recordStatusCode, dialErr)
 				if !channel.DisableCircuitBreaker && breakerCounted {
-					retryAfter, _ := retryAfterFromError(dialErr)
-					balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
-					balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
-					applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, dialErr)
+					recordObservedFailureHealth(channel.ID, usedKey, item.ModelName, recordStatusCode, span.Duration(), dialErr)
 				}
 				log.Warnf("realtime upstream dial failed: channel=%s model=%s status=%d err=%v", channel.Name, item.ModelName, recordStatusCode, dialErr)
 				lastErr = fmt.Errorf("channel %s failed: %w", channel.Name, dialErr)

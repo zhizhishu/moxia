@@ -187,8 +187,11 @@ func handleCompactionStreamEvent(o *ResponseOutbound, streamEvent *ResponsesStre
 		}
 		switch {
 		case strings.HasPrefix(sourceSlot, "idx:"):
-			if idx, err := strconv.Atoi(strings.TrimPrefix(sourceSlot, "idx:")); err == nil {
-				o.compactionDoneSlots[idx] = true
+			if id == "" {
+				if idx, err := strconv.Atoi(strings.TrimPrefix(sourceSlot, "idx:")); err == nil {
+					o.compactionDoneSlots[idx] = true
+				}
+				o.compactionDoneAnonRaw[rawKey]++
 			}
 		case strings.HasPrefix(sourceSlot, "id:"):
 			o.compactionDoneKeys[strings.TrimPrefix(sourceSlot, "id:")] = true
@@ -214,6 +217,7 @@ func handleCompactionStreamEvent(o *ResponseOutbound, streamEvent *ResponsesStre
 // Matching is one-to-one: explicit index slots, item IDs and anonymous raw
 // occurrences are consumed exactly once, never collapsed by content alone.
 func (o *ResponseOutbound) keepUnfinishedCompactions(output []ResponsesItem, message *model.Message) {
+	o.ensureCompactionState()
 	message.ResponsesCompactionItems = nil
 	message.ResponsesCompactionItemSlots = nil
 	for index, item := range output {
@@ -221,33 +225,50 @@ func (o *ResponseOutbound) keepUnfinishedCompactions(output []ResponsesItem, mes
 			continue
 		}
 		id := strings.TrimSpace(item.ID)
-		if o.compactionDoneSlots != nil && o.compactionDoneSlots[index] {
-			continue
-		}
 		if id != "" {
-			if o.compactionDoneKeys != nil && o.compactionDoneKeys[id] {
-				continue
-			}
+			// Stable ID is the identity; the terminal output array may prepend or
+			// reorder items, so the old streaming index is not comparable here.
 			if mapped, ok := o.compactionSourceByID[id]; ok && o.compactionDone[mapped] {
 				continue
 			}
+			if o.compactionDoneKeys != nil && o.compactionDoneKeys[id] {
+				continue
+			}
+		} else {
+			raw := extractResponsesCompactionItemRaw(item)
+			if len(raw) == 0 {
+				continue
+			}
+			rawKey := string(raw)
+			if o.compactionDoneAnonRaw != nil && o.compactionDoneAnonRaw[rawKey] > 0 {
+				o.compactionDoneAnonRaw[rawKey]--
+				continue
+			}
+			// Anonymous items have no stable ID; only they may fall back to a
+			// one-to-one positional match against a streamed explicit index.
+			if o.compactionDoneSlots != nil && o.compactionDoneSlots[index] {
+				delete(o.compactionDoneSlots, index)
+				continue
+			}
+			slotKey := fmt.Sprintf("idx:%d", index)
+			message.ResponsesCompactionItems = append(message.ResponsesCompactionItems, raw)
+			message.ResponsesCompactionItemSlots = append(message.ResponsesCompactionItemSlots, model.ResponsesCompactionSlot{
+				OutputIndex:    index,
+				HasOutputIndex: true,
+				ItemRaw:        cloneRawMessage(raw),
+				SourceSlot:     slotKey,
+			})
+			continue
 		}
 		raw := extractResponsesCompactionItemRaw(item)
 		if len(raw) == 0 {
 			continue
 		}
-		rawKey := string(raw)
-		if o.compactionDoneAnonRaw != nil && o.compactionDoneAnonRaw[rawKey] > 0 {
-			o.compactionDoneAnonRaw[rawKey]--
-			continue
-		}
 		slotKey := fmt.Sprintf("idx:%d", index)
-		if id != "" {
-			if mapped, ok := o.compactionSourceByID[id]; ok {
-				slotKey = mapped
-			} else {
-				o.compactionSourceByID[id] = slotKey
-			}
+		if mapped, ok := o.compactionSourceByID[id]; ok {
+			slotKey = mapped
+		} else {
+			o.compactionSourceByID[id] = slotKey
 		}
 		message.ResponsesCompactionItems = append(message.ResponsesCompactionItems, raw)
 		message.ResponsesCompactionItemSlots = append(message.ResponsesCompactionItemSlots, model.ResponsesCompactionSlot{

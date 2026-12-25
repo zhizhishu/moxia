@@ -87,6 +87,15 @@ type ResponseOutbound struct {
 	compactionDoneAnonRaw         map[string]int
 	imageItemsDone                map[string]bool
 	skipResponseMetadata          bool
+	upstreamTerminalSeen          bool
+}
+
+// UpstreamTerminalObserved reports whether this adapter observed a real
+// upstream terminal event (response.completed/done/incomplete/failed, [DONE], or
+// a complete non-stream response). Compatibility timers synthesize a client
+// completion without any of these and must not promote turn-state/history.
+func (o *ResponseOutbound) UpstreamTerminalObserved() bool {
+	return o != nil && o.upstreamTerminalSeen
 }
 
 func (o *ResponseOutbound) TransformRequest(ctx context.Context, request *model.InternalLLMRequest, baseUrl, key string) (*http.Request, error) {
@@ -193,6 +202,7 @@ func (o *ResponseOutbound) TransformResponse(ctx context.Context, response *http
 	}
 
 	// Convert to internal response
+	o.upstreamTerminalSeen = true
 	result := convertToLLMResponseFromResponses(&resp, !o.skipResponseMetadata)
 	captureResponsesImageUsage(result.Usage, body, false)
 	return result, nil

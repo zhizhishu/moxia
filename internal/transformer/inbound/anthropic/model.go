@@ -762,9 +762,13 @@ type Usage struct {
 	// Field-presence flags (never serialized): a merge must distinguish an
 	// explicit zero from an omitted field so message_delta can overwrite a
 	// previous cumulative value with 0 instead of silently keeping the old one.
-	InputTokensPresent              bool  `json:"-"`
-	OutputTokensPresent             bool  `json:"-"`
-	CacheCreationInputTokensPresent bool  `json:"-"`
+	InputTokensPresent              bool `json:"-"`
+	OutputTokensPresent             bool `json:"-"`
+	CacheCreationInputTokensPresent bool `json:"-"`
+	// CacheCreationInputTokensDerived marks a total derived from the nested
+	// TTL split rather than reported as a flat total. Later TTL-only updates may
+	// recompute a derived total; an explicit flat total (including 0) locks it.
+	CacheCreationInputTokensDerived bool  `json:"-"`
 	CacheReadInputTokensPresent     bool  `json:"-"`
 	CacheCreation5mInputTokens      int64 `json:"-"`
 	CacheCreation1hInputTokens      int64 `json:"-"`

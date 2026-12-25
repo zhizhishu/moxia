@@ -12,6 +12,11 @@ import (
 func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.InternalLLMResponse) ([]byte, error) {
 	// Handle [DONE] marker
 	if stream.Object == "[DONE]" {
+		if i.nativeStopReasonSeen {
+			// Native Messages streams finalize only on a real message_stop; a
+			// transport sentinel/EOF must not fabricate a successful terminal.
+			return nil, nil
+		}
 		if i.hasFinished && !i.messageStopped {
 			events, err := i.finalizeMessageEvents(nil)
 			if err != nil {
@@ -59,6 +64,7 @@ func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.Int
 
 	// Store the chunk for aggregation
 	i.streamChunks = append(i.streamChunks, stream)
+	i.noteNativeStopReason(stream)
 
 	var events [][]byte
 
@@ -473,7 +479,7 @@ func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.Int
 			return nil, err
 		}
 		events = append(events, finalEvents...)
-	} else if stream.Usage != nil && i.hasFinished && !i.messageStopped &&
+	} else if stream.Usage != nil && i.hasFinished && !i.messageStopped && !i.nativeStopReasonSeen &&
 		!stream.AnthropicStopReasonPresent && stream.AnthropicStopReason == nil {
 		// Handle a separate usage chunk after a chat-style finish_reason. A native
 		// Anthropic message_delta carries stop_reason + cumulative usage before the

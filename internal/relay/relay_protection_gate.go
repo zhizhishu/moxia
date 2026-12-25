@@ -80,9 +80,12 @@ func gentleBusyWithoutProviderStop(status int, err error) bool {
 	return d.Rescue && d.RuleID == "upstream.rate_limited"
 }
 
-func recordProtection(ch *dbmodel.Channel, keyID, apiKeyID int, session, name, endpoint, capability string, status int, err error, duration time.Duration) {
+func recordProtection(ch *dbmodel.Channel, keyID, apiKeyID int, session, name, endpoint, capability string, status int, err error, duration time.Duration, observedKey ...dbmodel.ChannelKey) {
 	mode := ch.ResolveCircuitMode()
 	if mode == dbmodel.CircuitModeDirect {
+		return
+	}
+	if len(observedKey) > 0 && !observedChannelKeyCurrent(observedKey[0]) {
 		return
 	}
 	retryAfter, _ := retryAfterFromError(err)
@@ -90,9 +93,12 @@ func recordProtection(ch *dbmodel.Channel, keyID, apiKeyID int, session, name, e
 	target := balancer.CircuitProbeTarget{ChannelID: ch.ID, KeyID: keyID, Model: name, Endpoint: endpoint, Capability: capability}
 	if mode == dbmodel.CircuitModeGentle && gentleBusyWithoutProviderStop(status, err) {
 		balancer.RecordGentleBusyFailure(target, apiKeyID, session, duration, ch.MaxRestSeconds)
-		return
+	} else {
+		balancer.RecordProtectedFailure(target, apiKeyID, session, status, retryAfter, duration, mode == dbmodel.CircuitModeGentle, outage, ch.MaxRestSeconds)
 	}
-	balancer.RecordProtectedFailure(target, apiKeyID, session, status, retryAfter, duration, mode == dbmodel.CircuitModeGentle, outage, ch.MaxRestSeconds)
+	if len(observedKey) > 0 && !observedChannelKeyCurrent(observedKey[0]) {
+		balancer.ResetScoped(ch.ID, keyID, name)
+	}
 }
 
 // Normalization sets DisableCircuitBreaker for gentle as well: that legacy bit

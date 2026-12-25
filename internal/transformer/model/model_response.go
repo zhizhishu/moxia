@@ -167,6 +167,10 @@ type Usage struct {
 
 	// Distinguish an explicitly reported zero from an absent completion count.
 	CompletionTokensReported bool `json:"-"`
+	// PromptTokensPresent / CacheReadInputTokensPresent distinguish explicit
+	// zero counts from omitted fields across cumulative usage merges.
+	PromptTokensPresent         bool `json:"-"`
+	CacheReadInputTokensPresent bool `json:"-"`
 
 	// Output only. A detailed breakdown of the token count for each modality in the prompt.
 	PromptModalityTokenDetails []ModalityTokenCount `json:"-"`
@@ -205,6 +209,7 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	type usageAlias Usage
 	var aux struct {
 		usageAlias
+		PromptTokens             *int64                   `json:"prompt_tokens"`
 		CompletionTokens         *int64                   `json:"completion_tokens"`
 		InputTokens              *int64                   `json:"input_tokens"`
 		OutputTokens             *int64                   `json:"output_tokens"`
@@ -213,7 +218,7 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		CachedTokens             *int64                   `json:"cached_tokens"`
 		PromptCacheHitTokens     *int64                   `json:"prompt_cache_hit_tokens"`
 		CacheCreationInputTokens *int64                   `json:"cache_creation_input_tokens"`
-		CacheReadInputTokens     int64                    `json:"cache_read_input_tokens"`
+		CacheReadInputTokens     *int64                   `json:"cache_read_input_tokens"`
 		CacheCreation            *struct {
 			Ephemeral5m int64 `json:"ephemeral_5m_input_tokens"`
 			Ephemeral1h int64 `json:"ephemeral_1h_input_tokens"`
@@ -230,8 +235,12 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		u.CompletionTokens = *aux.CompletionTokens
 	}
 
-	if u.PromptTokens == 0 && aux.InputTokens != nil {
+	if aux.PromptTokens != nil {
+		u.PromptTokens = *aux.PromptTokens
+		u.PromptTokensPresent = true
+	} else if aux.InputTokens != nil {
 		u.PromptTokens = *aux.InputTokens
+		u.PromptTokensPresent = true
 	}
 	if u.CompletionTokens == 0 && aux.OutputTokens != nil {
 		u.CompletionTokens = *aux.OutputTokens
@@ -258,11 +267,17 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	} else if aux.InputTokensDetails != nil && u.PromptTokensDetails.CachedTokens == 0 {
 		u.PromptTokensDetails.CachedTokens = aux.InputTokensDetails.CachedTokens
 	}
-	if u.PromptTokensDetails == nil && aux.CacheReadInputTokens > 0 {
+	cacheRead := int64(0)
+	cacheReadSet := false
+	if aux.CacheReadInputTokens != nil {
+		cacheRead = *aux.CacheReadInputTokens
+		cacheReadSet = true
+	}
+	if u.PromptTokensDetails == nil && (cacheRead > 0 || cacheReadSet) {
 		u.PromptTokensDetails = &PromptTokensDetails{}
 	}
-	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens == 0 && aux.CacheReadInputTokens > 0 {
-		u.PromptTokensDetails.CachedTokens = aux.CacheReadInputTokens
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens == 0 && (cacheRead > 0 || cacheReadSet) {
+		u.PromptTokensDetails.CachedTokens = cacheRead
 	}
 	if u.PromptTokensDetails == nil && (positiveInt64Ptr(aux.CachedTokens) > 0 || positiveInt64Ptr(aux.PromptCacheHitTokens) > 0) {
 		u.PromptTokensDetails = &PromptTokensDetails{}
@@ -275,7 +290,10 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 			u.PromptTokensDetails.CachedTokens = *aux.PromptCacheHitTokens
 		}
 	}
-	if aux.CacheReadInputTokens > 0 || u.CacheCreationInputTokens > 0 {
+	if cacheReadSet || cacheRead > 0 || positiveInt64Ptr(aux.CachedTokens) > 0 || positiveInt64Ptr(aux.PromptCacheHitTokens) > 0 {
+		u.CacheReadInputTokensPresent = true
+	}
+	if cacheRead > 0 || u.CacheCreationInputTokens > 0 {
 		u.SeparateCacheInputTokens = u.CacheTokensExceedPrompt()
 	}
 	if u.CompletionTokensDetails == nil {

@@ -343,10 +343,7 @@ runIterator:
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr, attemptAuditSecrets(channel, usedKey.ChannelKey)...))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)
 			if !channel.DisableCircuitBreaker && breakerCounted {
-				retryAfter, _ := retryAfterFromError(fwdErr)
-				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
-				balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
-				applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, fwdErr)
+				recordObservedFailureHealth(channel.ID, usedKey, item.ModelName, recordStatusCode, span.Duration(), fwdErr)
 			}
 
 			// The upstream answered 2xx: it has already accepted (and will bill) the

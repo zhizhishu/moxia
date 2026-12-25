@@ -375,13 +375,7 @@ runIterator:
 			// 图片只消费裁判分类与重试建议；这里不对 Key 或渠道实施硬停用。
 			breakerCounted := decision.Category != errorjudge.CategoryContentPolicy && decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
 			if !channel.DisableCircuitBreaker && breakerCounted {
-				retryAfter, _ := retryAfterFromError(fwdErr)
-				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
-			}
-			// 熔断器：记录失败
-			if !channel.DisableCircuitBreaker && breakerCounted {
-				balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
-				applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, fwdErr)
+				recordObservedFailureHealth(channel.ID, usedKey, item.ModelName, recordStatusCode, span.Duration(), fwdErr)
 			}
 
 			if isPassthroughIdentityError(fwdErr) {
