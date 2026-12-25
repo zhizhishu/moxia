@@ -169,10 +169,12 @@ func rawProtocolAttemptWithGate(
 		// has no relayAttempt, so read it straight off the gin request context
 		// (User-Agent is hop-by-hop-filtered in copyHeadersToUpstream, so it is only here).
 		inboundUserAgent := ""
+		inboundOriginator := ""
 		if c != nil && c.Request != nil {
 			inboundUserAgent = c.Request.UserAgent()
+			inboundOriginator = c.Request.Header.Get("Originator")
 		}
-		applyCodexHeaderDefaultsWithFingerprint(req, rawProtocolCodexIdentity(jsonPayload, clientSessionKey, actualModel), resolveFingerprintForChannel(channel), inboundUserAgent)
+		applyCodexHeaderDefaultsForChannel(req, rawProtocolCodexIdentity(jsonPayload, clientSessionKey, actualModel), resolveFingerprintForChannel(channel), channel, inboundUserAgent, inboundOriginator)
 	} else {
 		// 不戴 CLI 身份的端点不许穿 CLI 面容：那是半套伪装，反而更可疑。
 		face = ""

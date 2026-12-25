@@ -67,6 +67,10 @@ func ApplyChannelWireHeaders(req *http.Request, options ChannelWireHeaderOptions
 	if req == nil || options.Channel == nil {
 		return
 	}
+	if transparentResponsesHeaderMode(options.Channel) {
+		applyTransparentChannelWireHeaders(req, options)
+		return
+	}
 
 	applyChannelWireHeaderDefaults(req, options)
 	for _, customHeader := range options.Channel.CustomHeader {
@@ -100,7 +104,7 @@ func ApplyChannelWireHeaders(req *http.Request, options ChannelWireHeaderOptions
 	// stayed on the profile token.
 	if codexIdentityActive(options.Channel) {
 		fingerprint := resolveFingerprintForChannel(options.Channel)
-		codexUserAgent, codexOriginator := codexIdentityPair(options.InboundUserAgent, fingerprint)
+		codexUserAgent, codexOriginator := codexIdentityPairForChannel(options.Channel, options.InboundUserAgent, options.InboundOriginator, fingerprint)
 		setHeaderForce(req.Header, "Originator", codexOriginator)
 		setHeaderForce(req.Header, "User-Agent", codexUserAgent)
 		// Lite is the Responses body contract. prepareCodexRequestShape returns
@@ -570,28 +574,8 @@ func addAnthropicBetaHeader(headers http.Header, beta string) {
 // downstream (empty or foreign UA) keeps the profile's pair, preserving the sub2api #3901
 // originator↔UA-first-token pairing rule.
 func applyCodexHeaderDefaultsWithFingerprint(req *http.Request, internalRequest *model.InternalLLMRequest, fp resolvedFingerprint, inboundUserAgent string) {
-	// NB: a genuine Codex CLI (reqwest/hyper) sends NO `Connection` header on its plaintext
-	// HTTP/1.1 leg (2026-10-13 berobox packet capture, direct-00003.req). Keep-alive is the
-	// HTTP/1.1 default, so oct must not add one either — the old synthesized
-	// `Connection: Keep-Alive` here was an extra header the real CLI never emits. (The
-	// claude-cli HTTP/1.1 leg is unaffected: its 21-item wire table re-adds `Connection` at
-	// the byte layer, see claudeHTTP1WireHeaderOrder.)
-	setHeaderIfMissing(req.Header, "Content-Type", "application/json")
-	// FORCE the codex identity (Originator + UA), OVERRIDING whatever a downstream client
-	// leaked through. sub2api/new-api-style upstreams require the originator to pair with the
-	// User-Agent's leading token and only accept the codex_exec client — a mismatch (e.g. a
-	// leaked codex_exec originator against oct's codex_exec UA) is rejected (sub2api issue
-	// #3901: originator↔UA-first-token must pair + version≥0.144.0). setHeaderIfMissing let a
-	// copied-through client Originator survive while the UA fell back to oct's default,
-	// producing exactly that mismatch on the wire. codexIdentityPair echoes a genuine Codex
-	// CLI's own pair verbatim and otherwise uses the resolved fingerprint's pair, so a
-	// selected profile still overrides them.
 	codexUserAgent, codexOriginator := codexIdentityPair(inboundUserAgent, fp)
-	setHeaderForce(req.Header, "Originator", codexOriginator)
-	setHeaderForce(req.Header, "User-Agent", codexUserAgent)
-	setHeaderIfMissing(req.Header, "X-Codex-Beta-Features", fp.CodexBetaFeatures())
-	applyCodexResponsesLiteHeader(req.Header, internalRequest)
-	applyCodexSessionHeaders(req.Header, internalRequest, fp.CodexInstallationID())
+	applyCodexHeaderDefaultsWithPair(req, internalRequest, fp, codexUserAgent, codexOriginator)
 }
 
 // isCodexFamilyUserAgent reports whether ua is a genuine Codex CLI user-agent, judging by

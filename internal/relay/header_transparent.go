@@ -1,0 +1,164 @@
+package relay
+
+import (
+	"net/http"
+	"strings"
+
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
+)
+
+// isTransparentForwardMode reports whether the operator explicitly opted into
+// transparent request-header forwarding for a Responses/Codex channel. The mode
+// is intentionally header-only: body shaping and the channel TLS face keep their
+// existing decision points.
+func isTransparentForwardMode(cloak dbmodel.ChannelCloak) bool {
+	switch strings.ToLower(strings.TrimSpace(cloak.Mode)) {
+	case "transparent", "passthrough", "pass-through", "pass_through", "native", "preserve", "client":
+		return true
+	default:
+		return false
+	}
+}
+
+func responsesCodexHeaderChannel(channel *dbmodel.Channel) bool {
+	return channel != nil && codexIdentityActive(channel)
+}
+
+func transparentResponsesHeaderMode(channel *dbmodel.Channel) bool {
+	return responsesCodexHeaderChannel(channel) && isTransparentForwardMode(channel.Cloak)
+}
+
+func codexPairedToken(ua, originator string) (string, bool) {
+	ua = strings.TrimSpace(ua)
+	originator = strings.TrimSpace(originator)
+	if ua == "" || originator == "" {
+		return "", false
+	}
+	token, _, _ := strings.Cut(strings.ToLower(ua), "/")
+	token = strings.TrimSpace(token)
+	if token == "" || !strings.EqualFold(originator, token) {
+		return "", false
+	}
+	return token, true
+}
+
+// isPairedOfficialCodexIdentity recognizes a client that already supplied a
+// self-consistent Codex UA/Originator pair (for example 0.180.0 app-server's
+// codex_app_server pair). It is a passthrough predicate only: it never adds a
+// family to the synthesis whitelist or invents an identity for a non-Codex client.
+func isPairedOfficialCodexIdentity(ua, originator string) bool {
+	token, ok := codexPairedToken(ua, originator)
+	if !ok || token == "codex-tui" {
+		return false
+	}
+	return token == "codex" || strings.HasPrefix(token, "codex_") ||
+		strings.HasPrefix(token, "codex-") || strings.HasPrefix(token, "codex ")
+}
+
+func codexIdentityPairForChannel(channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string, fp resolvedFingerprint) (string, string) {
+	if transparentResponsesHeaderMode(channel) {
+		return strings.TrimSpace(inboundUserAgent), strings.TrimSpace(inboundOriginator)
+	}
+	if responsesCodexHeaderChannel(channel) && isPairedOfficialCodexIdentity(inboundUserAgent, inboundOriginator) {
+		return strings.TrimSpace(inboundUserAgent), strings.TrimSpace(inboundOriginator)
+	}
+	return codexIdentityPair(inboundUserAgent, fp)
+}
+
+// shouldForwardClientHeaderForRequest is the copy-path filter with two narrow
+// Response-scoped extensions: transparent mode still strips auth/network/host/
+// hop-by-hop/admin headers but not safe business headers, and a paired official
+// Codex client may keep its end-to-end Session-Id/X-Client-Request-Id values
+// instead of having them replaced by synthesized ones.
+func shouldForwardClientHeaderForRequest(key string, cliShapedCaller, allowCodexBusiness, transparent bool) bool {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	if lower == "" {
+		return false
+	}
+	if transparent || allowCodexBusiness {
+		if lower == "cookie" || lower == "x-admin-auth" ||
+			strings.HasPrefix(lower, "x-moxia-") || strings.HasPrefix(lower, "x-octopus-") {
+			return false
+		}
+	}
+	if allowCodexBusiness && (lower == "session-id" || lower == "x-client-request-id") {
+		return true
+	}
+	return shouldForwardClientHeaderForCaller(key, cliShapedCaller)
+}
+
+func channelHasCustomHeader(channel *dbmodel.Channel, name string) bool {
+	if channel == nil {
+		return false
+	}
+	for _, header := range channel.CustomHeader {
+		if strings.EqualFold(strings.TrimSpace(header.HeaderKey), name) {
+			return true
+		}
+	}
+	return false
+}
+
+func applyTransparentChannelWireHeaders(req *http.Request, options ChannelWireHeaderOptions) {
+	channel := options.Channel
+	setHeaderIfMissing(req.Header, "Content-Type", "application/json")
+	inboundUserAgent := strings.TrimSpace(options.InboundUserAgent)
+	if inboundUserAgent == "" {
+		inboundUserAgent = strings.TrimSpace(req.Header.Get("User-Agent"))
+	}
+	inboundOriginator := strings.TrimSpace(options.InboundOriginator)
+	if inboundOriginator == "" {
+		inboundOriginator = strings.TrimSpace(req.Header.Get("Originator"))
+	}
+	if inboundUserAgent != "" {
+		req.Header.Set("User-Agent", inboundUserAgent)
+	}
+	if inboundOriginator != "" {
+		req.Header.Set("Originator", inboundOriginator)
+	}
+	for _, customHeader := range channel.CustomHeader {
+		headerName := strings.TrimSpace(customHeader.HeaderKey)
+		if headerName == "" {
+			continue
+		}
+		req.Header.Set(headerName, customHeader.HeaderValue)
+	}
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", genericUAForChannel(channel))
+	}
+	enforceCodexNoAcceptEncoding(channel, req.Header)
+}
+
+func applyTransparentCodexHeaders(req *http.Request, channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string) {
+	setHeaderIfMissing(req.Header, "Content-Type", "application/json")
+	if !channelHasCustomHeader(channel, "User-Agent") {
+		if ua := strings.TrimSpace(inboundUserAgent); ua != "" {
+			req.Header.Set("User-Agent", ua)
+		}
+	}
+	if !channelHasCustomHeader(channel, "Originator") {
+		if originator := strings.TrimSpace(inboundOriginator); originator != "" {
+			req.Header.Set("Originator", originator)
+		}
+	}
+	enforceCodexNoAcceptEncoding(channel, req.Header)
+}
+
+func applyCodexHeaderDefaultsForChannel(req *http.Request, internalRequest *transformermodel.InternalLLMRequest, fp resolvedFingerprint, channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string) {
+	if transparentResponsesHeaderMode(channel) {
+		applyTransparentCodexHeaders(req, channel, inboundUserAgent, inboundOriginator)
+		return
+	}
+	codexUserAgent, codexOriginator := codexIdentityPairForChannel(channel, inboundUserAgent, inboundOriginator, fp)
+	applyCodexHeaderDefaultsWithPair(req, internalRequest, fp, codexUserAgent, codexOriginator)
+}
+
+func applyCodexHeaderDefaultsWithPair(req *http.Request, internalRequest *transformermodel.InternalLLMRequest, fp resolvedFingerprint, codexUserAgent, codexOriginator string) {
+	setHeaderIfMissing(req.Header, "Content-Type", "application/json")
+	setHeaderForce(req.Header, "Originator", codexOriginator)
+	setHeaderForce(req.Header, "User-Agent", codexUserAgent)
+	setHeaderIfMissing(req.Header, "X-Codex-Beta-Features", fp.CodexBetaFeatures())
+	applyCodexResponsesLiteHeader(req.Header, internalRequest)
+	applyCodexSessionHeaders(req.Header, internalRequest, fp.CodexInstallationID())
+}

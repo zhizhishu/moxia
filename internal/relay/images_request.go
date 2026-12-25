@@ -362,8 +362,11 @@ func imagesAttempt(
 
 func copyHeadersToUpstream(req *http.Request, c *gin.Context, channel *model.Channel, channelKey string, contentType string, stream bool) {
 	cliShapedCaller := clientIsCLIShaped(c.Request)
+	transparent := transparentResponsesHeaderMode(channel)
+	allowCodexBusiness := responsesCodexHeaderChannel(channel) &&
+		(transparent || isPairedOfficialCodexIdentity(c.Request.UserAgent(), c.Request.Header.Get("Originator")))
 	for k, values := range c.Request.Header {
-		if !shouldForwardClientHeaderForCaller(k, cliShapedCaller) {
+		if !shouldForwardClientHeaderForRequest(k, cliShapedCaller, allowCodexBusiness, transparent) {
 			continue
 		}
 		for _, v := range values {
@@ -379,6 +382,9 @@ func copyHeadersToUpstream(req *http.Request, c *gin.Context, channel *model.Cha
 		req.Header.Set("Accept", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+channelKey)
+	if transparent {
+		applyTransparentCodexHeaders(req, channel, c.Request.UserAgent(), c.Request.Header.Get("Originator"))
+	}
 
 	if len(channel.CustomHeader) > 0 {
 		for _, h := range channel.CustomHeader {
