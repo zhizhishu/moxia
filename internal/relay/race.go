@@ -551,8 +551,9 @@ func runRaceContenders(
 				usedKey:    winner.key,
 			}
 		}
-		// 必须在换 relayRequest 前取：摘要只在 racer 自己的 metrics 副本里。
+		// 必须在换 relayRequest 前取：摘要和发包标记只在 racer 自己的 metrics 副本里。
 		winnerCacheSummary := winnerRA.takeOutboundCacheSummary()
+		winnerDispatched := raceWinnerDispatched(winner)
 		winnerRA.relayRequest = parentReq
 		winnerRA.internalRequest = winner.preparedReq
 		winnerRA.firstTokenTimeOutSec = firstTokenTimeout
@@ -646,7 +647,7 @@ func runRaceContenders(
 
 		// Handling failed after winning response header
 		recStatus := attemptStatusCode(winner.statusCode, handleErr)
-		dispatched := winnerRA.metrics != nil && !winnerRA.metrics.attemptDispatchAt.IsZero()
+		dispatched := winnerDispatched
 		localNoDispatch := localUndispatchedClientError(handleErr, recStatus, winnerRA.upstreamResponded, dispatched)
 		committed := winnerRA.wroteMeaningfulDownstream
 		if !localNoDispatch && !committed {
@@ -654,7 +655,7 @@ func runRaceContenders(
 		}
 		span.SetOutputIncompleteReason(winnerRA.outputIncompleteReason)
 		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(handleErr, attemptAuditSecrets(winner.channel, winner.key.ChannelKey)...), winnerDuration)
-		parentReq.metrics.rememberLastArchiveAttempt(parentReq.iter.Attempts())
+		rememberRaceWinnerArchiveAttempt(parentReq.metrics, dispatched, winner.channel.ID, winner.key.ID, parentReq.iter.Attempts())
 
 		breakerCounted := !localNoDispatch && shouldRecordBreakerFailure(recStatus, handleErr)
 		if breakerCounted {

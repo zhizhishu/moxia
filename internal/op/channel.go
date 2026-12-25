@@ -119,12 +119,28 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 	markChannelCacheRecreatedLocked(channel.ID)
 	bumpChannelEntityEpochLockedS2(channel.ID)
 	resetChannelStatsStateS2(channel.ID)
+	unlockCredential := LockChannelCredentialCommit()
+	oldCached, hadOld := channelCache.Get(channel.ID)
 	channelCache.Set(channel.ID, cached)
+	keepKeyIDs := make(map[int]struct{}, len(channel.Keys))
 	for _, k := range channel.Keys {
 		if k.ID != 0 {
+			keepKeyIDs[k.ID] = struct{}{}
 			channelKeyCache.Set(k.ID, k)
 		}
 	}
+	if hadOld {
+		for _, k := range oldCached.Keys {
+			if k.ID == 0 {
+				continue
+			}
+			if _, keep := keepKeyIDs[k.ID]; !keep {
+				channelKeyCache.Del(k.ID)
+			}
+		}
+		notifyChannelCredentialTransition(oldCached, cached)
+	}
+	unlockCredential()
 	channelCachePublishMu.Unlock()
 	// 绑定写在这里：渠道行已经落库、channelCache 也已经是新行。顺序不能反——
 	// AccessPlanSyncEnabledChannels 靠 channelCache 判断渠道存不存在 / 启没启用，
@@ -395,23 +411,31 @@ func ChannelDel(id int, ctx context.Context) error {
 	channelCachePublishMu.Lock()
 	channelCacheDeleteSeq++
 	channelCacheDeleteTombstones[id] = channelDeleteTombstone{seq: channelCacheDeleteSeq}
-	if channelEntityEpochLockedS2(id) != startEntityEpoch {
+	unlockCredential := LockChannelCredentialCommit()
+	recreated := channelEntityEpochLockedS2(id) != startEntityEpoch
+	if recreated {
 		markChannelCacheRecreatedLocked(id)
-		if current, exists := channelCache.Get(id); exists {
-			keep := make(map[int]struct{}, len(current.Keys))
+		current, exists := channelCache.Get(id)
+		keep := make(map[int]struct{}, len(current.Keys))
+		if exists {
 			for _, k := range current.Keys {
 				if k.ID != 0 {
 					keep[k.ID] = struct{}{}
 				}
 			}
-			for _, k := range oldCached.Keys {
-				if k.ID == 0 {
-					continue
-				}
-				if _, kept := keep[k.ID]; !kept {
-					channelKeyCache.Del(k.ID)
-				}
+		}
+		for _, k := range oldCached.Keys {
+			if k.ID == 0 {
+				continue
 			}
+			if _, kept := keep[k.ID]; !kept {
+				channelKeyCache.Del(k.ID)
+			}
+		}
+		if exists {
+			notifyChannelCredentialTransition(oldCached, current)
+		} else {
+			notifyChannelCredentialTransition(oldCached, model.Channel{ID: oldCached.ID})
 		}
 	} else {
 		channelCache.Update(id, func(current model.Channel, exists bool) (model.Channel, bool) {
@@ -424,6 +448,10 @@ func ChannelDel(id int, ctx context.Context) error {
 			}
 			return current, false
 		})
+		notifyChannelCredentialTransition(oldCached, model.Channel{ID: oldCached.ID})
+	}
+	unlockCredential()
+	if !recreated {
 		resetChannelStatsStateS2(id)
 	}
 	channelCachePublishMu.Unlock()

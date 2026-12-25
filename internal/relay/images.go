@@ -129,6 +129,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 	// 初始化 Metrics（Images 独立，避免 b64_json 内存膨胀）
 	metrics := newImagesRelayMetrics(apiKeyID, userID, c.GetString("request_ip"), requestModel, imageEndpointName(endpoint), c.Request.URL.Path)
 	metrics.beginArchiveCaptureWithPolicy(archivePolicyAtEntry)
+	metrics.upstreamBodyLog.beginStandaloneArchiveDispatchTracking()
 	metrics.RequestSource = requestsource.FromContext(ctx)
 	metrics.quota, err = admitRelayUserQuota(c, requestModel)
 	if err != nil {
@@ -300,6 +301,8 @@ runIterator:
 			)
 			func() {
 				ctx := standaloneAttemptContext(ctx, c, scope, usedKey, group.PlanRoute, triedReturnGroup, iter.Index() != 0 || keyIndex != 0 || gateRequeued || firstTokenRetried)
+				attemptNum := len(allAttempts) + len(iter.Attempts()) + 1
+				ctx = withStandaloneArchiveDispatchMarker(ctx, &metrics.upstreamBodyLog, attemptNum)
 				// 成败或 panic 都归还并发位；发送前失败还会退回未封口的 RPM/TPM 预占。
 				if releaseGate != nil {
 					defer releaseGate.Release()

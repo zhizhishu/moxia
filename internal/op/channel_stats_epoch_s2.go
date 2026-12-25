@@ -10,24 +10,33 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+type statsChannelSnapshotEpoch struct {
+	value model.StatsChannel
+	epoch uint64
+}
+
+const statsChannelSnapshotHistoryMax = 64
+
 // epochStatsChannelCache tags every cached channel stats row with the channel
 // entity epoch it belongs to. Resetting a channel's runtime stats, deleting it,
 // or publishing a same-ID replacement advances the epoch so an old cache entry
 // or dirty marker can never be flushed into the new entity's stats.
 type epochStatsChannelCache struct {
-	mu     sync.Mutex
-	base   cache.Cache[int, model.StatsChannel]
-	epochs map[int]uint64
-	tags   map[int]uint64
+	mu        sync.Mutex
+	base      cache.Cache[int, model.StatsChannel]
+	epochs    map[int]uint64
+	tags      map[int]uint64
+	snapshots map[int][]statsChannelSnapshotEpoch
 }
 
 var statsChannelEpochCache *epochStatsChannelCache
 
 func init() {
 	wrapped := &epochStatsChannelCache{
-		base:   statsChannelCache,
-		epochs: make(map[int]uint64),
-		tags:   make(map[int]uint64),
+		base:      statsChannelCache,
+		epochs:    make(map[int]uint64),
+		tags:      make(map[int]uint64),
+		snapshots: make(map[int][]statsChannelSnapshotEpoch),
 	}
 	statsChannelCache = wrapped
 	statsChannelEpochCache = wrapped
@@ -47,6 +56,37 @@ func (c *epochStatsChannelCache) bumpLocked(id int) {
 	c.epochs[id]++
 	c.base.Del(id)
 	delete(c.tags, id)
+	delete(c.snapshots, id)
+}
+
+// rememberSnapshotLocked records the epoch of a value read by Get. A later
+// write carrying this exact snapshot is legitimate for that epoch even if a
+// concurrent update changed the cache in the meantime; a reset bumps the epoch
+// and clears the history so the old snapshot is rejected.
+func (c *epochStatsChannelCache) rememberSnapshotLocked(id int, value model.StatsChannel, epoch uint64) {
+	if epoch == 0 {
+		return
+	}
+	list := c.snapshots[id]
+	for _, snap := range list {
+		if snap.epoch == epoch && snap.value == value {
+			return
+		}
+	}
+	list = append(list, statsChannelSnapshotEpoch{value: value, epoch: epoch})
+	if len(list) > statsChannelSnapshotHistoryMax {
+		list = append([]statsChannelSnapshotEpoch(nil), list[len(list)-statsChannelSnapshotHistoryMax:]...)
+	}
+	c.snapshots[id] = list
+}
+
+func (c *epochStatsChannelCache) snapshotInEpochLocked(id int, value model.StatsChannel, epoch uint64) bool {
+	for _, snap := range c.snapshots[id] {
+		if snap.epoch == epoch && snap.value == value {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *epochStatsChannelCache) Set(k int, v model.StatsChannel) {
@@ -61,7 +101,11 @@ func (c *epochStatsChannelCache) Get(k int) (model.StatsChannel, bool) {
 	ensureStatsChannelSaveFence(db.GetDB())
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.getLocked(k)
+	value, ok := c.getLocked(k)
+	if ok {
+		c.rememberSnapshotLocked(k, value, c.epochs[k])
+	}
+	return value, ok
 }
 
 func (c *epochStatsChannelCache) GetAll() map[int]model.StatsChannel {
@@ -232,11 +276,12 @@ func fenceStatsChannelWriteS2(tx *gorm.DB) {
 	cacheRef.mu.Lock()
 	epoch := cacheRef.epochs[value.ChannelID]
 	current, ok := cacheRef.getLocked(value.ChannelID)
+	allowedSnapshot := cacheRef.snapshotInEpochLocked(value.ChannelID, value, epoch)
 	cacheRef.mu.Unlock()
 	if epoch == 0 {
 		return
 	}
-	if !ok || current != value {
+	if !ok || (current != value && !allowedSnapshot) {
 		// Drop the stale write without failing StatsSaveDB: GORM skips SQL building
 		// when Statement.SQL is already populated, so this executes as a no-op.
 		tx.Statement.AddClause(clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "1 = 0"}}})

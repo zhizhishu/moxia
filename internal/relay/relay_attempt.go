@@ -274,9 +274,12 @@ func (ra *relayAttempt) attempt() attemptResult {
 			OutputTokens: ra.metrics.Stats.OutputToken,
 			Stream:       internalRequestPrefersStream(ra.internalRequest),
 		}, ra.apiKeyID, ra.clientSessionKey, ra.usedKey)
+		// TPM 第一档：观测到的输出 tokens 进渠道滑动窗口（feat/rpm-tpm）。
+		// 渠道 TPM 是渠道级真实消耗，旧 Key 的迟到 2xx 也真的在渠道上产生了
+		// 输出 token，所以必须在代际守卫之外记账；健康/保护/粘性仍只由
+		// successApplied（观察到的凭据代际仍是当前代际）决定，绝不污染新 Key。
+		balancer.RecordChannelTPMOutput(ra.channel.ID, ra.metrics.Stats.OutputToken)
 		if successApplied {
-			// TPM 第一档：观测到的输出 tokens 进滑动窗口（feat/rpm-tpm）。
-			balancer.RecordChannelTPMOutput(ra.channel.ID, ra.metrics.Stats.OutputToken)
 			// 会话保持：更新粘性记录（仅当该请求参与 sticky；轮询模式纯优化型会话不写，保证轮转）
 			if ra.stickyEnabled {
 				balancer.SetStickyWithSessionKeyGeneration(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey), ra.channel.ID, ra.usedKey.ID, channelKeyCredentialGeneration(ra.channel, ra.usedKey))

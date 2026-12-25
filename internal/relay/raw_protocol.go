@@ -132,6 +132,7 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 
 	metrics := newRawProtocolRelayMetrics(apiKeyID, userID, c.GetString("request_ip"), requestModel, options.Name, c.Request.URL.Path)
 	metrics.beginArchiveCaptureWithPolicy(archivePolicyAtEntry)
+	metrics.upstreamBodyLog.beginStandaloneArchiveDispatchTracking()
 	c.Set(requestLogIDContextKey, metrics.LogID)
 	metrics.quota, err = admitRelayUserQuota(c, requestModel)
 	if err != nil {
@@ -284,6 +285,8 @@ runIterator:
 			}
 			statusCode, written, usage, upstreamCT, upstreamResponseID, fwdErr := func() (int, bool, *imagesUsage, string, string, error) {
 				ctx := standaloneAttemptContext(ctx, c, scope, usedKey, group.PlanRoute, triedReturnGroup, iter.Index() != 0 || keyIndex != 0 || gateRequeued)
+				attemptNum := len(allAttempts) + len(iter.Attempts()) + 1
+				ctx = withStandaloneArchiveDispatchMarker(ctx, &metrics.upstreamBodyLog, attemptNum)
 				// The send boundary seals the ticket; earlier failures refund the reservation.
 				if releaseGate != nil {
 					defer releaseGate.Release()
