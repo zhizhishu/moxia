@@ -193,14 +193,12 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 	// detector must not fire after one.
 	responsesToolCallTerminalSeen := false
 	requireResponsesCompleted := ra.requiresUpstreamResponsesCompleted(outAdapter)
+	nativeState := newNativeResponsesStreamState(ra, outAdapter)
 	streamTerminalSeen := func() bool {
 		if !seenMeaningfulChunk {
 			return false
 		}
-		if streamDoneSeen {
-			return true
-		}
-		if upstreamTerminalSeen {
+		if streamDoneSeen || upstreamTerminalSeen || (nativeState != nil && nativeState.terminalSeen) {
 			return true
 		}
 		return requireResponsesCompleted && upstreamResponsesCompletedSeen
@@ -253,7 +251,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		return nil
 	}
 	writeSynthesizedDone := func() error {
-		if streamDoneSeen || !ra.shouldSynthesizeStreamDone() {
+		if streamDoneSeen || !ra.shouldSynthesizeStreamDone() || (nativeState != nil && nativeState.terminalSeen) {
 			return nil
 		}
 		data, err := ra.synthesizeStreamDone(ctx)
@@ -286,38 +284,10 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		return nil
 	}
 
-	// pendingPrelude buffers the non-meaningful stream opener (message_start /
-	// response.created / a bare role delta) until the first chunk with real content
-	// arrives. commitPendingPrelude flushes it ahead of that content and marks the
-	// stream committed. Withholding it keeps ra.wroteMeaningfulDownstream false so a
-	// pre-content upstream death can still fail over — the client has seen only
-	// ignorable SSE comment heartbeats, never a committed envelope.
-	// A provider that streams nothing but envelope events (message_start /
-	// response.created / a bare role delta) would otherwise grow pendingPrelude
-	// without bound: the upstream data-interval timer is reset by every event we
-	// read, and the first-token timer is opt-in (group default 0, global default
-	// 0 = disabled). So neither existing clock bounds this buffer. Cap it and fail
-	// the attempt instead of buffering forever.
-	//
-	// Sized for headroom, not for tightness: a real opener is a few hundred bytes, and
-	// the cap must not fire on a provider that legitimately echoes a large prompt or
-	// instructions inside its opener event. 1MiB is orders of magnitude above any
-	// plausible opener while still being a hard per-request bound.
+	// Deferred-commit opener buffer: withhold prelude events until real content arrives,
+	// with a hard 1MiB bound so an opener-only upstream cannot buffer forever.
 	const maxPendingPreludeBytes = 1 << 20
-	var pendingPrelude []byte
-	bufferPrelude := func(chunk []byte) error {
-		if len(pendingPrelude)+len(chunk) > maxPendingPreludeBytes {
-			_ = response.Body.Close()
-			return &localRelayError{
-				status:   http.StatusBadGateway,
-				code:     "moxia_upstream_stream_error",
-				strategy: "stream_prelude_over_limit;upstream_forwarded=false",
-				message:  fmt.Sprintf("upstream stream opener exceeded %d bytes without any content", maxPendingPreludeBytes),
-			}
-		}
-		pendingPrelude = append(pendingPrelude, chunk...)
-		return nil
-	}
+	prelude := newStreamPreludeBuffer(maxPendingPreludeBytes, func() { _ = response.Body.Close() }, nativeState)
 	commitPendingPrelude := func() error {
 		if ra.wroteMeaningfulDownstream {
 			return nil
@@ -325,11 +295,10 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		if err := ra.requestState.commitBusiness(); err != nil {
 			return err
 		}
-		if len(pendingPrelude) > 0 {
-			if err := writeStreamData(pendingPrelude); err != nil {
+		if pending := prelude.commit(); len(pending) > 0 {
+			if err := writeStreamData(pending); err != nil {
 				return err
 			}
-			pendingPrelude = nil
 		}
 		ra.wroteMeaningfulDownstream = true
 		ra.noteMeaningfulContent()
@@ -338,24 +307,11 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		ra.releaseRescueDeadline()
 		return nil
 	}
+	nativeDone := newStreamTimer()
+	defer nativeDone.stop()
 
 	// 凭据脱敏: 收尾/终止/报错前把客户端格式还原缓冲吐净 — 缓冲里是真实模型输出。
-	flushRedactRestore := func() error {
-		tail, err := ra.redactFlushClientSse()
-		if err != nil {
-			log.Errorf("redact: flush restored stream tail failed: %v", err)
-			return &localRelayError{
-				status:   http.StatusBadGateway,
-				code:     "moxia_upstream_stream_error",
-				strategy: "stream_restore_error;upstream_forwarded=true",
-				message:  fmt.Sprintf("failed to restore stream event: %v", err),
-			}
-		}
-		if len(tail) > 0 {
-			return writeStreamData(tail)
-		}
-		return nil
-	}
+	flushRedactRestore := func() error { return ra.flushRedactRestoreStream(writeStreamData) }
 
 	if data, err := ra.streamPreludeData(ctx, outAdapter); err != nil {
 		return err
@@ -365,7 +321,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		// Deliberately do NOT arm/cancel the first-token timer here: the opener is not
 		// real content, so the slow-first-token channel switch must stay armed until an
 		// actual content chunk arrives.
-		if err := bufferPrelude(data); err != nil {
+		if err := prelude.addOld(data); err != nil {
 			return err
 		}
 	}
@@ -417,6 +373,8 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				return ra.committedTotalTimeoutError()
 			}
 			return ra.totalTimeoutError()
+		case <-nativeDone.ch:
+			return nil
 		case <-toolCallCompletionC:
 			if !seenMeaningfulChunk {
 				return errors.New("upstream stream ended without internal response")
@@ -556,7 +514,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			if eventClass.isCompleted(r.eventType) {
 				sawUpstreamCompletion = true
 			}
-			if requireResponsesCompleted && responsesStreamEventIsPrelude(eventType) {
+			if nativeState == nil && requireResponsesCompleted && responsesStreamEventIsPrelude(eventType) {
 				if _, err := outAdapter.TransformStream(ctx, []byte(r.data)); err != nil {
 					log.Warnf("failed to transform responses stream prelude: %v", err)
 					return fmt.Errorf("failed to transform responses stream prelude: %w", err)
@@ -613,6 +571,28 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				}
 				data = restored
 			}
+			nativeChunk, nativeKey, data, derr := ra.resolveNativeResponsesEvent(nativeState, r.eventType, eventClass, r.data, isDoneEvent, ra.wroteMeaningfulDownstream, data)
+			if derr != nil {
+				return &localRelayError{
+					status:   http.StatusBadGateway,
+					code:     "moxia_upstream_stream_error",
+					strategy: "stream_transform_error;upstream_forwarded=true",
+					message:  fmt.Sprintf("failed to transform stream event: %v", derr),
+					cause:    derr,
+				}
+			}
+			if len(nativeChunk) > 0 {
+				if !ra.wroteMeaningfulDownstream && !meaningfulNow {
+					if err := prelude.addOld(data); err != nil {
+						return err
+					}
+					if err := prelude.addNative(nativeChunk, nativeKey); err != nil {
+						return err
+					}
+					continue
+				}
+				data = nativeChunk
+			}
 			if len(data) == 0 {
 				if eventClass.isKeepalive(r.eventType) {
 					if writeErr := writeStreamData(ra.streamKeepaliveData()); writeErr != nil {
@@ -641,7 +621,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			// fails over. Once content arrives, flush the buffered opener ahead of it and
 			// mark the stream committed — later failures then surface to the client.
 			if !ra.wroteMeaningfulDownstream && !meaningfulNow {
-				if err := bufferPrelude(data); err != nil {
+				if err := prelude.addOld(data); err != nil {
 					return err
 				}
 				continue
@@ -675,10 +655,20 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				}
 				return err
 			}
+			if len(nativeChunk) > 0 {
+				nativeState.markEmitted(nativeKey)
+			}
 			if meaningfulNow {
 				ra.noteMeaningfulContent()
 			}
 			if streamTerminalSeen() {
+				if nativeState != nil && nativeState.terminalSeen {
+					if streamDoneSeen {
+						return nil
+					}
+					nativeDone.arm(nativeResponsesDoneGracePeriod)
+					continue
+				}
 				// 凭据脱敏: 合成帧先写 (进还原器), 再 flush 把缓冲按 FIFO 吐净。
 				if err := writeSynthesizedDone(); err != nil {
 					return err
