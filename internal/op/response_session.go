@@ -165,13 +165,11 @@ func ResponseSessionTranscriptOwned(
 	if err != nil || !ok {
 		return ResponseSessionTranscript{}, false, err
 	}
+	// Legacy rows (0/0) stay unrestricted; every recorded owner must match
+	// both key and user, so a key transferred to another user loses the old session.
 	ownerMatches := row.OwnerTokenID == 0 && row.OwnerUserID == 0
 	if !ownerMatches {
-		if row.OwnerTokenID > 0 {
-			ownerMatches = row.OwnerTokenID == ownerTokenID
-		} else {
-			ownerMatches = row.OwnerUserID == ownerUserID
-		}
+		ownerMatches = row.OwnerTokenID == ownerTokenID && row.OwnerUserID == ownerUserID
 	}
 	if !ownerMatches || strings.TrimSpace(row.TranscriptJSON) == "" {
 		return ResponseSessionTranscript{}, false, nil

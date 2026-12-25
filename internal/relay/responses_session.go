@@ -156,19 +156,16 @@ func responsesSessionOwnerWithContext(ctx context.Context, responseID string) (r
 }
 
 // responsesSessionOwnerMatches reports whether reqTokenID/reqUserID may use a
-// response id owned by entry. Fail-closed: an owner with a recorded identity is
-// only matched by the same identity (token first, else user). An owner with no
-// recorded identity (0/0 — legacy rows written before isolation, or genuinely
-// tokenless traffic) is treated as unrestricted for backward compatibility;
-// such rows expire within the session TTL, after which every live row is bound.
+// response id owned by entry. Fail-closed: a recorded owner matches only when
+// BOTH key and user match (a transferred key keeps its token id but changes
+// user, so token-only matching would hand the old session to the new owner).
+// An owner with no recorded identity (0/0 — legacy rows written before
+// isolation, or genuinely tokenless traffic) stays unrestricted until TTL.
 func responsesSessionOwnerMatches(entry responsesSessionEntry, reqTokenID, reqUserID int) bool {
 	if entry.ownerTokenID == 0 && entry.ownerUserID == 0 {
 		return true
 	}
-	if entry.ownerTokenID > 0 {
-		return entry.ownerTokenID == reqTokenID
-	}
-	return entry.ownerUserID == reqUserID
+	return entry.ownerTokenID == reqTokenID && entry.ownerUserID == reqUserID
 }
 
 // responsesConversationRootForRequest returns the stable conversation-root hash
@@ -560,9 +557,10 @@ func (ra *relayAttempt) prepareResponsesSessionCursor(outAdapter transformerMode
 	owner, ok := responsesSessionOwnerWithContext(ra.context(), *ra.internalRequest.PreviousResponseID)
 	if ok && !responsesSessionOwnerMatches(owner, ra.apiKeyID, ra.userID) {
 		// Foreign cursor: this response id belongs to another tenant. Fail closed —
-		// drop it outright and do NOT fall back to the sticky heuristic, so a
-		// borrowed previous_response_id can neither be forwarded upstream nor steer
-		// this request onto the owner's channel.
+		// drop it and any foreign encrypted reasoning, and do NOT fall back to the
+		// sticky heuristic, so a borrowed previous_response_id can neither be
+		// forwarded upstream nor steer this request onto the owner's channel.
+		stripResponsesEncryptedContent(ra.internalRequest)
 		ra.internalRequest.PreviousResponseID = nil
 		return
 	}
@@ -580,6 +578,7 @@ func (ra *relayAttempt) prepareResponsesSessionCursor(outAdapter transformerMode
 		return
 	}
 	if ra.channel == nil || ra.usedKey.ID != owner.channelKeyID || ra.channel.ID != owner.channelID {
+		stripResponsesEncryptedContent(ra.internalRequest)
 		ra.internalRequest.PreviousResponseID = nil
 	}
 }

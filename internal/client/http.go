@@ -1,6 +1,7 @@
 package client
 
 import (
+	"container/list"
 	"context"
 	"fmt"
 	"net"
@@ -264,17 +265,23 @@ func clonedDefaultTransport() (*http.Transport, error) {
 // gets its own *http.Transport, and that transport's dial closure captures the
 // family and calls http1WireHeaderOrderForFace.
 type faceKeyedPlainTransport struct {
-	base    *http.Transport
-	mu      sync.Mutex
-	byFace  map[string]*http.Transport
-	byOrder map[string]*http.Transport
+	base      *http.Transport
+	mu        sync.Mutex
+	byFace    map[string]*http.Transport
+	byOrder   map[string]*http.Transport
+	orderLRU  *list.List
+	orderKeys map[string]*list.Element
 }
+
+const plainTransportOrderCacheLimit = 16
 
 func newFaceKeyedPlainTransport(base *http.Transport) *faceKeyedPlainTransport {
 	return &faceKeyedPlainTransport{
-		base:    base,
-		byFace:  make(map[string]*http.Transport),
-		byOrder: make(map[string]*http.Transport),
+		base:      base,
+		byFace:    make(map[string]*http.Transport),
+		byOrder:   make(map[string]*http.Transport),
+		orderLRU:  list.New(),
+		orderKeys: make(map[string]*list.Element),
 	}
 }
 
@@ -315,18 +322,36 @@ func (p *faceKeyedPlainTransport) transportFor(family string) *http.Transport {
 }
 
 // transportForOrder keeps one pooled transport per exact client header order
-// signature. A pooled connection is bound to the order its dial captured, so
-// requests with a different spelling/sequence must not share it.
+// signature in a small LRU. A pooled connection is bound to the order its dial
+// captured, so different spelling/sequence requests cannot share it; the cap
+// stops arbitrary client header orders from creating transports without bound.
 func (p *faceKeyedPlainTransport) transportForOrder(family string, order []string) *http.Transport {
 	key := family + "\x00" + strings.Join(order, "\x00")
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if tr, ok := p.byOrder[key]; ok {
+		if elem := p.orderKeys[key]; elem != nil {
+			p.orderLRU.MoveToFront(elem)
+		}
+		p.mu.Unlock()
 		return tr
 	}
 	cloned := p.base.Clone()
 	cloned.DialContext = plainHTTP1OrderingDialWithOrder(cloned.DialContext, order)
 	p.byOrder[key] = cloned
+	p.orderKeys[key] = p.orderLRU.PushFront(key)
+	var evicted *http.Transport
+	for p.orderLRU.Len() > plainTransportOrderCacheLimit {
+		back := p.orderLRU.Back()
+		p.orderLRU.Remove(back)
+		oldKey, _ := back.Value.(string)
+		delete(p.orderKeys, oldKey)
+		evicted = p.byOrder[oldKey]
+		delete(p.byOrder, oldKey)
+	}
+	p.mu.Unlock()
+	if evicted != nil {
+		evicted.CloseIdleConnections()
+	}
 	return cloned
 }
 
