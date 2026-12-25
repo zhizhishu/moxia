@@ -63,6 +63,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 			o.streamModel = streamEvent.Response.Model
 			resp.ID = o.streamID
 			resp.Model = o.streamModel
+			resp.SystemFingerprint = streamEvent.Response.SystemFingerprint
 		}
 		resp.Choices = []model.Choice{
 			{
@@ -359,6 +360,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 				resp.Model = o.streamModel
 			}
 			resp.ServiceTier = streamEvent.Response.ServiceTier
+			resp.SystemFingerprint = streamEvent.Response.SystemFingerprint
 			terminalChoice := o.terminalImageChoice(streamEvent.Response)
 			var finishReason *string
 			if streamEvent.Response.Status != nil {

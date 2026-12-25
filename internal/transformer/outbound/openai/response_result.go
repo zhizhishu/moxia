@@ -19,11 +19,12 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 	}
 
 	result := &model.InternalLLMResponse{
-		ID:          resp.ID,
-		Object:      "chat.completion",
-		Model:       resp.Model,
-		Created:     resp.CreatedAt,
-		ServiceTier: resp.ServiceTier,
+		ID:                resp.ID,
+		Object:            "chat.completion",
+		Model:             resp.Model,
+		Created:           resp.CreatedAt,
+		ServiceTier:       resp.ServiceTier,
+		SystemFingerprint: resp.SystemFingerprint,
 	}
 
 	var (

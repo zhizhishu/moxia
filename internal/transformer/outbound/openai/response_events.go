@@ -30,15 +30,16 @@ type ResponsesReasoning struct {
 
 // ResponsesResponse represents the OpenAI Responses API response format.
 type ResponsesResponse struct {
-	Object      string          `json:"object"`
-	ID          string          `json:"id"`
-	Model       string          `json:"model"`
-	CreatedAt   int64           `json:"created_at"`
-	Output      []ResponsesItem `json:"output"`
-	Status      *string         `json:"status,omitempty"`
-	Usage       *ResponsesUsage `json:"usage,omitempty"`
-	Error       *ResponsesError `json:"error,omitempty"`
-	ServiceTier string          `json:"service_tier,omitempty"`
+	Object            string          `json:"object"`
+	ID                string          `json:"id"`
+	Model             string          `json:"model"`
+	CreatedAt         int64           `json:"created_at"`
+	Output            []ResponsesItem `json:"output"`
+	Status            *string         `json:"status,omitempty"`
+	Usage             *ResponsesUsage `json:"usage,omitempty"`
+	Error             *ResponsesError `json:"error,omitempty"`
+	ServiceTier       string          `json:"service_tier,omitempty"`
+	SystemFingerprint string          `json:"system_fingerprint,omitempty"`
 }
 
 // UnmarshalJSON accepts both integer and floating-point created_at timestamps
