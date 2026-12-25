@@ -169,12 +169,12 @@ func (ra *relayAttempt) applyHeaderDefaults(req *http.Request) {
 		}
 	}
 	ApplyChannelWireHeaders(req, ChannelWireHeaderOptions{
-		Channel:              ra.channel,
-		InboundType:          ra.inboundType,
-		InternalRequest:      ra.internalRequest,
-		ClaudeSessionID:      ra.claudeFingerprintSessionID(),
-		ClientUsedBearerAuth: clientUsedBearer,
-		ClientUsedAPIKeyAuth: clientUsedAPIKey,
+		Channel:               ra.channel,
+		InboundType:           ra.inboundType,
+		InternalRequest:       ra.internalRequest,
+		ClaudeSessionID:       ra.claudeFingerprintSessionID(),
+		ClientUsedBearerAuth:  clientUsedBearer,
+		ClientUsedAPIKeyAuth:  clientUsedAPIKey,
 		InboundUserAgent:      inboundUserAgent,
 		InboundOriginator:     inboundOriginator,
 		InboundAcceptEncoding: inboundAcceptEncoding,

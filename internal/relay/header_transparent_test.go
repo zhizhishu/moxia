@@ -67,17 +67,17 @@ func assertTransparentProbeHeaders(t *testing.T, h http.Header, wantUA, wantOrig
 		t.Fatalf("Originator = %q, want %q", got, wantOriginator)
 	}
 	for name, want := range map[string]string{
-		"Version":                                 "0.180.0",
-		"Session-Id":                              "probe-session",
-		"X-Client-Request-Id":                     "probe-request",
-		"Thread-Id":                               "probe-thread",
-		"X-Codex-Beta-Features":                   "remote_compaction_v2",
-		"X-Codex-Turn-Metadata":                   `{"originator":"codex_app_server"}`,
-		"X-Codex-Window-Id":                       "probe-session:0",
-		"X-Codex-Exclude":                         "tools",
-		"X-Codex-Exclude-Stream-Fields":           "delta.sequence_number",
+		"Version":                                "0.180.0",
+		"Session-Id":                             "probe-session",
+		"X-Client-Request-Id":                    "probe-request",
+		"Thread-Id":                              "probe-thread",
+		"X-Codex-Beta-Features":                  "remote_compaction_v2",
+		"X-Codex-Turn-Metadata":                  `{"originator":"codex_app_server"}`,
+		"X-Codex-Window-Id":                      "probe-session:0",
+		"X-Codex-Exclude":                        "tools",
+		"X-Codex-Exclude-Stream-Fields":          "delta.sequence_number",
 		"X-Openai-Internal-Codex-Responses-Lite": "true",
-		"X-Custom-Business":                       "keep-me",
+		"X-Custom-Business":                      "keep-me",
 	} {
 		if got := h.Get(name); got != want {
 			t.Fatalf("%s = %q, want %q", name, got, want)
