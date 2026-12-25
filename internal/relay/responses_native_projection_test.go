@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -79,6 +80,43 @@ func TestNativeResponsesSSEFreezesFirstIDAndCreatedAcrossFrames(t *testing.T) {
 		if resp["id"] != "resp_first" || resp["created_at"] != float64(123) {
 			t.Fatalf("event %d did not freeze first upstream id/created: %#v body=%s", idx, resp, body)
 		}
+	}
+}
+
+func TestNativeResponsesSSEEnvelopeFallbackWhenUpstreamOmitsIDAndCreated(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayErrorDB(t)
+
+	upstreamBody := sseDataLines(
+		`{"type":"response.created","sequence_number":0,"response":{"object":"response","model":"upstream-model","status":"in_progress","output":[]}}`,
+		`{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_missing","output_index":0,"content_index":0,"delta":"Hi"}`,
+		`{"type":"response.completed","sequence_number":2,"response":{"id":"resp_late","object":"response","created_at":999,"model":"upstream-model","status":"completed","output":[{"id":"msg_missing","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Hi","annotations":[]}]}],"usage":{"input_tokens":2,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":3}}}`,
+	)
+	body := runNativeResponsesSSE(t, ctx, "client-model", "upstream-model", map[string]string{"client-model": "upstream-model"}, upstreamBody)
+	events := parseNativeSSE(t, body)
+	if len(events) != 3 {
+		t.Fatalf("event count=%d want 3 body=%s", len(events), body)
+	}
+	created := decodeNativeEvent(t, events[0].data)
+	completed := decodeNativeEvent(t, events[2].data)
+	createdResp, ok := created["response"].(map[string]any)
+	if !ok {
+		t.Fatalf("created event missing response: %#v", created)
+	}
+	completedResp, ok := completed["response"].(map[string]any)
+	if !ok {
+		t.Fatalf("completed event missing response: %#v", completed)
+	}
+	createdID, _ := createdResp["id"].(string)
+	createdAt, _ := createdResp["created_at"].(float64)
+	if createdID == "" || createdAt <= 0 {
+		t.Fatalf("missing upstream id/created must follow the frozen envelope fallback: %#v", createdResp)
+	}
+	if completedResp["id"] != createdID || completedResp["created_at"] != createdAt {
+		t.Fatalf("later upstream id/created must stay frozen to the opener envelope: created=%#v completed=%#v body=%s", createdResp, completedResp, body)
+	}
+	if strings.Contains(body, "[DONE]") {
+		t.Fatalf("native passthrough must not synthesize [DONE]: %s", body)
 	}
 }
 

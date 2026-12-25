@@ -106,6 +106,7 @@ func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inRespo
 	var replacements []replacement
 	kept := make([]nativeJSONField, 0, len(fields))
 	changed, removed := false, false
+	seenID, seenCreated := false, false
 	for _, field := range fields {
 		var newValue []byte
 		switch field.key {
@@ -121,6 +122,7 @@ func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inRespo
 			removed, changed = true, true
 			continue
 		case "id":
+			seenID = true
 			if inResponse && frozen != nil && frozen.ID != "" && !jsonStringEquals(raw[field.valueStart:field.valueEnd], frozen.ID) {
 				encoded, err := json.Marshal(frozen.ID)
 				if err != nil {
@@ -129,6 +131,7 @@ func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inRespo
 				newValue = encoded
 			}
 		case "created_at":
+			seenCreated = true
 			if inResponse && frozen != nil && frozen.Created > 0 && !jsonNumberEqualsInt(raw[field.valueStart:field.valueEnd], frozen.Created) {
 				newValue = []byte(strconv.FormatInt(frozen.Created, 10))
 			}
@@ -150,8 +153,35 @@ func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inRespo
 		}
 		kept = append(kept, field)
 	}
+	insertID := inResponse && frozen != nil && frozen.ID != "" && !seenID
+	insertCreated := inResponse && frozen != nil && frozen.Created > 0 && !seenCreated
+	if insertID || insertCreated {
+		changed = true
+	}
 	if !changed {
 		return raw, false, nil
+	}
+	writeFrozenFields := func(out *bytes.Buffer, hasFields bool) error {
+		if insertID {
+			if hasFields {
+				out.WriteByte(',')
+			}
+			encoded, err := json.Marshal(frozen.ID)
+			if err != nil {
+				return err
+			}
+			out.WriteString(`"id":`)
+			out.Write(encoded)
+			hasFields = true
+		}
+		if insertCreated {
+			if hasFields {
+				out.WriteByte(',')
+			}
+			out.WriteString(`"created_at":`)
+			out.WriteString(strconv.FormatInt(frozen.Created, 10))
+		}
+		return nil
 	}
 	if !removed {
 		var out bytes.Buffer
@@ -161,7 +191,19 @@ func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inRespo
 			out.Write(edit.value)
 			cursor = edit.end
 		}
-		out.Write(raw[cursor:])
+		tail := raw[cursor:]
+		if insertID || insertCreated {
+			if len(tail) == 0 || tail[len(tail)-1] != '}' {
+				return nil, false, fmt.Errorf("invalid native responses event object tail")
+			}
+			out.Write(tail[:len(tail)-1])
+			if err := writeFrozenFields(&out, len(fields) > 0); err != nil {
+				return nil, false, err
+			}
+			out.WriteByte('}')
+			return out.Bytes(), true, nil
+		}
+		out.Write(tail)
 		return out.Bytes(), true, nil
 	}
 	var out bytes.Buffer
@@ -181,6 +223,9 @@ func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inRespo
 		}
 		out.Write(value)
 		out.Write(raw[field.valueEnd:field.trailEnd])
+	}
+	if err := writeFrozenFields(&out, len(kept) > 0); err != nil {
+		return nil, false, err
 	}
 	out.WriteByte('}')
 	return out.Bytes(), true, nil
