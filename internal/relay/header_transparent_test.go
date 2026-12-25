@@ -88,7 +88,6 @@ func assertTransparentProbeHeaders(t *testing.T, h http.Header, wantUA, wantOrig
 		"X-Moxia-Plan", "X-Octopus-Plan", "X-Forwarded-For", "X-Real-IP", "Forwarded",
 		"Via", "CF-Ray", "X-JA3", "Origin", "X-Title", "Connection", "Keep-Alive",
 		"Proxy-Authorization", "TE", "Trailer", "Transfer-Encoding", "Upgrade",
-		"Accept-Encoding",
 	} {
 		if _, ok := h[http.CanonicalHeaderKey(name)]; ok {
 			t.Fatalf("%s must not be forwarded upstream, got %q", name, h.Get(name))
@@ -120,6 +119,9 @@ func TestTransparentResponsesHeaderForwardingPreservesClientPairAndBusinessHeade
 	ra.copyHeaders(upstreamReq)
 
 	assertTransparentProbeHeaders(t, upstreamReq.Header, transparentProbeUA, transparentProbeOrg)
+	if got := upstreamReq.Header.Get("Accept-Encoding"); got != "gzip, deflate, br, zstd" {
+		t.Fatalf("Accept-Encoding = %q, want client original preserved", got)
+	}
 	if got := upstreamReq.Header.Get("Authorization"); got != "Bearer channel-key" {
 		t.Fatalf("outbound Authorization = %q, want channel credential only", got)
 	}
@@ -143,6 +145,9 @@ func TestTransparentResponsesRawCopyPathPreservesPairAndBusinessHeaders(t *testi
 	applyCodexHeaderDefaultsForChannel(upstreamReq, nil, resolveFingerprintForChannel(channel), channel, c.Request.UserAgent(), c.Request.Header.Get("Originator"))
 
 	assertTransparentProbeHeaders(t, upstreamReq.Header, transparentProbeUA, transparentProbeOrg)
+	if _, ok := upstreamReq.Header["Accept-Encoding"]; ok {
+		t.Fatalf("raw copy path must keep Accept-Encoding absent, got %q", upstreamReq.Header.Get("Accept-Encoding"))
+	}
 	if got := upstreamReq.Header.Get("Authorization"); got != "Bearer channel-key" {
 		t.Fatalf("outbound Authorization = %q, want channel credential only", got)
 	}
@@ -185,8 +190,8 @@ func TestTransparentResponsesAdminCustomHeadersWinAndAcceptEncodingStaysAbsent(t
 	if got := upstreamReq.Header.Get("X-Custom-Business"); got != "admin-override" {
 		t.Fatalf("custom business header = %q, want admin override", got)
 	}
-	if _, ok := upstreamReq.Header["Accept-Encoding"]; ok {
-		t.Fatalf("codex invariant must still strip Accept-Encoding, got %q", upstreamReq.Header.Get("Accept-Encoding"))
+	if got := upstreamReq.Header.Get("Accept-Encoding"); got != "gzip, deflate, br, zstd" {
+		t.Fatalf("client Accept-Encoding must beat custom override, got %q", got)
 	}
 	if got := upstreamReq.Header.Get("Authorization"); got != "Bearer channel-key" {
 		t.Fatalf("outbound Authorization = %q, want channel credential only", got)
@@ -232,6 +237,9 @@ func TestPairedOfficialCodexIdentityPassesThroughUnderAuto(t *testing.T) {
 	ra.copyHeaders(upstreamReq)
 
 	assertTransparentProbeHeaders(t, upstreamReq.Header, transparentProbeUA, transparentProbeOrg)
+	if got := upstreamReq.Header.Get("Accept-Encoding"); got != "gzip, deflate, br, zstd" {
+		t.Fatalf("Accept-Encoding = %q, want client original preserved", got)
+	}
 	if got := upstreamReq.Header.Get("Authorization"); got != "Bearer channel-key" {
 		t.Fatalf("outbound Authorization = %q, want channel credential only", got)
 	}
@@ -240,6 +248,9 @@ func TestPairedOfficialCodexIdentityPassesThroughUnderAuto(t *testing.T) {
 	copyHeadersToUpstream(rawReq, c, channel, "channel-key", "application/json", false)
 	applyCodexHeaderDefaultsForChannel(rawReq, nil, resolveFingerprintForChannel(channel), channel, c.Request.UserAgent(), c.Request.Header.Get("Originator"))
 	assertTransparentProbeHeaders(t, rawReq.Header, transparentProbeUA, transparentProbeOrg)
+	if _, ok := rawReq.Header["Accept-Encoding"]; ok {
+		t.Fatalf("raw copy path must keep Accept-Encoding absent, got %q", rawReq.Header.Get("Accept-Encoding"))
+	}
 }
 
 func TestUnpairedOrForeignIdentityDoesNotBypassCodexProfilePair(t *testing.T) {

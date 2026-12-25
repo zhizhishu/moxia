@@ -5,7 +5,9 @@ import (
 	"strings"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // isTransparentForwardMode reports whether the operator explicitly opted into
@@ -165,4 +167,41 @@ func applyCodexHeaderDefaultsWithPair(req *http.Request, internalRequest *transf
 	setHeaderIfMissing(req.Header, "X-Codex-Beta-Features", fp.CodexBetaFeatures())
 	applyCodexResponsesLiteHeader(req.Header, internalRequest)
 	applyCodexSessionHeaders(req.Header, internalRequest, fp.CodexInstallationID())
+}
+
+// responsesPassthroughAcceptEncoding scopes client Accept-Encoding forwarding to
+// the Codex Responses same-protocol passthrough path; all other protocols keep
+// their existing header policy.
+func responsesPassthroughAcceptEncoding(channel *dbmodel.Channel, inboundType inbound.InboundType) bool {
+	return channel != nil && channel.Type == outbound.OutboundTypeOpenAIResponse &&
+		inboundType == inbound.InboundTypeOpenAIResponse
+}
+
+func responsesPassthroughAcceptEncodingValues(req *http.Request, options ChannelWireHeaderOptions) []string {
+	if len(options.InboundAcceptEncoding) > 0 {
+		return append([]string(nil), options.InboundAcceptEncoding...)
+	}
+	if req == nil || !responsesPassthroughAcceptEncoding(options.Channel, options.InboundType) {
+		return nil
+	}
+	return append([]string(nil), req.Header.Values("Accept-Encoding")...)
+}
+
+func restoreResponsesAcceptEncoding(req *http.Request, channel *dbmodel.Channel, inboundType inbound.InboundType, values []string) {
+	if req == nil || !responsesPassthroughAcceptEncoding(channel, inboundType) {
+		return
+	}
+	trimmed := make([]string, 0, len(values))
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			trimmed = append(trimmed, value)
+		}
+	}
+	if len(trimmed) == 0 {
+		return
+	}
+	req.Header.Del("Accept-Encoding")
+	for _, value := range trimmed {
+		req.Header.Add("Accept-Encoding", value)
+	}
 }

@@ -170,12 +170,30 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 	if responseIsEventStream(response) {
 		return ra.handleStreamResponseAsNonStream(ctx, response, outAdapter, 0)
 	}
+	// Codex Responses JSON passthrough keeps compressed bytes verbatim while a decoded
+	// copy feeds the outbound parser for usage/identity observation.
+	ra.clearEncodedResponsesPassthrough()
+	var encodedPassthrough *encodedResponsesPassthrough
+	if strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "json") {
+		p, err := ra.newEncodedResponsesPassthrough(response, outAdapter)
+		if err != nil {
+			return fmt.Errorf("failed to decode upstream response encoding: %w", err)
+		}
+		if p != nil {
+			encodedPassthrough = p
+			ra.c.Header("Content-Encoding", p.headerValue)
+			ra.setEncodedResponsesPassthrough(p)
+			defer ra.finishEncodedResponsesStream(p)
+		}
+	}
 	// Decompress any upstream Content-Encoding before the outbound parses the body. The
 	// claude/anthropic outbound advertises gzip,deflate,br,zstd and the shared transport has
 	// DisableCompression=true, so Go does not auto-decompress here (unlike the streaming path,
 	// which already calls unwrapResponseEncoding). No-ops on identity/absent/unknown encoding.
-	if err := unwrapResponseEncoding(response); err != nil {
-		return fmt.Errorf("failed to unwrap upstream response encoding: %w", err)
+	if encodedPassthrough == nil {
+		if err := unwrapResponseEncoding(response); err != nil {
+			return fmt.Errorf("failed to unwrap upstream response encoding: %w", err)
+		}
 	}
 	// SSE self-heal fallback: a few upstreams omit (or mislabel) the Content-Type
 	// header while still sending SSE; line-level framing detection on the peeked
@@ -189,6 +207,11 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 		return identifyErr
 	}
 	if isSSE {
+		if encodedPassthrough != nil {
+			response.Header.Del("Content-Encoding")
+			ra.c.Writer.Header().Del("Content-Encoding")
+			ra.clearEncodedResponsesPassthrough()
+		}
 		response.Header.Set("Content-Type", "text/event-stream")
 		return ra.handleStreamResponseAsNonStream(ctx, response, outAdapter, identifyElapsed)
 	}
@@ -219,6 +242,17 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 		inResponse = restored
 	}
 
+	if encodedPassthrough != nil {
+		contentType := strings.TrimSpace(response.Header.Get("Content-Type"))
+		if contentType == "" {
+			contentType = "application/json"
+		}
+		ra.c.Header("Content-Type", safeDownstreamContentType(contentType))
+		if err := encodedPassthrough.flushBuffered(); err != nil {
+			return err
+		}
+		return nil
+	}
 	ra.c.Data(http.StatusOK, "application/json", inResponse)
 	return nil
 }

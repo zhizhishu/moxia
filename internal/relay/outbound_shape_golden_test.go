@@ -291,8 +291,8 @@ func outboundGoldenCodex(t *testing.T, profileID int) {
 			if leading != wire.Header.Get("Originator") {
 				t.Error("UA leading token and Originator must match")
 			}
-			if wire.Header.Get("Accept-Encoding") != "" || wire.Header.Get("X-Openai-Internal-Codex-Responses-Lite") != "true" {
-				t.Errorf("Codex encoding/Lite contract: %v", wire.Header)
+			if wire.Header.Get("Accept-Encoding") != "gzip" || wire.Header.Get("X-Openai-Internal-Codex-Responses-Lite") != "true" {
+				t.Errorf("Codex passthrough client Accept-Encoding/Lite contract: %v", wire.Header)
 			}
 			outboundGoldenField(t, fields, "store", "false")
 			outboundGoldenField(t, fields, "parallel_tool_calls", "false")

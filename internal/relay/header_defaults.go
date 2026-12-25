@@ -56,8 +56,9 @@ type ChannelWireHeaderOptions struct {
 	// (modeltest) and non-CLI clients leave them empty and keep the profile pair. When the UA
 	// is a genuine codex_* family the pair is echoed verbatim, so the upstream sees the same
 	// bytes a direct connection would have carried (see codexIdentityPair).
-	InboundUserAgent  string
-	InboundOriginator string
+	InboundUserAgent      string
+	InboundOriginator     string
+	InboundAcceptEncoding []string
 }
 
 // ApplyChannelWireHeaders applies protocol defaults, operator custom headers,
@@ -75,8 +76,10 @@ func ApplyChannelWireHeaders(req *http.Request, options ChannelWireHeaderOptions
 	if transparentOriginator == "" {
 		transparentOriginator = strings.TrimSpace(req.Header.Get("Originator"))
 	}
+	inboundAcceptEncoding := responsesPassthroughAcceptEncodingValues(req, options)
 	if transparentResponsesHeaderModeFor(options.Channel, transparentUA, transparentOriginator) {
 		applyTransparentChannelWireHeaders(req, options)
+		restoreResponsesAcceptEncoding(req, options.Channel, options.InboundType, inboundAcceptEncoding)
 		return
 	}
 
@@ -131,6 +134,7 @@ func ApplyChannelWireHeaders(req *http.Request, options ChannelWireHeaderOptions
 	// wears the same identity, so it drops Accept-Encoding too. Claude shape and
 	// generic chat do not.
 	enforceCodexNoAcceptEncoding(options.Channel, req.Header)
+	restoreResponsesAcceptEncoding(req, options.Channel, options.InboundType, inboundAcceptEncoding)
 }
 
 func (ra *relayAttempt) applyHeaderDefaults(req *http.Request) {
@@ -151,6 +155,7 @@ func (ra *relayAttempt) applyHeaderDefaults(req *http.Request) {
 	clientUsedAPIKey := false
 	inboundUserAgent := ""
 	inboundOriginator := ""
+	var inboundAcceptEncoding []string
 	if ra.c != nil && ra.c.Request != nil {
 		// Gate on the claude-code beta so only a CLI-shaped Bearer client gets the
 		// Authorization-only mirror; a plain Bearer client (no claude-code beta)
@@ -167,6 +172,9 @@ func (ra *relayAttempt) applyHeaderDefaults(req *http.Request) {
 		// outbound request and can only be restored from the client request.
 		inboundUserAgent = ra.c.Request.UserAgent()
 		inboundOriginator = ra.c.Request.Header.Get("Originator")
+		if responsesPassthroughAcceptEncoding(ra.channel, ra.inboundType) {
+			inboundAcceptEncoding = append([]string(nil), ra.c.Request.Header.Values("Accept-Encoding")...)
+		}
 	}
 	ApplyChannelWireHeaders(req, ChannelWireHeaderOptions{
 		Channel:              ra.channel,
@@ -175,8 +183,9 @@ func (ra *relayAttempt) applyHeaderDefaults(req *http.Request) {
 		ClaudeSessionID:      ra.claudeFingerprintSessionID(),
 		ClientUsedBearerAuth: clientUsedBearer,
 		ClientUsedAPIKeyAuth: clientUsedAPIKey,
-		InboundUserAgent:     inboundUserAgent,
-		InboundOriginator:    inboundOriginator,
+		InboundUserAgent:      inboundUserAgent,
+		InboundOriginator:     inboundOriginator,
+		InboundAcceptEncoding: inboundAcceptEncoding,
 	})
 }
 

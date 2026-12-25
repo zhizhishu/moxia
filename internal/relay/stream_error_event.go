@@ -49,6 +49,9 @@ func writeResponsesFailedSSE(c *gin.Context, requestModel string, code string, m
 	if c == nil || c.Writer == nil {
 		return false
 	}
+	if p := encodedResponsesPassthroughFromGin(c); p != nil {
+		return p.writeResponsesFailure(c, requestModel, code, message)
+	}
 	flusher, ok := c.Writer.(http.Flusher)
 	if !ok {
 		return false
