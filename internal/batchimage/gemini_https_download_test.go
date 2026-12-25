@@ -89,6 +89,7 @@ func TestGeminiOpenResultRefusesHTTPDownloadURI(t *testing.T) {
 // 反向对照：https 的下载照常可用（修复不许把正常下载一起打死）。
 func TestGeminiOpenResultFollowsHTTPSDownload(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assertUnifiedBatchImageUA(t, r, "gemini result")
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/v1beta/files/"):
 			w.Header().Set("Content-Type", "application/json")

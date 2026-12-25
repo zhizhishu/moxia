@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 )
 
 // openai_moderation.go — OpenAI 审查方法（next-1130 第 3 笔）。
@@ -446,6 +448,7 @@ func NewChannelModerationCaller(resolve ChannelResolver) OpenAIModerationCaller 
 			}
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+key)
+			req.Header.Set("User-Agent", dbmodel.DefaultGenericUA)
 			client = oneShotClient(client)
 			release, err := admit(reqCtx)
 			if err != nil {

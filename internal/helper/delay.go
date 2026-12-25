@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
@@ -17,6 +18,7 @@ func GetUrlDelay(httpClient *http.Client, url string, ctx context.Context) (int,
 	if err != nil {
 		return 0, err
 	}
+	req.Header.Set("User-Agent", model.DefaultGenericUA)
 	if err := validateDelayDestination(req); err != nil {
 		return 0, err
 	}

@@ -54,17 +54,24 @@ type FingerprintProfile struct {
 // is a real, widely-used multi-provider desktop chat client whose Electron UA is
 // exactly what a genuine chat-API caller looks like. Wire source: CherryStudio
 // GitHub issue #10209 shows the app's default UA verbatim.
-const DefaultGenericUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) CherryStudio/1.5.11 Chrome/138.0.7204.243 Electron/37.4.0 Safari/537.36"
+//
+// Version basis (2026-12): Cherry Studio 2.2.11 desktop packages ship Electron
+// 45.8.2 / Chromium 156.0.8078.159. 2.2.12 was released before its Electron pair
+// could be independently verified, so the same Electron/Chromium tokens are paired
+// with CherryStudio/2.2.12; bump all three tokens together when verified.
+const DefaultGenericUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) CherryStudio/2.2.12 Chrome/156.0.8078.159 Electron/45.8.2 Safari/537.36"
 
 // GenericUAUbuntu is the "Linux · Ubuntu" built-in profile's generic UA — the second,
-// selectable non-CLI identity. A distinct CherryStudio build on Ubuntu (different
-// app + Chrome versions) so the two profiles present two unrelated devices.
-const GenericUAUbuntu = "Mozilla/5.0 (X11; Ubuntu; x86_64) AppleWebKit/537.36 (KHTML, like Gecko) CherryStudio/1.6.0 Chrome/139.0.7258.138 Electron/38.2.0 Safari/537.36"
+// selectable non-CLI identity. Same CherryStudio/Chrome/Electron version tokens as
+// the other presets, distinguished by its Ubuntu platform prefix so the two Linux
+// profiles still present distinct device strings.
+const GenericUAUbuntu = "Mozilla/5.0 (X11; Ubuntu; x86_64) AppleWebKit/537.36 (KHTML, like Gecko) CherryStudio/2.2.12 Chrome/156.0.8078.159 Electron/45.8.2 Safari/537.36"
 
-// on X11 x86_64) so the two built-in profiles read as two UNCORRELATED machines on
-// non-CLI channels too, mirroring their already-distinct codex distro token and device
-// seed. Picking the Ubuntu profile on a channel's advanced settings switches its non-CLI
-// UA to this; it likewise never touches any claude/codex CLI fingerprint.
+// The Ubuntu platform prefix keeps the two built-in Linux profiles reading as two
+// UNCORRELATED machines on non-CLI channels too, mirroring their already-distinct
+// codex distro token and device seed. Picking the Ubuntu profile on a channel's
+// advanced settings switches its non-CLI UA to this; it likewise never touches any
+// claude/codex CLI fingerprint.
 
 // GenericUAMacOS is the "macOS · CherryStudio" built-in profile's generic UA — the
 // third, selectable non-CLI identity, for operators whose real machine is a Mac.
@@ -72,12 +79,13 @@ const GenericUAUbuntu = "Mozilla/5.0 (X11; Ubuntu; x86_64) AppleWebKit/537.36 (K
 // 2026-10-17 (user decision): this used to be a bare Chrome-on-macOS UA, which broke
 // the identity story the other two presets keep — a browser does not call a chat API
 // endpoint directly, so a plain Chrome UA is itself the tell. It is now the SAME
-// product (CherryStudio) on a DIFFERENT machine: an Electron build on Apple Silicon
-// with its own app/Chrome/Electron versions, so all three presets read as three
-// unrelated installs of a real desktop chat client rather than two clients and one
-// browser. Token layout mirrors the two Linux presets exactly (Electron always reports
-// `X11; Linux x86_64` / `Macintosh; Intel Mac OS X 10_15_7` on those platforms).
-const GenericUAMacOS = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) CherryStudio/1.7.0 Chrome/140.0.7339.82 Electron/39.0.0 Safari/537.36"
+// product (CherryStudio) on a DIFFERENT machine: an Electron build on Apple Silicon,
+// sharing the current CherryStudio/Chrome/Electron token versions but keeping the
+// macOS platform prefix, so all three presets read as three unrelated installs of a
+// real desktop chat client rather than two clients and one browser. Token layout
+// mirrors the two Linux presets exactly (Electron always reports `X11; Linux x86_64`
+// / `Macintosh; Intel Mac OS X 10_15_7` on those platforms).
+const GenericUAMacOS = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) CherryStudio/2.2.12 Chrome/156.0.8078.159 Electron/45.8.2 Safari/537.36"
 
 // FingerprintProfileUpdateRequest carries a partial update — only non-nil fields
 // are applied, mirroring ChannelUpdateRequest's pointer-field convention.

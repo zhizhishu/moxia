@@ -1493,3 +1493,46 @@ func TestApplyChannelWireHeadersCloakNeverUsesSelectedProfileGenericUA(t *testin
 		t.Fatalf("cloak=never selected profile UA = %q, want GenericUAUbuntu %q", got, dbmodel.GenericUAUbuntu)
 	}
 }
+
+// TestApplyChannelWireHeadersCloakNeverHonorsOperatorCustomUserAgent pins the
+// cloak=never rule: an explicit non-empty CustomHeader User-Agent is preserved,
+// while no custom UA (or a blank one) still forces the unified generic UA so the
+// outbound can never leak Go-http-client. Other cloak modes are untouched.
+func TestApplyChannelWireHeadersCloakNeverHonorsOperatorCustomUserAgent(t *testing.T) {
+	cases := []struct {
+		name     string
+		typ      outbound.OutboundType
+		customUA string
+		wantUA   string
+	}{
+		{"anthropic keeps operator UA", outbound.OutboundTypeAnthropic, "operator-pinned/9", "operator-pinned/9"},
+		{"openai response keeps operator UA", outbound.OutboundTypeOpenAIResponse, "operator-pinned/9", "operator-pinned/9"},
+		{"openai chat keeps operator UA", outbound.OutboundTypeOpenAIChat, "operator-pinned/9", "operator-pinned/9"},
+		{"gemini keeps operator UA", outbound.OutboundTypeGemini, "operator-pinned/9", "operator-pinned/9"},
+		{"anthropic without custom UA forces generic", outbound.OutboundTypeAnthropic, "", dbmodel.DefaultGenericUA},
+		{"openai response without custom UA forces generic", outbound.OutboundTypeOpenAIResponse, "", dbmodel.DefaultGenericUA},
+		{"gemini without custom UA forces generic", outbound.OutboundTypeGemini, "", dbmodel.DefaultGenericUA},
+		{"blank custom UA does not suppress generic", outbound.OutboundTypeAnthropic, "   ", dbmodel.DefaultGenericUA},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			channel := &dbmodel.Channel{
+				Type:  tc.typ,
+				Cloak: dbmodel.ChannelCloak{Mode: "never"},
+			}
+			if tc.customUA != "" {
+				channel.CustomHeader = []dbmodel.CustomHeader{{HeaderKey: "user-agent", HeaderValue: tc.customUA}}
+			}
+			req := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/x", nil)
+			req.Header.Set("User-Agent", "downstream-leak")
+			ApplyChannelWireHeaders(req, ChannelWireHeaderOptions{
+				Channel:         channel,
+				InboundType:     inbound.InboundTypeAnthropic,
+				InternalRequest: &transformermodel.InternalLLMRequest{Model: "test-model"},
+			})
+			if got := req.Header.Get("User-Agent"); got != tc.wantUA {
+				t.Fatalf("cloak=never user-agent = %q, want %q", got, tc.wantUA)
+			}
+		})
+	}
+}

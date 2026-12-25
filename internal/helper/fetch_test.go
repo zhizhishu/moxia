@@ -51,6 +51,7 @@ type fetchHit struct {
 	query         string
 	authorization string
 	org           string
+	userAgent     string
 }
 
 // recordingModelsUpstream answers every request with reply(path) and records what
@@ -68,6 +69,7 @@ func recordingModelsUpstream(t *testing.T, reply func(path string) (int, string)
 			query:         r.URL.RawQuery,
 			authorization: r.Header.Get("Authorization"),
 			org:           r.Header.Get("X-Org"),
+			userAgent:     r.Header.Get("User-Agent"),
 		})
 		mu.Unlock()
 		status, body := reply(r.URL.Path)
@@ -116,6 +118,9 @@ func TestFetchModelsCustomChannelDerivesSiblingModelsURL(t *testing.T) {
 	}
 	if got[0].org != "octopus" {
 		t.Fatalf("custom header lost: %#v", got[0])
+	}
+	if got[0].userAgent != model.DefaultGenericUA {
+		t.Fatalf("user-agent = %q, want unified generic UA %q", got[0].userAgent, model.DefaultGenericUA)
 	}
 }
 
@@ -714,6 +719,64 @@ func TestDecodeOpenAIModelsPayload(t *testing.T) {
 			}
 			if got, want := strings.Join(models, ","), strings.Join(tc.want, ","); got != want {
 				t.Fatalf("models = %v, want %v", models, tc.want)
+			}
+		})
+	}
+}
+
+// TestFetchModelsAppliesUnifiedUserAgentOnEveryPath covers all four model-list
+// request builders (OpenAI / custom / Gemini / Anthropic): they must send the unified
+// generic CherryStudio UA instead of Go-http-client, and an explicit operator
+// CustomHeader User-Agent must still win.
+func TestFetchModelsAppliesUnifiedUserAgentOnEveryPath(t *testing.T) {
+	cases := []struct {
+		name     string
+		typ      outbound.OutboundType
+		baseURL  func(string) string
+		body     string
+		customUA string
+		wantUA   string
+	}{
+		{"openai chat", outbound.OutboundTypeOpenAIChat, func(base string) string { return base + "/v1" }, modelsListJSON, "", model.DefaultGenericUA},
+		{"custom openai chat", outbound.OutboundTypeCustomOpenAIChat, func(base string) string { return base + "/api/paas/v4/chat/completions" }, modelsListJSON, "", model.DefaultGenericUA},
+		{"gemini", outbound.OutboundTypeGemini, func(base string) string { return base }, `{"models":[{"name":"models/gemini-x"}]}`, "", model.DefaultGenericUA},
+		{"anthropic", outbound.OutboundTypeAnthropic, func(base string) string { return base }, `{"data":[{"id":"claude-x"}],"has_more":false}`, "", model.DefaultGenericUA},
+		{"openai chat respects operator UA", outbound.OutboundTypeOpenAIChat, func(base string) string { return base + "/v1" }, modelsListJSON, "operator-pinned/9", "operator-pinned/9"},
+		{"custom respects operator UA", outbound.OutboundTypeCustomOpenAIChat, func(base string) string { return base + "/api/paas/v4/chat/completions" }, modelsListJSON, "operator-pinned/9", "operator-pinned/9"},
+		{"gemini respects operator UA", outbound.OutboundTypeGemini, func(base string) string { return base }, `{"models":[{"name":"models/gemini-x"}]}`, "operator-pinned/9", "operator-pinned/9"},
+		{"anthropic respects operator UA", outbound.OutboundTypeAnthropic, func(base string) string { return base }, `{"data":[{"id":"claude-x"}],"has_more":false}`, "operator-pinned/9", "operator-pinned/9"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := setupFetchTestDB(t)
+			server, hits := recordingModelsUpstream(t, func(string) (int, string) {
+				return http.StatusOK, tc.body
+			})
+			channel := model.Channel{
+				Name:     tc.name,
+				Type:     tc.typ,
+				BaseUrls: []model.BaseUrl{{URL: tc.baseURL(server.URL)}},
+				Keys:     []model.ChannelKey{{Enabled: true, ChannelKey: "sk-fetch-test"}},
+			}
+			if tc.customUA != "" {
+				channel.CustomHeader = []model.CustomHeader{{HeaderKey: "User-Agent", HeaderValue: tc.customUA}}
+			}
+			if _, err := FetchModels(ctx, channel); err != nil {
+				t.Fatalf("FetchModels: %v", err)
+			}
+			got := hits()
+			if len(got) == 0 {
+				t.Fatal("no upstream request was recorded")
+			}
+			for _, hit := range got {
+				if hit.userAgent != tc.wantUA {
+					t.Fatalf("user-agent = %q, want %q", hit.userAgent, tc.wantUA)
+				}
+				for _, forbidden := range []string{"moxia", "Moxia", "octopus", "Go-http-client"} {
+					if strings.Contains(hit.userAgent, forbidden) {
+						t.Fatalf("user-agent %q leaks %q", hit.userAgent, forbidden)
+					}
+				}
 			}
 		})
 	}

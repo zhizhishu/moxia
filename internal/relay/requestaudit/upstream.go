@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // AuditTimeout 审查调用超时（照 gpt-load internal/jev 默认 2s，工单口径）。
@@ -120,6 +122,7 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 			}
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+key)
+			req.Header.Set("User-Agent", model.DefaultGenericUA)
 			client = oneShotClient(client)
 			release, err := admit(reqCtx)
 			if err != nil {

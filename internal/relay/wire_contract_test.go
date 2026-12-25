@@ -51,7 +51,7 @@ func TestApplyChannelWireHeadersReassertsCodexPairAfterCustomHeaders(t *testing.
 	}
 }
 
-func TestApplyChannelWireHeadersCloakNeverUsesGenericIdentity(t *testing.T) {
+func TestApplyChannelWireHeadersCloakNeverPreservesCustomUAAndStripsCodexIdentity(t *testing.T) {
 	request, err := http.NewRequest(http.MethodPost, "https://example.com/v1/responses", nil)
 	if err != nil {
 		t.Fatalf("create request: %v", err)
@@ -72,8 +72,10 @@ func TestApplyChannelWireHeadersCloakNeverUsesGenericIdentity(t *testing.T) {
 		InboundType: inbound.InboundTypeOpenAIResponse,
 	})
 
-	if got := request.Header.Get("User-Agent"); got != dbmodel.DefaultGenericUA {
-		t.Fatalf("User-Agent = %q, want generic %q", got, dbmodel.DefaultGenericUA)
+	// cloak=never strips CLI identity but must not overwrite an explicit
+	// operator-pinned CustomHeader User-Agent.
+	if got := request.Header.Get("User-Agent"); got != "custom-agent" {
+		t.Fatalf("User-Agent = %q, want the operator-pinned custom-agent", got)
 	}
 	if got := request.Header.Get("Originator"); got != "" {
 		t.Fatalf("cloak=never must strip Codex Originator, got %q", got)

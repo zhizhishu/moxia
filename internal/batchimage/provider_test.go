@@ -30,6 +30,21 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
+// assertUnifiedBatchImageUA pins every batch-image outbound hop to the shared
+// generic CherryStudio UA and guards against brand/default-UA leaks.
+func assertUnifiedBatchImageUA(t *testing.T, r *http.Request, label string) {
+	t.Helper()
+	got := r.Header.Get("User-Agent")
+	if got != model.DefaultGenericUA {
+		t.Errorf("%s user-agent = %q, want %q", label, got, model.DefaultGenericUA)
+	}
+	for _, forbidden := range []string{"moxia", "Moxia", "octopus", "Go-http-client"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("%s user-agent %q leaks %q", label, got, forbidden)
+		}
+	}
+}
+
 // 这一组测试盯的是**契约**，不是覆盖率：
 //  1. JSONL 的行格式（上游逐字认字段，大小写错了不报错、只是静默不生效）；
 //  2. 结果解析（乱序、缺 key、坏 base64 都要有确定行为）；
@@ -275,6 +290,7 @@ func TestGeminiSubmitShape(t *testing.T) {
 	var uploadContentType string
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assertUnifiedBatchImageUA(t, r, "gemini submit")
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/upload/v1beta/files"):
 			uploadPath = r.URL.Path
@@ -507,6 +523,7 @@ func TestVertexSubmitShape(t *testing.T) {
 	var jobPath string
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assertUnifiedBatchImageUA(t, r, "vertex submit")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/token"):
 			tokenRequested = true

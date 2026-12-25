@@ -109,7 +109,7 @@ func CheckChannelProxyConnectivity(ctx context.Context, channel *model.Channel) 
 	if err != nil {
 		return info, 0, err
 	}
-	req.Header.Set("User-Agent", "Moxia-Proxy-Check/1.0")
+	req.Header.Set("User-Agent", model.DefaultGenericUA)
 	info.Description = fmt.Sprintf("%s -> %s", info.Description, redactedURLForDisplay(probeURL))
 
 	resp, err := client.Do(req)

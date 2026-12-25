@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/imageprobe"
 )
 
@@ -118,6 +119,7 @@ func fetchPublicURLBytesBounded(ctx context.Context, rawURL string, maxBytes int
 	if err != nil {
 		return nil, "", errors.New("invalid image download URL")
 	}
+	req.Header.Set("User-Agent", dbmodel.DefaultGenericUA)
 	if err := validatePublicImageURL(req.URL); err != nil {
 		return nil, "", err
 	}

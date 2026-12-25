@@ -89,6 +89,7 @@ func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.C
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+request.GetChannelKey().ChannelKey)
+	req.Header.Set("User-Agent", model.DefaultGenericUA)
 	for _, header := range request.CustomHeader {
 		if header.HeaderKey != "" {
 			req.Header.Set(header.HeaderKey, header.HeaderValue)
@@ -281,6 +282,7 @@ func fetchCustomChannelModelsOnce(client *http.Client, ctx context.Context, requ
 		return nil, errors.New("the request could not be built from the channel URL")
 	}
 	req.Header.Set("Authorization", "Bearer "+request.GetChannelKey().ChannelKey)
+	req.Header.Set("User-Agent", model.DefaultGenericUA)
 	for _, header := range request.CustomHeader {
 		if header.HeaderKey != "" {
 			req.Header.Set(header.HeaderKey, header.HeaderValue)
@@ -355,6 +357,7 @@ func fetchGeminiModels(client *http.Client, ctx context.Context, request model.C
 			return nil, err
 		}
 		req.Header.Set("X-Goog-Api-Key", request.GetChannelKey().ChannelKey)
+		req.Header.Set("User-Agent", model.DefaultGenericUA)
 		for _, header := range request.CustomHeader {
 			if header.HeaderKey != "" {
 				req.Header.Set(header.HeaderKey, header.HeaderValue)
@@ -418,6 +421,7 @@ func fetchAnthropicModels(client *http.Client, ctx context.Context, request mode
 		}
 		req.Header.Set("X-Api-Key", request.GetChannelKey().ChannelKey)
 		req.Header.Set("Anthropic-Version", "2023-06-01")
+		req.Header.Set("User-Agent", model.DefaultGenericUA)
 		for _, header := range request.CustomHeader {
 			if header.HeaderKey != "" {
 				req.Header.Set(header.HeaderKey, header.HeaderValue)

@@ -233,8 +233,8 @@ func outboundGoldenClaude(t *testing.T, profileID int) {
 			t.Fatal("cloak=never must suppress synthetic Claude identity")
 		}
 		wire, fields := outboundGoldenWire(t, ra)
-		if wire.Header.Get("Anthropic-Beta") != "" || wire.Header.Get("User-Agent") != "golden-desktop/1.0" {
-			t.Errorf("cloak-off headers: %v", wire.Header)
+		if wire.Header.Get("Anthropic-Beta") != "" || wire.Header.Get("User-Agent") != "leaked-cli/1.0" {
+			t.Errorf("cloak-off headers (operator custom UA must survive): %v", wire.Header)
 		}
 		for _, key := range []string{"system", "metadata", "context_management", "safeguards"} {
 			if _, exists := fields[key]; exists {
@@ -304,8 +304,8 @@ func outboundGoldenCodex(t *testing.T, profileID int) {
 			outboundGoldenField(t, fields, "client_metadata", outboundGoldenMetadata)
 			ra.channel.Cloak.Mode = "never"
 			ra.applyHeaderDefaults(wire)
-			if wire.Header.Get("User-Agent") != "golden-desktop/1.0" {
-				t.Error("cloak-off must replace downstream/custom UA with generic profile UA")
+			if wire.Header.Get("User-Agent") != "operator/1.0" {
+				t.Errorf("cloak-off must preserve explicit operator CustomHeader UA, got %q", wire.Header.Get("User-Agent"))
 			}
 			for _, key := range []string{"Originator", "Thread-Id", "X-Codex-Beta-Features", "X-Codex-Turn-Metadata", "X-Codex-Window-Id", "X-Openai-Internal-Codex-Responses-Lite"} {
 				if wire.Header.Get(key) != "" {
@@ -350,8 +350,16 @@ func outboundGoldenGenericUA(t *testing.T, profileID, emptyProfileID int) {
 		ra.channel.CustomHeader = []dbmodel.CustomHeader{{HeaderKey: "User-Agent", HeaderValue: "operator-cli/1.0"}}
 		wire := httptest.NewRequest(http.MethodPost, "https://upstream.example", nil)
 		ra.copyHeaders(wire)
-		if got := wire.Header.Get("User-Agent"); got != "golden-desktop/1.0" {
-			t.Errorf("cloak-off type %v did not enforce generic UA: %q", channelType, got)
+		if got := wire.Header.Get("User-Agent"); got != "operator-cli/1.0" {
+			t.Errorf("cloak-off type %v must preserve operator custom UA: %q", channelType, got)
+		}
+		// Without an operator custom UA, cloak=never still forces the generic profile UA.
+		plain := outboundGoldenAttempt(channelType, profileID, "private-client/1.0")
+		plain.channel.Cloak.Mode = "never"
+		plainWire := httptest.NewRequest(http.MethodPost, "https://upstream.example", nil)
+		plain.copyHeaders(plainWire)
+		if got := plainWire.Header.Get("User-Agent"); got != "golden-desktop/1.0" {
+			t.Errorf("cloak-off type %v without custom UA did not enforce generic UA: %q", channelType, got)
 		}
 	}
 }

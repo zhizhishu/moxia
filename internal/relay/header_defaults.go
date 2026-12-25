@@ -91,7 +91,12 @@ func ApplyChannelWireHeaders(req *http.Request, options ChannelWireHeaderOptions
 		case outbound.OutboundTypeOpenAIResponse:
 			stripCodexClientHeaders(req.Header)
 		}
-		setHeaderForce(req.Header, "User-Agent", genericUAForChannel(options.Channel))
+		// cloak=never must not silently discard an operator's explicit CustomHeader
+		// User-Agent: preserve a non-empty operator-pinned UA, otherwise force the
+		// unified generic UA so the outbound never falls back to Go-http-client.
+		if !hasOperatorCustomUserAgent(options.Channel) {
+			setHeaderForce(req.Header, "User-Agent", genericUAForChannel(options.Channel))
+		}
 	}
 
 	// Originator and User-Agent are one Codex identity pair. An operator header
@@ -200,8 +205,8 @@ func applyChannelWireHeaderDefaults(req *http.Request, options ChannelWireHeader
 		//   2. Apply the unified generic UA on EVERY type — including the two CLI-capable
 		//      ones. Leaving them bare emitted Go's default "Go-http-client/1.1", which flags
 		//      the caller as a bot/script; the operator picked "no shape", not "no identity".
-		//      The generic UA follows the selected profile (Debian Chrome / Ubuntu
-		//      Firefox / macOS Chrome), falling back to DefaultGenericUA.
+		//      The generic UA follows the selected profile (CherryStudio on Linux
+		//      x86_64 / Ubuntu / macOS), falling back to DefaultGenericUA.
 		switch channel.Type {
 		case outbound.OutboundTypeAnthropic:
 			applyAnthropicCloakOffBeta(req.Header, options.InternalRequest)
@@ -414,6 +419,23 @@ func genericUAForChannel(channel *dbmodel.Channel) string {
 		return ua
 	}
 	return dbmodel.DefaultGenericUA
+}
+
+// hasOperatorCustomUserAgent reports whether the channel's CustomHeader list
+// explicitly pins a non-empty User-Agent (case-insensitive header name). The
+// last matching entry wins, mirroring ApplyChannelWireHeaders' custom-header loop.
+func hasOperatorCustomUserAgent(channel *dbmodel.Channel) bool {
+	if channel == nil {
+		return false
+	}
+	found := false
+	for _, customHeader := range channel.CustomHeader {
+		if !strings.EqualFold(strings.TrimSpace(customHeader.HeaderKey), "User-Agent") {
+			continue
+		}
+		found = strings.TrimSpace(customHeader.HeaderValue) != ""
+	}
+	return found
 }
 
 // stripCodexClientHeaders removes the codex client headers a codex CLI downstream forwards

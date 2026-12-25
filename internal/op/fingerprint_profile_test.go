@@ -495,5 +495,38 @@ func TestBuiltinPresetsTrackModelDefaults(t *testing.T) {
 		if preset.CodexBetaFeatures != model.DefaultCodexHeaderBetaFeatures {
 			t.Fatalf("%q beta = %q, want %q", preset.Name, preset.CodexBetaFeatures, model.DefaultCodexHeaderBetaFeatures)
 		}
+		if !strings.Contains(preset.GenericUA, "CherryStudio/2.2.12") {
+			t.Fatalf("%q generic UA = %q, want CherryStudio/2.2.12", preset.Name, preset.GenericUA)
+		}
+	}
+}
+
+// TestFingerprintProfileConvergesStaleBuiltinGenericUA pins that a persisted built-in
+// profile carrying an older CherryStudio UA is rewritten to the current model default
+// on boot, while an operator-defined custom profile keeps its pinned UA untouched.
+func TestFingerprintProfileConvergesStaleBuiltinGenericUA(t *testing.T) {
+	ctx := setupFingerprintProfileTest(t)
+	stale := *builtinPresets()[0]
+	stale.Seed = "stale-debian-seed"
+	stale.GenericUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) CherryStudio/1.5.11 Chrome/138.0.7204.243 Electron/37.4.0 Safari/537.36"
+	custom := &model.FingerprintProfile{
+		Name:      "operator-custom",
+		Seed:      "custom-seed",
+		GenericUA: "Mozilla/5.0 (X11; Linux x86_64) CustomAgent/1.0",
+	}
+	seedProfiles(t, ctx, &stale, custom)
+	refreshProfiles(t, ctx)
+
+	got := presetRow(t, ctx, builtinDebianPresetName)
+	if got.GenericUA != model.DefaultGenericUA || !strings.Contains(got.GenericUA, "CherryStudio/2.2.12") {
+		t.Fatalf("stale built-in generic UA = %q, want %q", got.GenericUA, model.DefaultGenericUA)
+	}
+	if got.Seed != "stale-debian-seed" {
+		t.Fatalf("built-in row seed = %q, want the row's own seed preserved", got.Seed)
+	}
+	byName := loadFingerprintProfilesByName(t, ctx)
+	customGot, ok := byName[custom.Name]
+	if !ok || customGot.GenericUA != custom.GenericUA {
+		t.Fatalf("custom profile must keep its UA %q, got %+v", custom.GenericUA, customGot)
 	}
 }

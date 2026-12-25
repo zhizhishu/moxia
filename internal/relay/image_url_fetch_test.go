@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 )
 
 // The injected transport never opens a socket. Do not mark these subtests parallel.
@@ -119,8 +121,8 @@ func TestImageFetchBudgetAndEarlyStop(t *testing.T) {
 			body := &imageFetchCountBody{size: tc.size}
 			useImageFetchMemoryTransport(t, func(req *http.Request) (*http.Response, error) {
 				calls++
-				if len(req.Header) != 0 {
-					t.Fatal("fresh image request inherited headers")
+				if len(req.Header) != 1 || req.Header.Get("User-Agent") != dbmodel.DefaultGenericUA {
+					t.Fatalf("fresh image request must carry only the unified User-Agent, got %v", req.Header)
 				}
 				return &http.Response{StatusCode: 200, Body: body}, nil
 			})

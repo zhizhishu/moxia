@@ -33,7 +33,7 @@ import (
 //
 // 【不模仿任何 CLI 指纹】按 AGENTS.md 的 Shape 铁律：Gemini 系不属于需要模拟
 // codex/claude CLI 的那类，只要求一个**稳定一致**的 UA，不泄漏下游客户端身份。
-// 这里统一用 octopus 自己的 UA。
+// 这里统一用通用 CherryStudio 桌面客户端 UA（model.DefaultGenericUA）。
 
 const (
 	// geminiDefaultBaseURL 是 AI Studio 的默认地址。
@@ -588,8 +588,9 @@ func (p *geminiProvider) applyHeaders(req *http.Request, channel ChannelContext)
 // batchImageUserAgent 是出站 UA。
 //
 // 【不模仿任何 CLI 指纹】按 AGENTS.md 的 Shape 铁律：Gemini 系只要求一个**稳定一致**
-// 的 UA（固定值、不带版本号变量，免得同一份代码在不同构建下指纹抖动），不泄漏下游身份。
-const batchImageUserAgent = "moxia-batch-image/1.0"
+// 的 UA，不泄漏下游身份。复用全仓统一的通用 CherryStudio UA，避免出现 moxia/octopus
+// 自报身份或 Go-http-client 默认 UA。
+const batchImageUserAgent = model.DefaultGenericUA
 
 // joinGeminiURL 拼上游地址，复用本仓的 Gemini 路径归一化。
 //
