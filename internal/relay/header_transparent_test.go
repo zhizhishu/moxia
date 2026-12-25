@@ -284,36 +284,38 @@ func TestUnpairedOrForeignIdentityDoesNotBypassCodexProfilePair(t *testing.T) {
 		{name: "paired non-codex client", userAgent: "curl/8.0.0", originator: "curl"},
 		{name: "deprecated tui family", userAgent: "codex-tui/0.180.0 (Ubuntu)", originator: "codex-tui"},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-			c.Request.Header.Set("User-Agent", tc.userAgent)
-			c.Request.Header.Set("Originator", tc.originator)
+	for _, mode := range []string{"auto", "transparent"} {
+		for _, tc := range cases {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				gin.SetMode(gin.TestMode)
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+				c.Request.Header.Set("User-Agent", tc.userAgent)
+				c.Request.Header.Set("Originator", tc.originator)
 
-			channel := &dbmodel.Channel{
-				Type:  outbound.OutboundTypeOpenAIResponse,
-				Cloak: dbmodel.ChannelCloak{Mode: "auto"},
-			}
-			upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses", nil)
-			ra := &relayAttempt{
-				relayRequest: &relayRequest{
-					c:               c,
-					inboundType:     inbound.InboundTypeOpenAIResponse,
-					internalRequest: &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"},
-				},
-				channel: channel,
-			}
-			ra.copyHeaders(upstreamReq)
+				channel := &dbmodel.Channel{
+					Type:  outbound.OutboundTypeOpenAIResponse,
+					Cloak: dbmodel.ChannelCloak{Mode: mode},
+				}
+				upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses", nil)
+				ra := &relayAttempt{
+					relayRequest: &relayRequest{
+						c:               c,
+						inboundType:     inbound.InboundTypeOpenAIResponse,
+						internalRequest: &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"},
+					},
+					channel: channel,
+				}
+				ra.copyHeaders(upstreamReq)
 
-			if got := upstreamReq.Header.Get("User-Agent"); got != defaultCodexUserAgent {
-				t.Fatalf("User-Agent = %q, want profile pair %q", got, defaultCodexUserAgent)
-			}
-			if got := upstreamReq.Header.Get("Originator"); got != defaultCodexOriginator {
-				t.Fatalf("Originator = %q, want profile pair %q", got, defaultCodexOriginator)
-			}
-		})
+				if got := upstreamReq.Header.Get("User-Agent"); got != defaultCodexUserAgent {
+					t.Fatalf("User-Agent = %q, want profile pair %q", got, defaultCodexUserAgent)
+				}
+				if got := upstreamReq.Header.Get("Originator"); got != defaultCodexOriginator {
+					t.Fatalf("Originator = %q, want profile pair %q", got, defaultCodexOriginator)
+				}
+			})
+		}
 	}
 }
 
@@ -374,14 +376,14 @@ func TestTransparentModeUsesChannelConfigAndStripsSensitiveHeaders(t *testing.T)
 		channel: channel,
 	}
 	ra.copyHeaders(upstreamReq)
-	if got := upstreamReq.Header.Get("User-Agent"); got != "curl/8.0.0" {
-		t.Fatalf("User-Agent = %q, want channel-config transparent passthrough", got)
+	if got := upstreamReq.Header.Get("User-Agent"); got != defaultCodexUserAgent {
+		t.Fatalf("User-Agent = %q, want profile pair %q", got, defaultCodexUserAgent)
 	}
-	if got := upstreamReq.Header.Get("Originator"); got != "curl" {
-		t.Fatalf("Originator = %q, want channel-config transparent passthrough", got)
+	if got := upstreamReq.Header.Get("Originator"); got != defaultCodexOriginator {
+		t.Fatalf("Originator = %q, want profile pair %q", got, defaultCodexOriginator)
 	}
 	if got := upstreamReq.Header.Get("Session-Id"); got != "foreign-session" {
-		t.Fatalf("transparent business header lost: %q", got)
+		t.Fatalf("transparent channel business header lost: %q", got)
 	}
 	if got := upstreamReq.Header.Get("X-Custom-Business"); got != "keep-me" {
 		t.Fatalf("transparent custom business header lost: %q", got)

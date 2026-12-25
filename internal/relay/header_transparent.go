@@ -118,15 +118,13 @@ func applyTransparentChannelWireHeaders(req *http.Request, options ChannelWireHe
 	if inboundOriginator == "" {
 		inboundOriginator = strings.TrimSpace(req.Header.Get("Originator"))
 	}
-	if deprecatedCodexTUIIdentity(inboundUserAgent) {
-		fp := resolveFingerprintForChannel(channel)
-		inboundUserAgent, inboundOriginator = fp.CodexUserAgent(), fp.CodexOriginator()
+	fp := resolveFingerprintForChannel(channel)
+	codexUserAgent, codexOriginator := codexIdentityPairForChannel(channel, inboundUserAgent, inboundOriginator, fp)
+	if codexUserAgent != "" {
+		req.Header.Set("User-Agent", codexUserAgent)
 	}
-	if inboundUserAgent != "" {
-		req.Header.Set("User-Agent", inboundUserAgent)
-	}
-	if inboundOriginator != "" {
-		req.Header.Set("Originator", inboundOriginator)
+	if codexOriginator != "" {
+		req.Header.Set("Originator", codexOriginator)
 	}
 	for _, customHeader := range channel.CustomHeader {
 		headerName := strings.TrimSpace(customHeader.HeaderKey)
@@ -143,19 +141,13 @@ func applyTransparentChannelWireHeaders(req *http.Request, options ChannelWireHe
 
 func applyTransparentCodexHeaders(req *http.Request, channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string) {
 	setHeaderIfMissing(req.Header, "Content-Type", "application/json")
-	if deprecatedCodexTUIIdentity(inboundUserAgent) {
-		fp := resolveFingerprintForChannel(channel)
-		inboundUserAgent, inboundOriginator = fp.CodexUserAgent(), fp.CodexOriginator()
+	fp := resolveFingerprintForChannel(channel)
+	codexUserAgent, codexOriginator := codexIdentityPairForChannel(channel, inboundUserAgent, inboundOriginator, fp)
+	if !channelHasCustomHeader(channel, "User-Agent") && codexUserAgent != "" {
+		req.Header.Set("User-Agent", codexUserAgent)
 	}
-	if !channelHasCustomHeader(channel, "User-Agent") {
-		if ua := strings.TrimSpace(inboundUserAgent); ua != "" {
-			req.Header.Set("User-Agent", ua)
-		}
-	}
-	if !channelHasCustomHeader(channel, "Originator") {
-		if originator := strings.TrimSpace(inboundOriginator); originator != "" {
-			req.Header.Set("Originator", originator)
-		}
+	if !channelHasCustomHeader(channel, "Originator") && codexOriginator != "" {
+		req.Header.Set("Originator", codexOriginator)
 	}
 	enforceCodexNoAcceptEncoding(channel, req.Header)
 }
