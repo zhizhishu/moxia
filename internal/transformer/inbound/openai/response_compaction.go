@@ -30,7 +30,10 @@ func rawToCompactionItem(raw json.RawMessage) (ResponsesItem, string, bool) {
 	return ResponsesItem{Raw: bytes.Clone(raw)}, key, true
 }
 
-func inboundCompactionSlotKey(outputIndex int, hasOutputIndex bool, itemKey string) string {
+func inboundCompactionSlotKey(sourceSlot string, outputIndex int, hasOutputIndex bool, itemKey string) string {
+	if source := strings.TrimSpace(sourceSlot); source != "" {
+		return source
+	}
 	if hasOutputIndex {
 		return fmt.Sprintf("idx:%d", outputIndex)
 	}
@@ -43,7 +46,11 @@ func inboundCompactionSlotKey(outputIndex int, hasOutputIndex bool, itemKey stri
 func (i *ResponseInbound) ensureCompactionState() {
 	if i.compactionOutputIdx == nil {
 		i.compactionOutputIdx = make(map[string]int)
+	}
+	if i.compactionAnnounced == nil {
 		i.compactionAnnounced = make(map[string]bool)
+	}
+	if i.compactionDone == nil {
 		i.compactionDone = make(map[string]bool)
 	}
 }
@@ -65,28 +72,22 @@ func (i *ResponseInbound) handleCompactionEventsWithSlots(events []model.Respons
 		if !ok {
 			continue
 		}
-		key := inboundCompactionSlotKey(event.OutputIndex, event.OutputIndexPresent, identity)
+		key := inboundCompactionSlotKey(event.SourceSlot, event.OutputIndex, event.OutputIndexPresent, identity)
 		if key == "" {
-			// No identity and no output_index presence: never silently merge it
-			// with slot 0 or mark an ambiguous slot as completed.
+			// No identity, source slot, or output_index presence: never silently
+			// merge it with slot 0 or mark an ambiguous slot as completed.
 			continue
 		}
 		if i.compactionDone[key] {
 			continue
 		}
 		if event.Type == "output_item.done" {
-			idx, hasIdx := event.OutputIndex, event.OutputIndexPresent
-			if !hasIdx {
-				if stored, storedOK := i.compactionOutputIdx[key]; storedOK {
-					idx, hasIdx = stored, true
-				}
-			}
-			out = append(out, i.emitCompactionDone(key, item, idx, hasIdx)...)
+			out = append(out, i.emitCompactionDone(key, item)...)
 			i.compactionDone[key] = true
 			continue
 		}
 		if !i.compactionAnnounced[key] {
-			out = append(out, i.emitCompactionAdded(key, item, event.OutputIndex, event.OutputIndexPresent)...)
+			out = append(out, i.emitCompactionAdded(key, item)...)
 		}
 	}
 	for itemIndex, raw := range items {
@@ -94,38 +95,34 @@ func (i *ResponseInbound) handleCompactionEventsWithSlots(events []model.Respons
 		if !ok {
 			continue
 		}
+		sourceSlot := ""
 		hasIdx := false
 		idx := 0
-		if itemIndex < len(slots) && slots[itemIndex].HasOutputIndex {
-			hasIdx = true
-			idx = slots[itemIndex].OutputIndex
+		if itemIndex < len(slots) {
+			sourceSlot = slots[itemIndex].SourceSlot
+			if slots[itemIndex].HasOutputIndex {
+				hasIdx = true
+				idx = slots[itemIndex].OutputIndex
+			}
 		}
-		key := inboundCompactionSlotKey(idx, hasIdx, identity)
+		key := inboundCompactionSlotKey(sourceSlot, idx, hasIdx, identity)
 		if key == "" {
 			continue
 		}
 		if i.compactionDone[key] {
 			continue
 		}
-		if hasIdx {
-			out = append(out, i.emitCompactionDone(key, item, idx, true)...)
-		} else {
-			out = append(out, i.emitCompactionDone(key, item, 0, false)...)
-		}
+		out = append(out, i.emitCompactionDone(key, item)...)
 		i.compactionDone[key] = true
 	}
 	return out
 }
 
-func (i *ResponseInbound) compactionIndexFor(key string, requested int, hasRequested bool) int {
-	if hasRequested {
-		idx := requested
-		if idx+1 > i.nextOutputIndex {
-			i.nextOutputIndex = idx + 1
-		}
-		i.compactionOutputIdx[key] = idx
-		return idx
-	}
+// compactionIndexFor maps one source item lifecycle key to a unique downstream
+// output slot. Upstream output_index values are identities, not downstream
+// slot numbers: allocating sequentially guarantees a no-index item and an
+// upstream index-0 item never collide with an already-open message/tool slot.
+func (i *ResponseInbound) compactionIndexFor(key string) int {
 	if idx, ok := i.compactionOutputIdx[key]; ok {
 		return idx
 	}
@@ -134,11 +131,11 @@ func (i *ResponseInbound) compactionIndexFor(key string, requested int, hasReque
 	return idx
 }
 
-func (i *ResponseInbound) emitCompactionAdded(key string, item ResponsesItem, requested int, hasRequested bool) [][]byte {
+func (i *ResponseInbound) emitCompactionAdded(key string, item ResponsesItem) [][]byte {
 	var out [][]byte
 	out = append(out, i.closeReasoningItem()...)
 	out = append(out, i.closeMessageItem()...)
-	idx := i.compactionIndexFor(key, requested, hasRequested)
+	idx := i.compactionIndexFor(key)
 	i.compactionAnnounced[key] = true
 	out = append(out, i.enqueueEvent(&ResponsesStreamEvent{
 		Type:        "response.output_item.added",
@@ -148,12 +145,12 @@ func (i *ResponseInbound) emitCompactionAdded(key string, item ResponsesItem, re
 	return out
 }
 
-func (i *ResponseInbound) emitCompactionDone(key string, item ResponsesItem, requested int, hasRequested bool) [][]byte {
+func (i *ResponseInbound) emitCompactionDone(key string, item ResponsesItem) [][]byte {
 	var out [][]byte
 	if !i.compactionAnnounced[key] {
 		out = append(out, i.closeReasoningItem()...)
 		out = append(out, i.closeMessageItem()...)
-		idx := i.compactionIndexFor(key, requested, hasRequested)
+		idx := i.compactionIndexFor(key)
 		i.compactionAnnounced[key] = true
 		added := item
 		out = append(out, i.enqueueEvent(&ResponsesStreamEvent{
@@ -162,10 +159,7 @@ func (i *ResponseInbound) emitCompactionDone(key string, item ResponsesItem, req
 			Item:        &added,
 		}))
 	}
-	idx, ok := i.compactionOutputIdx[key]
-	if !ok {
-		idx = i.compactionIndexFor(key, requested, hasRequested)
-	}
+	idx := i.compactionIndexFor(key)
 	out = append(out, i.enqueueEvent(&ResponsesStreamEvent{
 		Type:        "response.output_item.done",
 		OutputIndex: &idx,

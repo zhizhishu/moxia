@@ -420,8 +420,8 @@ func TestWave3CodexTurnStateBindingAndHTTP(t *testing.T) {
 		clearResponsesSessionCacheForTest()
 		resetCodexTurnStateStoreForTest()
 	})
-	key, _ := seedRelayTestPrincipal(t)
-	otherKey, _ := seedRelayTestPrincipal(t)
+	key, user := seedRelayTestPrincipal(t)
+	otherKey, otherUser := seedRelayTestPrincipal(t)
 
 	var (
 		mu          sync.Mutex
@@ -440,51 +440,44 @@ func TestWave3CodexTurnStateBindingAndHTTP(t *testing.T) {
 		ch.Cloak = dbmodel.ChannelCloak{Mode: "never"}
 	})
 	_ = channel
-	router := wave3ResponsesRouter()
-
-	headers := func(secret, turnID string) map[string]string {
+	headers := func(turnID string) map[string]string {
 		return map[string]string{
-			"Authorization":         "Bearer " + secret,
 			"Content-Type":          "application/json",
 			"Session-Id":            "wave3-turn-session",
 			"X-Codex-Turn-Metadata": `{"turn_id":"` + turnID + `","session_id":"wave3-turn-session"}`,
 		}
 	}
-	do := func(h map[string]string, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
-		for k, v := range h {
-			req.Header.Set(k, v)
+	do := func(apiKeyID, userID int, turnID, body string, extra map[string]string) *httptest.ResponseRecorder {
+		h := headers(turnID)
+		for k, v := range extra {
+			h[k] = v
 		}
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
-		return rec
+		return wave3P2Post(t, inbound.InboundTypeOpenAIResponse, "/v1/responses", body, h, apiKeyID, userID)
 	}
 	body := `{"model":"wave3-turn-state-model","stream":false,"input":"hello"}`
-	first := do(headers(key.APIKey, "turn-1"), body)
+	first := do(key.ID, user.ID, "turn-1", body, nil)
 	if first.Code != http.StatusOK {
 		t.Fatalf("first turn status=%d body=%s", first.Code, first.Body.String())
 	}
 	if got := first.Header().Get(codexTurnStateHeader); got != "" {
 		t.Fatalf("upstream turn-state leaked downstream: %q", got)
 	}
-	second := do(headers(key.APIKey, "turn-1"), body)
+	second := do(key.ID, user.ID, "turn-1", body, nil)
 	if second.Code != http.StatusOK {
 		t.Fatalf("second turn status=%d body=%s", second.Code, second.Body.String())
 	}
 	// Cross-tenant same session/turn must not inherit.
-	third := do(headers(otherKey.APIKey, "turn-1"), body)
+	third := do(otherKey.ID, otherUser.ID, "turn-1", body, nil)
 	if third.Code != http.StatusOK {
 		t.Fatalf("foreign turn status=%d body=%s", third.Code, third.Body.String())
 	}
 	// Same tenant, different turn must not inherit.
-	fourth := do(headers(key.APIKey, "turn-2"), body)
+	fourth := do(key.ID, user.ID, "turn-2", body, nil)
 	if fourth.Code != http.StatusOK {
 		t.Fatalf("next turn status=%d body=%s", fourth.Code, fourth.Body.String())
 	}
 	// Client-supplied turn-state must be stripped and not forwarded.
-	hForged := headers(key.APIKey, "turn-3")
-	hForged["x-codex-turn-state"] = "client-forged"
-	fifth := do(hForged, body)
+	fifth := do(key.ID, user.ID, "turn-3", body, map[string]string{"x-codex-turn-state": "client-forged"})
 	if fifth.Code != http.StatusOK {
 		t.Fatalf("forged header turn status=%d body=%s", fifth.Code, fifth.Body.String())
 	}
@@ -516,7 +509,7 @@ func TestWave3CodexTurnStateBindingAndHTTP(t *testing.T) {
 		t.Fatalf("reload channel: %v %#v", err, reloaded)
 	}
 	_, _ = rotateChannelKey(t, ctx, *reloaded, reloaded.Keys[0].ID, "wave3-rotated-key")
-	afterRotate := do(headers(key.APIKey, "turn-1"), body)
+	afterRotate := do(key.ID, user.ID, "turn-1", body, nil)
 	if afterRotate.Code != http.StatusOK {
 		t.Fatalf("after rotation status=%d body=%s", afterRotate.Code, afterRotate.Body.String())
 	}
@@ -533,7 +526,7 @@ func TestWave3CodexTurnStateBindingAndHTTP(t *testing.T) {
 	codexTurnStateTTL = time.Minute
 	codexTurnStateMaxEntries = 2
 	resetCodexTurnStateStoreForTest()
-	scope := codexTurnStateScope{userID: 1, apiKeyID: 2, sessionKey: "s", channelID: 3, channelKeyID: 4, credentialGeneration: 5}
+	scope := codexTurnStateScope{userID: 1, apiKeyID: 2, sessionKey: "s", turnID: "t", channelID: 3, channelKeyID: 4, credentialGeneration: 5, origin: "https://upstream.example", protocol: codexTurnStateProtocolResponses}
 	scope2 := scope
 	scope2.sessionKey = "s2"
 	scope3 := scope
@@ -558,26 +551,50 @@ func TestWave3CodexTurnStateBindingAndHTTP(t *testing.T) {
 func TestWave3TurnStateWinnerOnlyAndRevocation(t *testing.T) {
 	ctx := setupRelayChannelGateDB(t)
 	key, user := seedRelayTestPrincipal(t)
-	channel := dbmodel.Channel{ID: 99, Type: outbound.OutboundTypeOpenAIResponse, Enabled: true, CredentialGeneration: 1, Keys: []dbmodel.ChannelKey{{ID: 100, Enabled: true, CredentialGeneration: 1}}}
-	_ = ctx
-	scope := codexTurnStateScope{userID: user.ID, apiKeyID: key.ID, sessionKey: "winner-session", channelID: channel.ID, channelKeyID: 100, credentialGeneration: 1}
+	channel := dbmodel.Channel{
+		Name: "turn-state-winner", Type: outbound.OutboundTypeOpenAIResponse, Enabled: true, Model: "gpt-5.6-sol",
+		BaseUrls: []dbmodel.BaseUrl{{URL: "https://upstream.example"}},
+		Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "winner-key"}},
+	}
+	if err := op.ChannelCreate(&channel, ctx); err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	reloaded, err := op.ChannelGet(channel.ID, ctx)
+	if err != nil || reloaded == nil || len(reloaded.Keys) != 1 {
+		t.Fatalf("reload channel: %v %#v", err, reloaded)
+	}
+	scope := codexTurnStateScope{
+		userID: user.ID, apiKeyID: key.ID, sessionKey: "winner-session", turnID: "turn-1",
+		channelID: reloaded.ID, channelKeyID: reloaded.Keys[0].ID, credentialGeneration: reloaded.Keys[0].CredentialGeneration,
+		origin: "https://upstream.example", protocol: codexTurnStateProtocolResponses,
+	}
 	if !scope.valid() {
 		t.Fatal("fixture scope invalid")
 	}
 	resetCodexTurnStateStoreForTest()
 	t.Cleanup(resetCodexTurnStateStoreForTest)
+	makeAttempt := func(staged string) *relayAttempt {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+		c.Request.Header.Set("X-Codex-Turn-Metadata", `{"turn_id":"turn-1"}`)
+		return &relayAttempt{
+			relayRequest: &relayRequest{
+				c: c, apiKeyID: key.ID, userID: user.ID,
+				clientSessionKey: "winner-session", clientSessionSource: "header:Session-Id",
+				internalRequest: &model.InternalLLMRequest{},
+			},
+			channel:              reloaded,
+			usedKey:              reloaded.Keys[0],
+			codexTurnStateStaged: staged,
+		}
+	}
 	// Loser stages but never commits; winner commits.
 	loser := &relayAttempt{codexTurnStateStaged: "loser-value"}
 	loser.stageCodexTurnStateFromResponse(&http.Response{Header: http.Header{codexTurnStateHeader: {"loser-value"}}})
 	if value, ok := codexTurnStateLookup(scope); ok {
 		t.Fatalf("staged loser state was committed: %q", value)
 	}
-	winner := &relayAttempt{
-		relayRequest:         &relayRequest{apiKeyID: key.ID, userID: user.ID, clientSessionKey: "winner-session", clientSessionSource: "header:Session-Id"},
-		channel:              &channel,
-		usedKey:              channel.Keys[0],
-		codexTurnStateStaged: "winner-value",
-	}
+	winner := makeAttempt("winner-value")
 	winner.commitCodexTurnState()
 	if value, ok := codexTurnStateLookup(scope); !ok || value != "winner-value" {
 		t.Fatalf("winner commit not stored: %q ok=%v", value, ok)
@@ -592,12 +609,7 @@ func TestWave3TurnStateWinnerOnlyAndRevocation(t *testing.T) {
 	if err := op.APIKeyUpdate(&key, dbmodel.User{ID: user.ID, Role: dbmodel.UserRoleAdmin, Status: dbmodel.UserStatusActive}, context.Background()); err != nil {
 		t.Fatalf("disable key: %v", err)
 	}
-	revoked := &relayAttempt{
-		relayRequest:         &relayRequest{apiKeyID: key.ID, userID: user.ID, clientSessionKey: "winner-session", clientSessionSource: "header:Session-Id"},
-		channel:              &channel,
-		usedKey:              channel.Keys[0],
-		codexTurnStateStaged: "revoked-value",
-	}
+	revoked := makeAttempt("revoked-value")
 	revoked.commitCodexTurnState()
 	if value, ok := codexTurnStateLookup(scope); ok && value == "revoked-value" {
 		t.Fatalf("revoked key committed turn-state: %q", value)
@@ -611,7 +623,7 @@ func TestWave3FirstResponseHeadersRealHTTPCommit(t *testing.T) {
 	t.Cleanup(clearResponsesSessionCacheForTest)
 	setIdleSetting(t, dbmodel.SettingKeyFirstByteKeepaliveDelaySeconds, "1")
 	setIdleSetting(t, dbmodel.SettingKeyRelayStreamKeepaliveSec, "1")
-	key, _ := seedRelayTestPrincipal(t)
+	key, user := seedRelayTestPrincipal(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bodyBytes, _ := io.ReadAll(r.Body)
 		var reqBody struct {
@@ -636,7 +648,7 @@ func TestWave3FirstResponseHeadersRealHTTPCommit(t *testing.T) {
 	createPathTestChannel(t, ctx, "wave3-header-commit", outbound.OutboundTypeOpenAIResponse, upstream.URL, "wave3-header-model", func(ch *dbmodel.Channel) {
 		ch.Cloak = dbmodel.ChannelCloak{Mode: "never"}
 	})
-	router := wave3ResponsesRouter()
+	router := wave3P2Router(key.ID, user.ID)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 

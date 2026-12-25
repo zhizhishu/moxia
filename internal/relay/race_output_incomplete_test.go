@@ -66,11 +66,8 @@ func TestRaceWinnerMarksTruncatedStreamWithoutLoserContamination(t *testing.T) {
 	}
 
 	result, winner := runRaceContenders(request, contenders, "chat", 60)
-	if !result.Success || winner == nil {
-		t.Fatalf("race must succeed: result=%#v winner=%#v", result, winner)
-	}
-	if winner.channel.ID != 1 {
-		t.Fatalf("winner = %d, want the fast channel 1", winner.channel.ID)
+	if result.Success || winner != nil || !result.Written || result.Retryable {
+		t.Fatalf("truncated race winner must be a non-retryable committed failure: result=%#v winner=%#v", result, winner)
 	}
 
 	// 既有行为不变: 客户端仍收到 chat 既有的带内错误帧(内含 octopus 码, 并以 [DONE]
@@ -89,10 +86,10 @@ func TestRaceWinnerMarksTruncatedStreamWithoutLoserContamination(t *testing.T) {
 	marked := 0
 	losers := 0
 	for _, attempt := range attempts {
-		if attempt.Status == dbmodel.AttemptSuccess {
+		if attempt.OutputIncompleteReason == dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal {
 			marked++
-			if attempt.OutputIncompleteReason != dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal {
-				t.Fatalf("the winning attempt must be marked, got %#v", attempt)
+			if attempt.Status != dbmodel.AttemptFailed {
+				t.Fatalf("the truncated winning attempt must be failed, got %#v", attempt)
 			}
 			continue
 		}
@@ -102,13 +99,13 @@ func TestRaceWinnerMarksTruncatedStreamWithoutLoserContamination(t *testing.T) {
 		}
 	}
 	if marked != 1 {
-		t.Fatalf("expected exactly 1 winning attempt, got %d: %#v", marked, attempts)
+		t.Fatalf("expected exactly 1 marked winning attempt, got %d: %#v", marked, attempts)
 	}
 	if losers != 1 {
 		t.Fatalf("expected 1 raced-out loser attempt, got %d: %#v", losers, attempts)
 	}
 
-	request.metrics.Save(context.Background(), true, nil, attempts)
+	request.metrics.Save(context.Background(), false, result.Err, attempts)
 	logs, err := op.RelayLogList(context.Background(), nil, nil, 1, 10, nil)
 	if err != nil {
 		t.Fatalf("list relay logs: %v", err)
@@ -117,17 +114,14 @@ func TestRaceWinnerMarksTruncatedStreamWithoutLoserContamination(t *testing.T) {
 		t.Fatalf("expected 1 relay log, got %d", len(logs))
 	}
 	entry := logs[0]
-	if !entry.OutputIncomplete {
-		t.Fatalf("the raced log row must be flagged, attempts=%#v", entry.Attempts)
-	}
-	// 业务账本完全不变: 竞速成功只有 1 次真实尝试, 仍是 success 桶。
+	// 截断流按失败收口：只有 1 次真实尝试，错误码/严重级别都是失败。
 	if entry.TotalAttempts != 1 {
 		t.Fatalf("total_attempts = %d, want 1", entry.TotalAttempts)
 	}
-	if severity := op.RelayLogSeverityValue(entry); severity != "success" {
-		t.Fatalf("raced truncation must stay severity success, got %q", severity)
+	if severity := op.RelayLogSeverityValue(entry); severity == "success" {
+		t.Fatalf("raced truncation must not stay severity success, got %q", severity)
 	}
-	if entry.Error != "" || entry.ErrorCode != "" {
-		t.Fatalf("the observation must not invent an error, got error=%q code=%q", entry.Error, entry.ErrorCode)
+	if entry.Error == "" || entry.ErrorCode != upstreamStreamTruncatedCode {
+		t.Fatalf("raced truncation must record the failure, got error=%q code=%q", entry.Error, entry.ErrorCode)
 	}
 }

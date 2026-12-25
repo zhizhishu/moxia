@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -12,9 +13,11 @@ import (
 	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 const codexTurnStateHeader = "x-codex-turn-state"
+const codexTurnStateProtocolResponses = "openai_responses"
 
 var (
 	codexTurnStateTTL        = 5 * time.Minute
@@ -30,20 +33,33 @@ type codexTurnStateScope struct {
 	channelID            int
 	channelKeyID         int
 	credentialGeneration int
+	origin               string
+	protocol             string
 }
 
 func (s codexTurnStateScope) valid() bool {
 	return s.userID > 0 &&
 		s.apiKeyID > 0 &&
 		strings.TrimSpace(s.sessionKey) != "" &&
+		strings.TrimSpace(s.turnID) != "" &&
 		s.channelID > 0 &&
 		s.channelKeyID > 0 &&
-		s.credentialGeneration > 0
+		s.credentialGeneration > 0 &&
+		strings.TrimSpace(s.origin) != "" &&
+		strings.TrimSpace(s.protocol) != ""
 }
 
 func (s codexTurnStateScope) key() string {
-	return fmt.Sprintf("%d\x00%d\x00%s\x00%s\x00%d\x00%d\x00%d",
-		s.userID, s.apiKeyID, s.sessionKey, s.turnID, s.channelID, s.channelKeyID, s.credentialGeneration)
+	return fmt.Sprintf("%d\x00%d\x00%s\x00%s\x00%d\x00%d\x00%d\x00%s\x00%s",
+		s.userID, s.apiKeyID, s.sessionKey, s.turnID, s.channelID, s.channelKeyID, s.credentialGeneration, s.origin, s.protocol)
+}
+
+func codexTurnStateOrigin(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
 }
 
 type codexTurnStateEntry struct {
@@ -72,8 +88,13 @@ func codexTurnStateLookup(scope codexTurnStateScope) (string, bool) {
 	now := codexTurnStateNow()
 	codexTurnStateStore.Lock()
 	defer codexTurnStateStore.Unlock()
-	entry, ok := codexTurnStateStore.items[scope.key()]
+	key := scope.key()
+	entry, ok := codexTurnStateStore.items[key]
 	if !ok {
+		return "", false
+	}
+	if !selectedCredentialStillCurrent(scope.channelID, scope.channelKeyID, scope.credentialGeneration) {
+		delete(codexTurnStateStore.items, key)
 		return "", false
 	}
 	if !entry.expiresAt.IsZero() && now.After(entry.expiresAt) {
@@ -151,13 +172,29 @@ func codexTurnStateCommit(scope codexTurnStateScope, value string) {
 
 func trustedCodexTurnStateSessionSource(source string) bool {
 	source = strings.ToLower(strings.TrimSpace(source))
-	if source == "" || !canTrustSessionSourceForUnknownResponsesCursor(source) {
+	if source == "" || strings.Contains(source, "installation") {
 		return false
 	}
-	if strings.Contains(source, "installation") {
+	switch {
+	case strings.HasPrefix(source, "header:"):
+		switch strings.TrimPrefix(source, "header:") {
+		case "session_id", "session-id", "x-session-id",
+			"ah-thread-id", "x-amp-thread-id",
+			"conversation_id", "conversation-id", "x-conversation-id":
+			return true
+		}
+		return false
+	case strings.HasPrefix(source, "client_metadata:"), strings.HasPrefix(source, "body:client_metadata:"):
+		return true
+	case strings.HasPrefix(source, "metadata:"):
+		switch strings.TrimPrefix(source, "metadata:") {
+		case "session_id", "sessionid", "thread_id", "threadid", "conversation_id", "conversationid":
+			return true
+		}
+		return false
+	default:
 		return false
 	}
-	return true
 }
 
 func codexTurnStateTurnID(headers http.Header, clientMetadata json.RawMessage) string {
@@ -183,6 +220,16 @@ func codexTurnStateTurnID(headers http.Header, clientMetadata json.RawMessage) s
 
 func (ra *relayAttempt) codexTurnStateScope() (codexTurnStateScope, bool) {
 	if ra == nil || ra.channel == nil || ra.usedKey.ID == 0 || ra.apiKeyID <= 0 || ra.userID <= 0 {
+		return codexTurnStateScope{}, false
+	}
+	// The turn-state contract belongs to the OpenAI Responses wire protocol.
+	// Chat channels (including cloak.shape=codex) and a Responses attempt that
+	// downgraded to Chat must never load or commit it.
+	if ra.channel.Type != outbound.OutboundTypeOpenAIResponse || ra.responsesDowngradedToChat {
+		return codexTurnStateScope{}, false
+	}
+	origin := codexTurnStateOrigin(channelOutboundBaseURL(ra.channel, ra.internalRequest))
+	if origin == "" {
 		return codexTurnStateScope{}, false
 	}
 	var headers http.Header
@@ -212,6 +259,8 @@ func (ra *relayAttempt) codexTurnStateScope() (codexTurnStateScope, bool) {
 		channelID:            ra.channel.ID,
 		channelKeyID:         ra.usedKey.ID,
 		credentialGeneration: channelKeyCredentialGeneration(ra.channel, ra.usedKey),
+		origin:               origin,
+		protocol:             codexTurnStateProtocolResponses,
 	}
 	if !scope.valid() {
 		return codexTurnStateScope{}, false
@@ -219,8 +268,17 @@ func (ra *relayAttempt) codexTurnStateScope() (codexTurnStateScope, bool) {
 	return scope, true
 }
 
-func rawCodexTurnStateScope(c *gin.Context, payload map[string]any, channel *dbmodel.Channel, channelKeyID int, channelKey string, metrics *rawProtocolRelayMetrics, clientSessionKey string) (codexTurnStateScope, bool) {
+func rawCodexTurnStateScope(c *gin.Context, payload map[string]any, channel *dbmodel.Channel, channelKeyID int, channelKey string, metrics *rawProtocolRelayMetrics, clientSessionKey string, options RawProtocolOptions, targetURL string) (codexTurnStateScope, bool) {
 	if channel == nil || channel.ID <= 0 || channelKeyID <= 0 {
+		return codexTurnStateScope{}, false
+	}
+	// Raw protocol shares one channel across many endpoints. Turn-state is only
+	// valid for the Responses compact contract, never for completions/audio/etc.
+	if !isResponsesCompactRawProtocol(options) {
+		return codexTurnStateScope{}, false
+	}
+	origin := codexTurnStateOrigin(targetURL)
+	if origin == "" {
 		return codexTurnStateScope{}, false
 	}
 	apiKeyID, userID := 0, 0
@@ -270,6 +328,8 @@ func rawCodexTurnStateScope(c *gin.Context, payload map[string]any, channel *dbm
 		channelID:            channel.ID,
 		channelKeyID:         channelKeyID,
 		credentialGeneration: channelKeyCredentialGeneration(channel, key),
+		origin:               origin,
+		protocol:             codexTurnStateProtocolResponses,
 	}
 	if !scope.valid() {
 		return codexTurnStateScope{}, false

@@ -269,9 +269,13 @@ type InternalLLMRequest struct {
 	// Whether to enable
 	// [parallel function calling](https://platform.openai.com/docs/guides/function-calling#configuring-parallel-function-calling)
 	// during tool use.
-	ParallelToolCalls *bool       `json:"parallel_tool_calls,omitempty"`
-	Tools             []Tool      `json:"tools,omitempty"`
-	ToolChoice        *ToolChoice `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool  `json:"parallel_tool_calls,omitempty"`
+	Tools             []Tool `json:"tools,omitempty"`
+	// ToolsPresent records that the inbound request carried a top-level tools
+	// field even when it was an explicit empty array. Presence must survive
+	// conversion so explicit `tools: []` is never replaced by default tools.
+	ToolsPresent bool        `json:"-"`
+	ToolChoice   *ToolChoice `json:"tool_choice,omitempty"`
 
 	ResponseFormat *ResponseFormat `json:"response_format,omitempty"`
 

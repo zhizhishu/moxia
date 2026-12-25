@@ -20,6 +20,7 @@ import (
 
 // handleStreamResponse 处理流式响应
 func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http.Response, outAdapter model.Outbound) error {
+	resetOutboundResponseState(outAdapter)
 	// 这条新流从零开始记「首个自报模型名」：换模型判定只在同一条流内部成立，
 	// 同一 attempt 里 goto 重试换适配器会合法地换名字，不能把上一条流的名字带进来；
 	// 首字时间同理，上一条流的时间戳不能继续挂在这次响应上。
@@ -142,36 +143,11 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 	// first: that event carries authoritative usage, including cached_tokens. Returning
 	// immediately at output_item.done silently discarded that usage after Codex requests
 	// began consistently setting parallel_tool_calls=false.
-	var toolCallCompletionTimer *time.Timer
-	var toolCallCompletionC <-chan time.Time
-	armToolCallCompletionFallback := func() {
-		if toolCallCompletionTimer == nil {
-			toolCallCompletionTimer = time.NewTimer(toolCallCompletionGracePeriod)
-			toolCallCompletionC = toolCallCompletionTimer.C
-			return
-		}
-		if !toolCallCompletionTimer.Stop() {
-			select {
-			case <-toolCallCompletionTimer.C:
-			default:
-			}
-		}
-		toolCallCompletionTimer.Reset(toolCallCompletionGracePeriod)
-		toolCallCompletionC = toolCallCompletionTimer.C
-	}
-	disarmToolCallCompletionFallback := func() {
-		if toolCallCompletionTimer == nil {
-			return
-		}
-		if !toolCallCompletionTimer.Stop() {
-			select {
-			case <-toolCallCompletionTimer.C:
-			default:
-			}
-		}
-		toolCallCompletionC = nil
-	}
+	toolFallback := newToolCallCompletionFallback()
+	armToolCallCompletionFallback := toolFallback.arm
+	disarmToolCallCompletionFallback := toolFallback.disarm
 	defer disarmToolCallCompletionFallback()
+
 	lastWriteAt := time.Now()
 	streamDoneSeen := false
 	upstreamResponsesCompletedSeen := false
@@ -382,7 +358,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			return ra.totalTimeoutError()
 		case <-nativeDone.ch:
 			return nil
-		case <-toolCallCompletionC:
+		case <-toolFallback.c:
 			if !seenMeaningfulChunk {
 				return errors.New("upstream stream ended without internal response")
 			}
@@ -421,11 +397,11 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 					if err := flushRedactRestore(); err != nil {
 						return err
 					}
-					// 观测: 本条尝试交付的输出不完整(上游缺终止事件), 但状态仍是 success。
+					// 观测: 本条尝试交付的输出不完整(上游缺终止事件)。
 					ra.outputIncompleteReason = dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal
 					ra.writeTruncatedStreamTerminal()
 					log.Warnf("upstream stream truncated before terminal event; wrote in-band failure frame (inbound=%v)", ra.inboundType)
-					return nil
+					return ra.committedStreamTruncatedError()
 				}
 				// 凭据脱敏: 合成帧先写 (进还原器), 再 flush 把缓冲按 FIFO 吐净。
 				if err := writeSynthesizedDone(); err != nil {
@@ -455,11 +431,11 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 							if err := flushRedactRestore(); err != nil {
 								return err
 							}
-							// 观测: 同上 — 输出不完整但这次尝试仍记为 success。
+							// 观测: 同上 — 输出不完整，按不可重试失败收口。
 							ra.outputIncompleteReason = dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal
 							ra.writeTruncatedStreamTerminal()
 							log.Warnf("upstream stream truncated before terminal event; wrote in-band failure frame (inbound=%v)", ra.inboundType)
-							return nil
+							return ra.committedStreamTruncatedError()
 						}
 						// 凭据脱敏: 合成帧先写 (进还原器), 再 flush 把缓冲按 FIFO 吐净。
 						// gemini 帧中断流（fix-1127 第 4 项）：断在半帧上永远不是干净
@@ -476,7 +452,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 							ra.outputIncompleteReason = dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal
 							ra.writeTruncatedStreamTerminal()
 							log.Warnf("gemini upstream stream truncated mid-frame before terminal event; no in-band frame written (format unconfirmed), stream ends without a finishReason terminal (inbound=%v)", ra.inboundType)
-							return nil
+							return ra.committedStreamTruncatedError()
 						}
 						if err := writeSynthesizedDone(); err != nil {
 							return err

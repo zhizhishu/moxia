@@ -140,6 +140,10 @@ type ResponsesCompactionEvent struct {
 	// field. Missing index must never be treated as slot 0.
 	OutputIndexPresent bool            `json:"-"`
 	ItemRaw            json.RawMessage `json:"-"` // raw compaction item JSON
+	// SourceSlot is the outbound adapter's stable one-to-one lifecycle key for
+	// this upstream item (idx:N / id:X / anon:N). Downstream slot allocation maps
+	// from this key, never by content equality or by reusing the upstream index.
+	SourceSlot string `json:"-"`
 }
 
 // ResponsesCompactionSlot carries the original output_index identity of one
@@ -149,6 +153,7 @@ type ResponsesCompactionSlot struct {
 	OutputIndex    int             `json:"-"`
 	HasOutputIndex bool            `json:"-"`
 	ItemRaw        json.RawMessage `json:"-"`
+	SourceSlot     string          `json:"-"`
 }
 
 // ResponsesOutputSlot preserves one upstream Responses non-stream output item's

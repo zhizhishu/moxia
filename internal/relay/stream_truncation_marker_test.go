@@ -179,11 +179,14 @@ func TestTruncatedStreamMarksAttemptOutputIncomplete(t *testing.T) {
 			}
 			attempt := row.Attempts[0]
 			if tc.truncated {
+				if attempt.Status != dbmodel.AttemptFailed {
+					t.Fatalf("truncated stream must be recorded as a failed attempt, got %#v", attempt)
+				}
 				if attempt.OutputIncompleteReason != dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal {
 					t.Fatalf("truncated stream must mark the attempt, got reason %q (wire=%q)", attempt.OutputIncompleteReason, body)
 				}
-				if !row.OutputIncomplete {
-					t.Fatal("the log row must derive output_incomplete from the marked attempt")
+				if row.Error == "" || row.ErrorCode != upstreamStreamTruncatedCode {
+					t.Fatalf("truncated stream must record the failure, got error=%q code=%q", row.Error, row.ErrorCode)
 				}
 			} else {
 				if attempt.OutputIncompleteReason != "" {
@@ -193,16 +196,20 @@ func TestTruncatedStreamMarksAttemptOutputIncomplete(t *testing.T) {
 					t.Fatal("a completed stream must not be flagged")
 				}
 			}
-			// Business bookkeeping is untouched either way: the attempt stays success,
-			// carries no message and the row stays in the success severity bucket.
-			if attempt.Status != dbmodel.AttemptSuccess || attempt.Msg != "" {
-				t.Fatalf("the observation must not change the attempt result, got %#v", attempt)
-			}
-			if row.Error != "" || row.ErrorCode != "" {
-				t.Fatalf("the observation must not invent an error, got error=%q code=%q", row.Error, row.ErrorCode)
-			}
-			if got := op.RelayLogSeverityValue(*row); got != "success" {
-				t.Fatalf("severity bucket changed to %q", got)
+			if tc.truncated {
+				if got := op.RelayLogSeverityValue(*row); got == "success" {
+					t.Fatalf("truncated stream must not stay in the success severity bucket")
+				}
+			} else {
+				if attempt.Status != dbmodel.AttemptSuccess || attempt.Msg != "" {
+					t.Fatalf("a completed stream must stay success with no message, got %#v", attempt)
+				}
+				if row.Error != "" || row.ErrorCode != "" {
+					t.Fatalf("a completed stream must not invent an error, got error=%q code=%q", row.Error, row.ErrorCode)
+				}
+				if got := op.RelayLogSeverityValue(*row); got != "success" {
+					t.Fatalf("severity bucket changed to %q", got)
+				}
 			}
 			if row.TotalAttempts != 1 {
 				t.Fatalf("total attempts = %d, want 1", row.TotalAttempts)

@@ -648,10 +648,15 @@ func runRaceContenders(
 
 		// Handling failed after winning response header
 		recStatus := attemptStatusCode(winner.statusCode, handleErr)
-		op.ChannelKeyRecordUse(winnerRA.usedKey, recStatus, usedAt, 0)
+		dispatched := winnerRA.metrics != nil && !winnerRA.metrics.attemptDispatchAt.IsZero()
+		localNoDispatch := localUndispatchedClientError(handleErr, recStatus, winnerRA.upstreamResponded, dispatched)
+		if !localNoDispatch {
+			op.ChannelKeyRecordUse(winnerRA.usedKey, recStatus, usedAt, 0)
+		}
+		span.SetOutputIncompleteReason(winnerRA.outputIncompleteReason)
 		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(handleErr, attemptAuditSecrets(winner.channel, winner.key.ChannelKey)...), winnerDuration)
 
-		breakerCounted := shouldRecordBreakerFailure(recStatus, handleErr)
+		breakerCounted := !localNoDispatch && shouldRecordBreakerFailure(recStatus, handleErr)
 		if breakerCounted {
 			recordProtection(winner.channel, winnerRA.usedKey.ID, parentReq.apiKeyID, parentReq.clientSessionKey, winner.runtimeModel, endpoint, winner.capabilityKey, recStatus, handleErr, winnerDuration)
 		}

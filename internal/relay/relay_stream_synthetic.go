@@ -12,6 +12,7 @@ import (
 )
 
 func (ra *relayAttempt) handleNonStreamResponseAsStream(ctx context.Context, response *http.Response, outAdapter model.Outbound) error {
+	resetOutboundResponseState(outAdapter)
 	// 单响应路径：这条"流"只有一个分片，标记从头开始，永远判不出换模型。
 	// 必须清：同一个 attempt 可能先跑过一条真流（goto 重试）才走到这里，同时清掉
 	// 那次流的首字时间（否则 3774 的 IsZero 守卫会拒绝给本份回复盖章）。

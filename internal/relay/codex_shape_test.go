@@ -770,6 +770,7 @@ func TestPrepareCodexRequestShapeSelfContainedContinuationSuppressesHoist(t *tes
 func TestOpenAIChatCanRouteThroughCodexResponsesShape(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
+	principalKey, principalUser := seedRelayTestPrincipal(t)
 	if err := op.SettingSetString(dbmodel.SettingKeyCodexFastMode, "true"); err != nil {
 		t.Fatalf("set codex fast mode: %v", err)
 	}
@@ -818,8 +819,8 @@ func TestOpenAIChatCanRouteThroughCodexResponsesShape(t *testing.T) {
 	}`))
 	req.Header.Set("Content-Type", "application/json")
 	c.Request = req
-	c.Set("api_key_id", 0)
-	c.Set("user_id", 1)
+	c.Set("api_key_id", principalKey.ID)
+	c.Set("user_id", principalUser.ID)
 	c.Set("request_ip", "127.0.0.1")
 
 	Handler(inbound.InboundTypeOpenAIChat, c)

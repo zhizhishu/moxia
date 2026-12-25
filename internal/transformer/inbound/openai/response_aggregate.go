@@ -111,6 +111,15 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 	// Compaction output_item.done dedup by original output_index presence per
 	// choice. Different slots with identical content stay separate items.
 	compactionSeen := make(map[int]map[string]bool)
+	slotBuilders := make(map[int]*responsesStreamSlotBuilder)
+	builderFor := func(choiceIndex int) *responsesStreamSlotBuilder {
+		builder := slotBuilders[choiceIndex]
+		if builder == nil {
+			builder = newResponsesStreamSlotBuilder()
+			slotBuilders[choiceIndex] = builder
+		}
+		return builder
+	}
 
 	for _, chunk := range i.streamChunks {
 		// Update ID and Model if they appear in later chunks
@@ -140,8 +149,12 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 			if choice.Delta != nil {
 				delta := choice.Delta
 				msg := existingChoice.Message
+				builder := builderFor(choice.Index)
 				msg.ResponsesAnnotations = append(msg.ResponsesAnnotations, delta.ResponsesAnnotations...)
 				msg.ResponsesWebSearchItems = append(msg.ResponsesWebSearchItems, delta.ResponsesWebSearchItems...)
+				for _, raw := range delta.ResponsesWebSearchItems {
+					builder.addWebSearch(raw)
+				}
 				if len(delta.ResponsesCompactionItems) > 0 {
 					seen := compactionSeen[choice.Index]
 					if seen == nil {
@@ -154,14 +167,15 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 						if itemIndex < len(delta.ResponsesCompactionItemSlots) {
 							slot = delta.ResponsesCompactionItemSlots[itemIndex]
 						}
-						if slot.HasOutputIndex {
+						switch {
+						case slot.SourceSlot != "":
+							key = "src:" + slot.SourceSlot
+						case slot.HasOutputIndex:
 							key = fmt.Sprintf("idx:%d", slot.OutputIndex)
-						} else {
+						default:
 							_, identity, ok := rawToCompactionItem(raw)
 							if ok && identity != "" {
 								key = "item:" + identity
-							} else if len(raw) > 0 {
-								key = "raw:" + string(raw)
 							}
 						}
 						if key != "" {
@@ -175,6 +189,7 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 							slot.ItemRaw = append(json.RawMessage(nil), raw...)
 						}
 						msg.ResponsesCompactionItemSlots = append(msg.ResponsesCompactionItemSlots, slot)
+						builder.addCompaction(raw, slot)
 					}
 				}
 
@@ -186,17 +201,29 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 				// Append content
 				if delta.Content.Content != nil {
 					streamTextBuffer(contentBuf, choice.Index).WriteString(*delta.Content.Content)
+					builder.addText(*delta.Content.Content)
 				}
 				if len(delta.Content.MultipleContent) > 0 {
 					existingChoice.Message.Content.MultipleContent = append(
 						existingChoice.Message.Content.MultipleContent,
 						delta.Content.MultipleContent...,
 					)
+					for _, part := range delta.Content.MultipleContent {
+						if part.ResponsesImage != nil {
+							builder.addImage(part.ResponsesImage.Index)
+						} else if part.Type == "text" && part.Text != nil {
+							builder.addText(*part.Text)
+						}
+					}
 				}
 
 				// Append reasoning content
 				if delta.ReasoningContent != nil {
 					streamTextBuffer(reasoningBuf, choice.Index).WriteString(*delta.ReasoningContent)
+					builder.addReasoning(*delta.ReasoningContent)
+				}
+				if delta.ReasoningSignature != nil && *delta.ReasoningSignature != "" {
+					builder.addReasoningSignature(*delta.ReasoningSignature)
 				}
 
 				// Aggregate tool calls. Argument fragments are buffered per tool index
@@ -214,6 +241,14 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 						toolCall.Function.Arguments = ""
 					}
 					existingChoice.Message.ToolCalls = mergeToolCall(existingChoice.Message.ToolCalls, toolCall)
+					position := -1
+					for idx := range existingChoice.Message.ToolCalls {
+						if existingChoice.Message.ToolCalls[idx].Index == toolCall.Index {
+							position = idx
+							break
+						}
+					}
+					builder.addToolCall(position)
 				}
 
 				// Set refusal if present
@@ -254,6 +289,13 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 	}
 
 	materializeStreamText(choicesMap, contentBuf, reasoningBuf, toolArgsBuf)
+	for choiceIndex, builder := range slotBuilders {
+		if choice, ok := choicesMap[choiceIndex]; ok && choice.Message != nil {
+			if slots := builder.materialize(choice.Message); len(slots) > 0 {
+				choice.Message.ResponsesOutputSlots = slots
+			}
+		}
+	}
 
 	// Convert map to slice, sorted by index
 	keys := make([]int, 0, len(choicesMap))

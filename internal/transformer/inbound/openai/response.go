@@ -204,6 +204,7 @@ func (i *ResponseInbound) TransformRequest(ctx context.Context, body []byte) (*m
 	for _, key := range keyOrder {
 		if strings.TrimSpace(key) == "tools" {
 			internalReq.ResponsesToolsPresent = true
+			internalReq.ToolsPresent = true
 			break
 		}
 	}

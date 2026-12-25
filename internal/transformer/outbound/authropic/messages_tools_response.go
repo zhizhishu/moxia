@@ -367,13 +367,14 @@ func convertAnthropicUsage(usage *anthropicModel.Usage) *model.Usage {
 	}
 
 	result := &model.Usage{
-		PromptTokens:               usage.InputTokens,
-		CompletionTokens:           usage.OutputTokens,
-		TotalTokens:                usage.InputTokens + usage.OutputTokens + usage.CacheReadInputTokens + cacheWrite,
-		CacheCreationInputTokens:   cacheWrite,
-		CacheCreation5mInputTokens: usage.CacheCreation5mInputTokens,
-		CacheCreation1hInputTokens: usage.CacheCreation1hInputTokens,
-		AnthropicUsage:             true,
+		PromptTokens:                    usage.InputTokens,
+		CompletionTokens:                usage.OutputTokens,
+		TotalTokens:                     usage.InputTokens + usage.OutputTokens + usage.CacheReadInputTokens + cacheWrite,
+		CacheCreationInputTokens:        cacheWrite,
+		CacheCreationInputTokensPresent: usage.CacheCreationInputTokensPresent || usage.CacheCreation5mPresent || usage.CacheCreation1hPresent || cacheWrite != 0,
+		CacheCreation5mInputTokens:      usage.CacheCreation5mInputTokens,
+		CacheCreation1hInputTokens:      usage.CacheCreation1hInputTokens,
+		AnthropicUsage:                  true,
 	}
 
 	result.CompletionTokensReported = usage.OutputZeroReported || (usage.OutputTokensPresent && usage.OutputTokens == 0)

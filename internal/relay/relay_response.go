@@ -157,6 +157,7 @@ func (ra *relayAttempt) responseBodyLooksLikeSSE(ctx context.Context, response *
 
 // handleResponse 处理非流式响应
 func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Response, outAdapter model.Outbound) error {
+	resetOutboundResponseState(outAdapter)
 	// 单响应路径：同 handleNonStreamResponseAsStream，清标记以防上一次尝试的流名串进来；
 	// 首字时间一并清（纯非流式不盖章，所以这条路径的 ftut 保持 0）。
 	ra.resetResponseObservationForNewResponse()

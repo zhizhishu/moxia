@@ -157,8 +157,10 @@ func (r *InternalLLMRequest) IsChatRequest() bool {
 
 // IsPureResponsesCompactionTrigger reports the narrow pure-trigger contract:
 // a Responses request whose input was exactly one legal compaction_trigger item
-// and no ordinary message. This one predicate is shared by model validation and
-// the relay's empty-input check; callers must never fabricate a user message.
+// and no ordinary message. The flag is derived once from the immutable inbound
+// input; top-level instructions may still add a system message and must not
+// erase the trigger identity. This one predicate is shared by model validation
+// and the relay's empty-input check; callers must never fabricate a user message.
 func (r *InternalLLMRequest) IsPureResponsesCompactionTrigger() bool {
 	if r == nil || !r.ResponsesCompactionTriggerOnly {
 		return false
@@ -166,7 +168,7 @@ func (r *InternalLLMRequest) IsPureResponsesCompactionTrigger() bool {
 	if r.RawAPIFormat != APIFormatOpenAIResponse {
 		return false
 	}
-	if len(r.Messages) != 0 || r.EmbeddingInput != nil {
+	if r.EmbeddingInput != nil {
 		return false
 	}
 	return true

@@ -72,6 +72,8 @@ type relayTotalClock struct {
 	// not a keepalive/opener). The ceiling uses it to tell "we are waiting" from "the
 	// upstream is answering": see meaningfulContentIdle.
 	lastContentAt time.Time
+	// now is an optional test seam for deterministic content-timing assertions.
+	now func() time.Time
 }
 
 // noteMeaningfulContent records real content progress. Called from the write points that
@@ -81,7 +83,11 @@ func (ra *relayAttempt) noteMeaningfulContent() {
 		return
 	}
 	ra.totalClock.mu.Lock()
-	ra.totalClock.lastContentAt = time.Now()
+	now := time.Now
+	if ra.totalClock.now != nil {
+		now = ra.totalClock.now
+	}
+	ra.totalClock.lastContentAt = now()
 	ra.totalClock.mu.Unlock()
 }
 

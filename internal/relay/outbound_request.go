@@ -14,6 +14,7 @@ import (
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	authropicOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/authropic"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
@@ -119,6 +120,11 @@ type outboundStreamDecision struct {
 // 写回内部请求（transform 序列化读的就是它）。forceNonStreamUpstream 来自调用方：普通
 // 转发传自己的重试决定，检测准备传 shouldPreferAnthropicNonStreamUpstream 的口径。
 func (ra *relayAttempt) decideOutboundUpstreamStream(adapter model.Outbound, forceNonStreamUpstream bool) outboundStreamDecision {
+	if forceNonStreamUpstream {
+		stream := false
+		ra.internalRequest.Stream = &stream
+		return outboundStreamDecision{stream: false}
+	}
 	if ra.rawResponsesPassthroughActive() {
 		stream := ra.internalRequest.Stream != nil && *ra.internalRequest.Stream
 		return outboundStreamDecision{stream: stream}
@@ -153,8 +159,21 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	original := captureOutboundWireFields(req)
 	prepared := preparedOutboundAttempt{originalStream: original.stream}
 
-	rawPassthrough := ra.rawResponsesPassthroughActive()
+	var forceNonStreamUpstream bool
+	if retry != nil {
+		forceNonStreamUpstream = retry.forceNonStreamUpstream
+	} else {
+		forceNonStreamUpstream = ra.shouldPreferAnthropicNonStreamUpstream()
+	}
+	// A raw body carries the client's original stream flag. Once a retry changes
+	// the upstream stream shape (stream->non-stream), the raw body must not
+	// overwrite the freshly transformed body: exit raw passthrough and bind the
+	// wire body/response parser to the same mode.
+	rawPassthrough := ra.rawResponsesPassthroughActive() && !forceNonStreamUpstream
 	nativeMessages := ra.planNativeMessages(adapter)
+	if forceNonStreamUpstream {
+		nativeMessages = nativeMessagesPlan{}
+	}
 	if nativeMessages.FallbackReason != "" {
 		log.Infof("never messages passthrough falls back to conversion on channel %s: %s", ra.channel.Name, nativeMessages.FallbackReason)
 		if nativeMessages.StripOwnership {
@@ -209,12 +228,6 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 		}
 	}
 
-	var forceNonStreamUpstream bool
-	if retry != nil {
-		forceNonStreamUpstream = retry.forceNonStreamUpstream
-	} else {
-		forceNonStreamUpstream = ra.shouldPreferAnthropicNonStreamUpstream()
-	}
 	decision := ra.decideOutboundUpstreamStream(adapter, forceNonStreamUpstream)
 	prepared.forceResponsesStreamUpstream = decision.forceResponsesStream
 	prepared.forceAnthropicStreamUpstream = decision.forceAnthropicStream
@@ -287,8 +300,19 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 		}
 	}
 	ra.copyHeaders(outboundRequest)
+	if ra.channel != nil && ra.channel.Type == outbound.OutboundTypeAnthropic {
+		if err := authropicOutbound.ValidateFinalMessagesWireRequest(outboundRequest); err != nil {
+			return prepared, err
+		}
+	}
 	prepared.request = outboundRequest
 	return prepared, nil
+}
+
+func resetOutboundResponseState(outAdapter model.Outbound) {
+	if r, ok := outAdapter.(interface{ ResetResponseState() }); ok {
+		r.ResetResponseState()
+	}
 }
 
 // prepareOutboundHTTPClient preserves the final wire header casing and applies

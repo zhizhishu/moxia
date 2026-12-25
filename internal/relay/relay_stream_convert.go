@@ -33,6 +33,7 @@ const firstTokenHandoffFloor = 100 * time.Millisecond
 // aggregation does not get a fresh full window on top of the identification
 // wait (F8).
 func (ra *relayAttempt) handleStreamResponseAsNonStream(ctx context.Context, response *http.Response, outAdapter model.Outbound, identifyElapsed time.Duration) error {
+	resetOutboundResponseState(outAdapter)
 	// 同 handleStreamResponse：换模型只在同一条流内部比，每条新流从零开始记；
 	// 首字时间也在这里清——非流式客户端聚合 SSE 时，失败尝试已盖的首字不能留。
 	ra.resetResponseObservationForNewResponse()

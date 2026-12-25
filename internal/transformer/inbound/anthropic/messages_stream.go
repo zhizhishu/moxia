@@ -9,25 +9,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
-func (i *MessagesInbound) closeOpenContentBlock(events *[][]byte) error {
-	if !i.hasTextContentStarted && !i.hasThinkingContentStarted && !i.hasToolContentStarted {
-		return nil
-	}
-	i.hasTextContentStarted = false
-	i.hasThinkingContentStarted = false
-	i.hasToolContentStarted = false
-	stopEvent := StreamEvent{
-		Type:  "content_block_stop",
-		Index: &i.contentIndex,
-	}
-	data, err := json.Marshal(stopEvent)
-	if err != nil {
-		return fmt.Errorf("failed to marshal content_block_stop event: %w", err)
-	}
-	*events = append(*events, formatSSEEvent("content_block_stop", data))
-	return nil
-}
-
 func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.InternalLLMResponse) ([]byte, error) {
 	// Handle [DONE] marker
 	if stream.Object == "[DONE]" {
@@ -492,8 +473,11 @@ func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.Int
 			return nil, err
 		}
 		events = append(events, finalEvents...)
-	} else if stream.Usage != nil && i.hasFinished && !i.messageStopped {
-		// Handle usage chunk after finish_reason
+	} else if stream.Usage != nil && i.hasFinished && !i.messageStopped &&
+		!stream.AnthropicStopReasonPresent && stream.AnthropicStopReason == nil {
+		// Handle a separate usage chunk after a chat-style finish_reason. A native
+		// Anthropic message_delta carries stop_reason + cumulative usage before the
+		// real message_stop; it must not synthesize a terminal on its own.
 		finalEvents, err := i.finalizeMessageEvents(stream.Usage)
 		if err != nil {
 			return nil, err

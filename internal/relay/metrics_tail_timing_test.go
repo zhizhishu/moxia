@@ -80,6 +80,15 @@ func TestAttemptUsesOneCapturedUpstreamEnd(t *testing.T) {
 	if err := op.InitCache(); err != nil {
 		t.Fatalf("init cache: %v", err)
 	}
+	channel.Keys = []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "tail-key"}}
+	if err := op.ChannelCreate(channel, context.Background()); err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	reloadedChannel, err := op.ChannelGet(channel.ID, context.Background())
+	if err != nil || reloadedChannel == nil || len(reloadedChannel.Keys) != 1 {
+		t.Fatalf("reload channel: %v %#v", err, reloadedChannel)
+	}
+	channel = reloadedChannel
 	if err := op.SettingSetString(dbmodel.SettingKeyRelayLogKeepEnabled, "true"); err != nil {
 		t.Fatalf("enable relay log keep: %v", err)
 	}
@@ -103,15 +112,15 @@ func TestAttemptUsesOneCapturedUpstreamEnd(t *testing.T) {
 		relayRequest:         request,
 		outAdapter:           outbound.Get(outbound.OutboundTypeOpenAIChat),
 		channel:              channel,
-		usedKey:              dbmodel.ChannelKey{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "tail-key"},
+		usedKey:              channel.Keys[0],
 		firstTokenTimeOutSec: 30,
 	}
 
 	result := ra.attempt()
 	total := time.Since(request.metrics.StartTime)
 
-	if !result.Success {
-		t.Fatalf("截断流的终态仍是成功: %#v", result)
+	if result.Success || !result.Written || result.Retryable {
+		t.Fatalf("截断流必须是已交付的不可重试失败: %#v", result)
 	}
 
 	// 1) 尾巴开始时，收口已经完成：EndTime 已打点、审计行已落且带标记。
@@ -127,8 +136,8 @@ func TestAttemptUsesOneCapturedUpstreamEnd(t *testing.T) {
 	if len(boundary.attempts) != 1 {
 		t.Fatalf("collectResponse 开始时审计行应当已经落定: %#v", boundary.attempts)
 	}
-	if boundary.attempts[0].Status != dbmodel.AttemptSuccess {
-		t.Fatalf("审计状态 = %s, 期望 success", boundary.attempts[0].Status)
+	if boundary.attempts[0].Status != dbmodel.AttemptFailed {
+		t.Fatalf("审计状态 = %s, 期望 failed", boundary.attempts[0].Status)
 	}
 	if boundary.attempts[0].OutputIncompleteReason != dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal {
 		t.Fatalf("输出不完整标记在收口顺序里丢了: %#v", boundary.attempts[0])
@@ -158,7 +167,7 @@ func TestAttemptUsesOneCapturedUpstreamEnd(t *testing.T) {
 	}
 
 	// 4) 落库的 use_time 必须正好是「结束时刻 − StartTime」，不是 Save 那一刻的墙钟。
-	request.metrics.Save(context.Background(), true, nil, attempts)
+	request.metrics.Save(context.Background(), false, result.Err, attempts)
 	logs, err := op.RelayLogList(context.Background(), nil, nil, 1, 10, nil)
 	if err != nil {
 		t.Fatalf("list relay logs: %v", err)

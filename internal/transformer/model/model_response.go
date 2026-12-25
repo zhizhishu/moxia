@@ -175,6 +175,11 @@ type Usage struct {
 	// Provider-native cache fields kept for metrics and billing.
 	AnthropicUsage           bool  `json:"-"`
 	CacheCreationInputTokens int64 `json:"-"`
+	// CacheCreationInputTokensPresent distinguishes an explicitly reported
+	// cache-write total (including explicit 0) from an absent total that may be
+	// derived from the TTL split. Billing must not resurrect a stale TTL split
+	// when the authoritative total is explicitly zero.
+	CacheCreationInputTokensPresent bool `json:"-"`
 	// CacheCreation5m/1hInputTokens split the cache-creation total by TTL bucket, from
 	// Anthropic's nested usage.cache_creation{ephemeral_5m/1h_input_tokens}. Anthropic
 	// prices 5m vs 1h cache writes differently, so keeping the split lets logs/billing
@@ -207,7 +212,7 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		OutputTokensDetails      *CompletionTokensDetails `json:"output_tokens_details"`
 		CachedTokens             *int64                   `json:"cached_tokens"`
 		PromptCacheHitTokens     *int64                   `json:"prompt_cache_hit_tokens"`
-		CacheCreationInputTokens int64                    `json:"cache_creation_input_tokens"`
+		CacheCreationInputTokens *int64                   `json:"cache_creation_input_tokens"`
 		CacheReadInputTokens     int64                    `json:"cache_read_input_tokens"`
 		CacheCreation            *struct {
 			Ephemeral5m int64 `json:"ephemeral_5m_input_tokens"`
@@ -234,18 +239,18 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	if u.TotalTokens == 0 && (u.PromptTokens > 0 || u.CompletionTokens > 0) {
 		u.TotalTokens = u.PromptTokens + u.CompletionTokens
 	}
-	if aux.CacheCreationInputTokens > 0 {
-		u.CacheCreationInputTokens = aux.CacheCreationInputTokens
+	if aux.CacheCreationInputTokens != nil {
+		u.CacheCreationInputTokens = *aux.CacheCreationInputTokens
+		u.CacheCreationInputTokensPresent = true
 	}
 	if aux.CacheCreation != nil {
 		u.CacheCreation5mInputTokens = aux.CacheCreation.Ephemeral5m
 		u.CacheCreation1hInputTokens = aux.CacheCreation.Ephemeral1h
 		// If the upstream only sent the per-TTL split (no flat total), derive the total
 		// so downstream metrics/billing stay consistent.
-		if u.CacheCreationInputTokens == 0 {
-			if total := aux.CacheCreation.Ephemeral5m + aux.CacheCreation.Ephemeral1h; total > 0 {
-				u.CacheCreationInputTokens = total
-			}
+		if !u.CacheCreationInputTokensPresent {
+			u.CacheCreationInputTokens = aux.CacheCreation.Ephemeral5m + aux.CacheCreation.Ephemeral1h
+			u.CacheCreationInputTokensPresent = true
 		}
 	}
 	if u.PromptTokensDetails == nil {

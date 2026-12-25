@@ -95,6 +95,10 @@ func recordLoserResults(
 
 		// Real failure for loser/failed racer
 		recStatus := attemptStatusCode(res.statusCode, res.err)
+		dispatched := res.preparedAttempt != nil && res.preparedAttempt.metrics != nil &&
+			!res.preparedAttempt.metrics.attemptDispatchAt.IsZero()
+		upstreamResponded := res.preparedAttempt != nil && res.preparedAttempt.upstreamResponded
+		localNoDispatch := localUndispatchedClientError(res.err, recStatus, upstreamResponded, dispatched)
 		if bestFailStatus != nil {
 			// Prioritize 429 over other 4xx/5xx for retry/next-key decisions
 			if recStatus == http.StatusTooManyRequests {
@@ -103,13 +107,15 @@ func recordLoserResults(
 				*bestFailStatus = recStatus
 			}
 		}
-		op.ChannelKeyRecordUse(res.key, recStatus, usedAt, 0)
+		if !localNoDispatch {
+			op.ChannelKeyRecordUse(res.key, recStatus, usedAt, 0)
+		}
 		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(res.err, attemptAuditSecrets(res.channel, res.key.ChannelKey)...), res.duration)
 		// A03：这一路 racer 拿到「额度永久耗尽」按它自己渠道的熔断档位记账（direct 不记）。
 		// 只聚合这一波的真实结局：被赢得取消的输家（canceled）不算失败。
 		parentReq.metrics.burnKeyIfQuotaExhausted(res.channel, res.key.ID, res.err)
 
-		breakerCounted := shouldRecordBreakerFailure(recStatus, res.err)
+		breakerCounted := !localNoDispatch && shouldRecordBreakerFailure(recStatus, res.err)
 		if breakerCounted {
 			recordProtection(res.channel, res.key.ID, parentReq.apiKeyID, parentReq.clientSessionKey, res.runtimeModel, endpoint, res.capabilityKey, recStatus, res.err, res.duration)
 		}

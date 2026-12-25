@@ -41,6 +41,7 @@ func (i *MessagesInbound) TransformRequest(ctx context.Context, body []byte) (*m
 	}
 	if _, ok := rawFields["tools"]; ok {
 		chatReq.AnthropicToolsPresent = true
+		chatReq.ToolsPresent = true
 	}
 	if len(anthropicReq.Extra) > 0 {
 		extra := make(map[string]json.RawMessage, len(anthropicReq.Extra))

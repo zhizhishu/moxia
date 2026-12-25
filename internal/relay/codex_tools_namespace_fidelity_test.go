@@ -9,8 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 	openaiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/openai"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
@@ -514,6 +517,19 @@ func ctfAssertRebuiltWire(t *testing.T, req *model.InternalLLMRequest, label str
 }
 
 func TestCodexResponsesNamespacedToolCallResponseFidelity(t *testing.T) {
+	ctx := setupRelayChannelGateDB(t)
+	channel := dbmodel.Channel{
+		Name: "ctf-fidelity", Type: outbound.OutboundTypeOpenAIResponse, Enabled: true, Model: "gpt-5.5",
+		BaseUrls: []dbmodel.BaseUrl{{URL: "https://upstream.example"}},
+		Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "ctf-key"}},
+	}
+	if err := op.ChannelCreate(&channel, ctx); err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	reloaded, err := op.ChannelGet(channel.ID, ctx)
+	if err != nil || reloaded == nil || len(reloaded.Keys) != 1 {
+		t.Fatalf("reload channel: %v %#v", err, reloaded)
+	}
 	for _, tc := range []struct {
 		name            string
 		stream          bool
@@ -526,6 +542,8 @@ func TestCodexResponsesNamespacedToolCallResponseFidelity(t *testing.T) {
 			clearResponsesSessionCacheForTest()
 			firstReq := mtTransformResponses(t, ctfFirstTurnBody())
 			ra := ctfRecordingAttempt(t, firstReq)
+			ra.channel = reloaded
+			ra.usedKey = reloaded.Keys[0]
 			ra.prepareCodexRequestShape()
 
 			var resp *model.InternalLLMResponse
@@ -548,11 +566,15 @@ func TestCodexResponsesNamespacedToolCallResponseFidelity(t *testing.T) {
 
 			req := mtTransformResponses(t, ctfContinuationBody(prev))
 			ra2 := ctfContinuationAttempt(t, req, 42, 7)
+			ra2.channel = reloaded
+			ra2.usedKey = reloaded.Keys[0]
 			ra2.prepareCodexRequestShape()
 			ctfAssertRebuiltWire(t, req, tc.name, tc.expectReasoning)
 
 			reqForeign := mtTransformResponses(t, ctfContinuationBody(prev))
 			raForeign := ctfContinuationAttempt(t, reqForeign, 99, 8)
+			raForeign.channel = reloaded
+			raForeign.usedKey = reloaded.Keys[0]
 			raForeign.prepareCodexRequestShape()
 			if reqForeign.PreviousResponseID == nil || *reqForeign.PreviousResponseID != prev {
 				t.Fatalf("foreign-owner cursor must stay untouched, got %#v", reqForeign.PreviousResponseID)

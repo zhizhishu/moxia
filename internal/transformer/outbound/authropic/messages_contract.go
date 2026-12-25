@@ -1,8 +1,11 @@
 package authropic
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -79,10 +82,8 @@ func messagesSamplingFieldsPresent(req *model.InternalLLMRequest) []string {
 	if req.RawAPIFormat == model.APIFormatAnthropicMessage && len(req.RawRequest) > 0 {
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(req.RawRequest, &raw); err == nil {
-			for _, field := range messagesSamplingFields {
-				if _, ok := raw[field]; ok {
-					seen[field] = true
-				}
+			for _, field := range samplingFieldsPresentInMap(raw) {
+				seen[field] = true
 			}
 		}
 	}
@@ -102,6 +103,58 @@ func messagesSamplingFieldsPresent(req *model.InternalLLMRequest) []string {
 		}
 	}
 	return present
+}
+
+func samplingFieldsPresentInMap(raw map[string]json.RawMessage) []string {
+	present := make([]string, 0, len(messagesSamplingFields))
+	for _, field := range messagesSamplingFields {
+		if _, ok := raw[field]; ok {
+			present = append(present, field)
+		}
+	}
+	return present
+}
+
+// ValidateFinalMessagesWireRequest validates the final outgoing Anthropic wire
+// request after channel ParamOverride and CustomHeader have been applied. The
+// adapter-level check covers the inbound contract; this second gate catches an
+// operator override that reintroduces a forbidden sampling field or upgrades
+// the effective Anthropic-Version header into the strict contract.
+func ValidateFinalMessagesWireRequest(req *http.Request) error {
+	if req == nil {
+		return nil
+	}
+	version := strings.TrimSpace(req.Header.Get("Anthropic-Version"))
+	if !messagesVersionAtLeast(version, strictMessagesContractVersion) {
+		return nil
+	}
+	if req.Body == nil {
+		return nil
+	}
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		return fmt.Errorf("failed to read final anthropic request body: %w", err)
+	}
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(body)), nil
+	}
+	req.ContentLength = int64(len(body))
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil
+	}
+	present := samplingFieldsPresentInMap(raw)
+	if len(present) == 0 {
+		return nil
+	}
+	return &model.ClientRequestError{
+		StatusCode: 400,
+		Type:       "invalid_request_error",
+		Code:       "unsupported_sampling_parameter",
+		Message: fmt.Sprintf("sampling fields %s are not allowed under Anthropic API version %s",
+			strings.Join(present, ", "), version),
+	}
 }
 
 func rawAnthropicVersion(raw []byte) string {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -151,6 +152,16 @@ const (
 //
 // It writes ONLY downstream bytes (c.Writer): no outbound header/TLS/UA/body is
 // touched, so the outbound fingerprint shape is unchanged.
+func (ra *relayAttempt) committedStreamTruncatedError() error {
+	return &localRelayError{
+		status:                http.StatusBadGateway,
+		code:                  upstreamStreamTruncatedCode,
+		strategy:              "stream_missing_terminal;upstream_forwarded=true",
+		message:               upstreamStreamTruncatedMessage,
+		committedFailureFrame: true,
+	}
+}
+
 func (ra *relayAttempt) writeTruncatedStreamTerminal() {
 	if ra == nil || ra.c == nil {
 		return

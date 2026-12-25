@@ -2,6 +2,7 @@ package relay
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -170,8 +171,9 @@ func TestGeminiStreamMidFrameTruncationIsNotACleanEnd(t *testing.T) {
 		Body:   io.NopCloser(strings.NewReader(b.String())),
 	}
 	err := ra.handleStreamResponse(ra.relayRequest.c.Request.Context(), response, &chatOut.ChatOutbound{})
-	if err != nil {
-		t.Fatalf("committed mid-frame truncation must not error (no channel swap): %v", err)
+	var local *localRelayError
+	if !errors.As(err, &local) || local.code != upstreamStreamTruncatedCode {
+		t.Fatalf("committed mid-frame truncation must return a non-retryable truncation error, got %v", err)
 	}
 	wire := rec.Body.String()
 	if strings.Contains(wire, `"functionCall"`) {

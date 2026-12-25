@@ -81,6 +81,10 @@ type ResponseOutbound struct {
 	compactionAnnounced           map[string]bool
 	compactionDoneSlots           map[int]bool
 	compactionDoneKeys            map[string]bool
+	compactionSourceByID          map[string]string
+	compactionAnonSeq             int
+	compactionPendingAnon         map[string][]string
+	compactionDoneAnonRaw         map[string]int
 	imageItemsDone                map[string]bool
 	skipResponseMetadata          bool
 }

@@ -39,7 +39,15 @@ func TestNativeResponsesSSEIgnoresBusinessEventsAfterCompleted(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	sig := &nativeTerminalSignalWriter{ResponseWriter: c.Writer, completed: make(chan struct{})}
 	c.Writer = sig
-	clock := &relayTotalClock{}
+	var tickMu sync.Mutex
+	tick := time.Unix(0, 0)
+	nextTick := func() time.Time {
+		tickMu.Lock()
+		defer tickMu.Unlock()
+		tick = tick.Add(time.Second)
+		return tick
+	}
+	clock := &relayTotalClock{now: nextTick}
 	ra := &relayAttempt{relayRequest: &relayRequest{
 		c:               c,
 		inboundType:     inbound.InboundTypeOpenAIResponse,
@@ -66,7 +74,7 @@ func TestNativeResponsesSSEIgnoresBusinessEventsAfterCompleted(t *testing.T) {
 		write(`{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_post","output_index":0,"content_index":0,"delta":"A"}`)
 		write(`{"type":"response.completed","sequence_number":2,"response":{"id":"resp_post","object":"response","created_at":123,"model":"gpt-5.5","status":"completed","output":[]}}`)
 		<-sig.completed
-		postTimes <- time.Now()
+		postTimes <- nextTick()
 		write(`{"type":"response.output_text.delta","sequence_number":3,"item_id":"msg_post","output_index":0,"content_index":0,"delta":"AFTER"}`)
 		write(`[DONE]`)
 	}()

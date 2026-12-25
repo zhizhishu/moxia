@@ -153,6 +153,19 @@ func cloneInternalRequestForRetry(req *model.InternalLLMRequest) *model.Internal
 	clone.Messages = append([]model.Message(nil), req.Messages...)
 	clone.Tools = append([]model.Tool(nil), req.Tools...)
 	clone.Include = append([]string(nil), req.Include...)
+	clone.Modalities = append([]string(nil), req.Modalities...)
+	clone.AnthropicKeyOrder = append([]string(nil), req.AnthropicKeyOrder...)
+	clone.ResponsesKeyOrder = append([]string(nil), req.ResponsesKeyOrder...)
+	clone.TransformOptions.AnthropicBetas = append([]string(nil), req.TransformOptions.AnthropicBetas...)
+	clone.RawRequest = append([]byte(nil), req.RawRequest...)
+	clone.ExtraBody = cloneRawJSONMessage(req.ExtraBody)
+	clone.Thinking = cloneRawJSONMessage(req.Thinking)
+	clone.ChatTemplateKwargs = cloneRawJSONMessage(req.ChatTemplateKwargs)
+	clone.PromptCacheOptions = cloneRawJSONMessage(req.PromptCacheOptions)
+	clone.AnthropicContextManagement = cloneRawJSONMessage(req.AnthropicContextManagement)
+	clone.AnthropicThinking = cloneRawJSONMessage(req.AnthropicThinking)
+	clone.AnthropicOutputConfig = cloneRawJSONMessage(req.AnthropicOutputConfig)
+	clone.AnthropicExtraTopLevel = cloneRawJSONMessageMap(req.AnthropicExtraTopLevel)
 	clone.ResponsesInputRaw = cloneRawJSONMessage(req.ResponsesInputRaw)
 	clone.ResponsesToolsRaw = cloneRawJSONMessages(req.ResponsesToolsRaw)
 	clone.ResponsesToolChoiceRaw = cloneRawJSONMessage(req.ResponsesToolChoiceRaw)
@@ -160,6 +173,12 @@ func cloneInternalRequestForRetry(req *model.InternalLLMRequest) *model.Internal
 	clone.ClientMetadata = cloneRawJSONMessage(req.ClientMetadata)
 	if req.Metadata != nil {
 		clone.Metadata = maps.Clone(req.Metadata)
+	}
+	if req.LogitBias != nil {
+		clone.LogitBias = maps.Clone(req.LogitBias)
+	}
+	if req.TransformerMetadata != nil {
+		clone.TransformerMetadata = maps.Clone(req.TransformerMetadata)
 	}
 	return &clone
 }

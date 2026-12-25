@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
@@ -15,8 +16,27 @@ import (
 // id as previous_response_id. That id is not a real Responses store id, so octopus
 // must rebuild history from the local transcript and drop the cursor before the
 // stateful upstream would 400 on "previous_response_not_found".
+func newCrossEndpointSessionChannel(t *testing.T, modelName string) (dbmodel.Channel, dbmodel.ChannelKey) {
+	t.Helper()
+	ctx := setupRelayChannelGateDB(t)
+	channel := dbmodel.Channel{
+		Name: "cross-endpoint-session", Type: outbound.OutboundTypeOpenAIResponse, Enabled: true, Model: modelName,
+		BaseUrls: []dbmodel.BaseUrl{{URL: "https://upstream.example"}},
+		Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "cross-endpoint-key"}},
+	}
+	if err := op.ChannelCreate(&channel, ctx); err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	reloaded, err := op.ChannelGet(channel.ID, ctx)
+	if err != nil || reloaded == nil || len(reloaded.Keys) != 1 {
+		t.Fatalf("reload channel: %v %#v", err, reloaded)
+	}
+	return *reloaded, reloaded.Keys[0]
+}
+
 func TestChatToResponsesCrossEndpointRebuildsFromChatSourcedCursor(t *testing.T) {
 	clearResponsesSessionCacheForTest()
+	channel, key := newCrossEndpointSessionChannel(t, "grok-4.5")
 
 	chatID := "chatcmpl-cross-endpoint-1"
 	chatReq := &transformerModel.InternalLLMRequest{
@@ -32,8 +52,8 @@ func TestChatToResponsesCrossEndpointRebuildsFromChatSourcedCursor(t *testing.T)
 			apiKeyID:        42,
 			userID:          7,
 		},
-		channel: &dbmodel.Channel{ID: 11, Type: outbound.OutboundTypeOpenAIChat},
-		usedKey: dbmodel.ChannelKey{ID: 12},
+		channel: &channel,
+		usedKey: key,
 	}
 	chatResp := &transformerModel.InternalLLMResponse{
 		ID: chatID,
@@ -72,8 +92,8 @@ func TestChatToResponsesCrossEndpointRebuildsFromChatSourcedCursor(t *testing.T)
 			apiKeyID:        42,
 			userID:          7,
 		},
-		channel: &dbmodel.Channel{ID: 11, Type: outbound.OutboundTypeOpenAIResponse},
-		usedKey: dbmodel.ChannelKey{ID: 12},
+		channel: &channel,
+		usedKey: key,
 	}
 	respRA.prepareResponsesSessionCursor(&openaiOutbound.ResponseOutbound{})
 
@@ -103,6 +123,7 @@ func TestChatToResponsesCrossEndpointRebuildsFromChatSourcedCursor(t *testing.T)
 // local transcript must still rebuild history instead of being forwarded upstream.
 func TestEmptySourceChatCompletionIDStillRebuilds(t *testing.T) {
 	clearResponsesSessionCacheForTest()
+	channel, key := newCrossEndpointSessionChannel(t, "glm-5.2")
 
 	chatID := "chatcmpl-legacy-empty-source"
 	chatReq := &transformerModel.InternalLLMRequest{
@@ -118,8 +139,8 @@ func TestEmptySourceChatCompletionIDStillRebuilds(t *testing.T) {
 			apiKeyID:        9,
 			userID:          3,
 		},
-		channel: &dbmodel.Channel{ID: 5, Type: outbound.OutboundTypeOpenAIChat},
-		usedKey: dbmodel.ChannelKey{ID: 6},
+		channel: &channel,
+		usedKey: key,
 	}
 	chatRA.recordChatSessionFromInbound(&transformerModel.InternalLLMResponse{
 		ID: chatID,
@@ -161,8 +182,8 @@ func TestEmptySourceChatCompletionIDStillRebuilds(t *testing.T) {
 			apiKeyID:        9,
 			userID:          3,
 		},
-		channel: &dbmodel.Channel{ID: 5, Type: outbound.OutboundTypeOpenAIChat},
-		usedKey: dbmodel.ChannelKey{ID: 6},
+		channel: &channel,
+		usedKey: key,
 	}
 	respRA.prepareResponsesSessionCursor(&openaiOutbound.ResponseOutbound{})
 	if respReq.PreviousResponseID != nil {

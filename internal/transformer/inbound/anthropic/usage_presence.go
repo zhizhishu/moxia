@@ -129,10 +129,20 @@ func mergeMessagesUsage(prev, delta *Usage) *Usage {
 			merged.CacheCreation1hPresent = true
 			merged.CacheCreation.Ephemeral1hInputTokens = delta.CacheCreation1hInputTokens
 		}
-		if !delta.CacheCreationInputTokensPresent {
+		if !merged.CacheCreationInputTokensPresent {
 			merged.CacheCreationInputTokens = merged.CacheCreation5mInputTokens + merged.CacheCreation1hInputTokens
 			merged.CacheCreationInputTokensPresent = true
 		}
+	}
+	if delta.CacheCreationInputTokensPresent && delta.CacheCreationInputTokens == 0 &&
+		!delta.CacheCreation5mPresent && !delta.CacheCreation1hPresent {
+		// An explicit zero flat total supersedes any stale TTL breakdown carried
+		// over from an earlier frame; it must not be re-derived from old buckets.
+		merged.CacheCreation5mInputTokens = 0
+		merged.CacheCreation1hInputTokens = 0
+		merged.CacheCreation5mPresent = false
+		merged.CacheCreation1hPresent = false
+		merged.CacheCreation = nil
 	}
 
 	if delta.ServiceTier != "" {

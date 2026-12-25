@@ -62,7 +62,7 @@ func convertToAnthropicRequest(req *model.InternalLLMRequest) *anthropicModel.Me
 	// Convert tools
 	if len(req.Tools) > 0 {
 		result.Tools = convertTools(req.Tools)
-	} else if req.AnthropicToolsPresent {
+	} else if req.AnthropicToolsPresent || req.ToolsPresent {
 		result.ForceEmptyTools = true
 	}
 

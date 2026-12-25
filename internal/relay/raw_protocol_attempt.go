@@ -279,7 +279,7 @@ func rawProtocolAttemptWithGate(
 	if stream && !options.BinaryResponse && isResponsesInboundPath(c.Request.URL.Path) {
 		stopFirstByteKeepalive = startDownstreamFirstByteKeepalive(ctx, c)
 	}
-	rawTurnScope, rawTurnScopeOK := rawCodexTurnStateScope(c, jsonPayload, channel, channelKeyID, channelKey, metrics, clientSessionKey)
+	rawTurnScope, rawTurnScopeOK := rawCodexTurnStateScope(c, jsonPayload, channel, channelKeyID, channelKey, metrics, clientSessionKey, options, parsedURL.String())
 	applyRawCodexTurnStateHeader(req, rawTurnScope, rawTurnScopeOK)
 	debugCall := debugBegin(req)
 	// 字节出门口：URL/body/头与 HTTP client 都已构造成功（包括上面的 TLS 面容与首字节

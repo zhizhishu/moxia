@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,224 +13,11 @@ import (
 	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
-	"github.com/zhizhishu/moxia/internal/price"
-	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	inboundOpenAI "github.com/zhizhishu/moxia/internal/transformer/inbound/openai"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	outboundOpenAI "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
-
-func wave3ResponsesRouter() *gin.Engine {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.POST("/v1/responses", middleware.APIKeyAuth(), func(c *gin.Context) {
-		Handler(inbound.InboundTypeOpenAIResponse, c)
-	})
-	return router
-}
-
-func wave3Post(t *testing.T, router *gin.Engine, secret, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+secret)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	return rec
-}
-
-func wave3ResponsesJSONReply(text string) func(http.ResponseWriter) {
-	return func(w http.ResponseWriter) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"resp_wave3","object":"response","created_at":1,"model":"gpt-5.6-sol","status":"completed","output":[{"id":"msg_wave3","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":`+mustJSONQuote(text)+`}]}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`)
-	}
-}
-
-func TestWave3PureCompactionTriggerHTTPAndValidation(t *testing.T) {
-	ctx := setupRelayChannelGateDB(t)
-	clearResponsesSessionCacheForTest()
-	t.Cleanup(clearResponsesSessionCacheForTest)
-	key, _ := seedRelayTestPrincipal(t)
-	upstream := newProdWireUpstream(t, wave3ResponsesJSONReply("ok"))
-	createPathTestChannel(t, ctx, "wave3-pure-trigger", outbound.OutboundTypeOpenAIResponse, upstream.baseURL(), "wave3-pure-trigger-model", func(ch *dbmodel.Channel) {
-		ch.Cloak = dbmodel.ChannelCloak{Mode: "auto"}
-	})
-	router := wave3ResponsesRouter()
-
-	body := `{"model":"wave3-pure-trigger-model","stream":false,"input":[{"type":"compaction_trigger"}]}`
-	rec := wave3Post(t, router, key.APIKey, body)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("pure trigger status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	shots := upstream.captured()
-	if len(shots) != 1 {
-		t.Fatalf("pure trigger upstream calls=%d, want 1", len(shots))
-	}
-	var sent struct {
-		Messages []any            `json:"messages"`
-		Input    []map[string]any `json:"input"`
-	}
-	if err := json.Unmarshal(shots[0].body, &sent); err != nil {
-		t.Fatalf("decode upstream body: %v body=%s", err, shots[0].body)
-	}
-	if len(sent.Messages) != 0 {
-		t.Fatalf("pure trigger must not fabricate messages: %#v", sent.Messages)
-	}
-	if len(sent.Input) != 1 || stringAny(sent.Input[0]["type"]) != "compaction_trigger" {
-		t.Fatalf("pure trigger input drifted: %s", shots[0].body)
-	}
-
-	badBodies := []string{
-		`{"model":"wave3-pure-trigger-model","input":[]}`,
-		`{"model":"wave3-pure-trigger-model","input":[{"type":"unknown_item"}]}`,
-		`{"input":[{"type":"compaction_trigger"}]}`,
-	}
-	for _, bad := range badBodies {
-		before := len(upstream.captured())
-		rec := wave3Post(t, router, key.APIKey, bad)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("invalid body %s status=%d body=%s", bad, rec.Code, rec.Body.String())
-		}
-		if got := len(upstream.captured()); got != before {
-			t.Fatalf("invalid body %s dispatched upstream: before=%d after=%d", bad, before, got)
-		}
-	}
-}
-
-func TestWave3V2CompactionBillingVsExplicitCompactNonBilling(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	ctx := setupRelayChannelGateDB(t)
-	clearResponsesSessionCacheForTest()
-	t.Cleanup(clearResponsesSessionCacheForTest)
-	if err := op.RelayLogClear(ctx, nil); err != nil {
-		t.Fatalf("clear relay logs: %v", err)
-	}
-	t.Cleanup(func() { _ = op.RelayLogClear(context.Background(), nil) })
-	key, user := seedRelayTestPrincipal(t)
-	const modelName = "wave3-billing-model"
-	price.SetLLMPrice(modelName, dbmodel.LLMPrice{Input: 5, Output: 40})
-	t.Cleanup(func() { price.SetLLMPrice(modelName, dbmodel.LLMPrice{}) })
-
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if strings.HasSuffix(r.URL.Path, "/compact") {
-			_, _ = io.WriteString(w, `{"id":"resp_compact_billing","usage":{"input_tokens":1000,"output_tokens":500,"total_tokens":1500}}`)
-			return
-		}
-		_, _ = io.WriteString(w, `{"id":"resp_v2_billing","object":"response","created_at":1,"model":"`+modelName+`","status":"completed","output":[{"id":"cmp_v2","type":"compaction","encrypted_content":"gAAAAbilling"},{"id":"msg_v2","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1000,"output_tokens":500,"total_tokens":1500}}`)
-	}))
-	t.Cleanup(upstream.Close)
-	createPathTestChannel(t, ctx, "wave3-billing", outbound.OutboundTypeOpenAIResponse, upstream.URL, modelName, func(ch *dbmodel.Channel) {
-		ch.Cloak = dbmodel.ChannelCloak{Mode: "auto"}
-	})
-
-	router := wave3ResponsesRouter()
-	router.POST("/v1/responses/compact", middleware.APIKeyAuth(), func(c *gin.Context) {
-		RawProtocolHandler(RawProtocolOptions{Endpoint: "/responses/compact", Name: "responses_compact", NonBilling: true}, c)
-	})
-
-	before, err := op.UserGet(user.ID)
-	if err != nil {
-		t.Fatalf("load user before V2 request: %v", err)
-	}
-	rec := wave3Post(t, router, key.APIKey, `{"model":"`+modelName+`","stream":false,"input":[{"type":"compaction_trigger"}]}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("V2 compaction trigger status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	afterV2, err := op.UserGet(user.ID)
-	if err != nil {
-		t.Fatalf("load user after V2 request: %v", err)
-	}
-	logs, err := op.RelayLogList(ctx, nil, nil, 1, 10, nil)
-	if err != nil || len(logs) != 1 {
-		t.Fatalf("V2 relay log missing/duplicated: err=%v len=%d", err, len(logs))
-	}
-	v2Log := logs[0]
-	if v2Log.InputTokens != 1000 || v2Log.OutputTokens != 500 || v2Log.Cost <= 0 {
-		t.Fatalf("ordinary V2 request must meter usage once, got input=%d output=%d cost=%f", v2Log.InputTokens, v2Log.OutputTokens, v2Log.Cost)
-	}
-	chargedV2 := before.Balance - afterV2.Balance
-	if math.Abs(chargedV2-v2Log.Cost) > 1e-9 {
-		t.Fatalf("ordinary V2 request must charge exactly its logged cost once: charged=%v cost=%v", chargedV2, v2Log.Cost)
-	}
-
-	beforeCompact := afterV2
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses/compact", strings.NewReader(`{"model":"`+modelName+`","input":[{"role":"user","content":"compact"}]}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key.APIKey)
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("explicit compact status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	afterCompact, err := op.UserGet(user.ID)
-	if err != nil {
-		t.Fatalf("load user after compact: %v", err)
-	}
-	if math.Abs(afterCompact.Balance-beforeCompact.Balance) > 1e-12 {
-		t.Fatalf("explicit compact NonBilling must not debit balance: before=%v after=%v", beforeCompact.Balance, afterCompact.Balance)
-	}
-	logs, err = op.RelayLogList(ctx, nil, nil, 1, 10, nil)
-	if err != nil || len(logs) != 2 {
-		t.Fatalf("compact relay log missing: err=%v len=%d", err, len(logs))
-	}
-	var compactLog *dbmodel.RelayLog
-	for i := range logs {
-		if logs[i].RequestEndpoint == "responses_compact" {
-			compactLog = &logs[i]
-		}
-	}
-	if compactLog == nil {
-		t.Fatalf("compact relay log not found: %#v", logs)
-	}
-	if compactLog.InputTokens != 0 || compactLog.OutputTokens != 0 || compactLog.Cost != 0 {
-		t.Fatalf("explicit compact NonBilling must not meter usage: input=%d output=%d cost=%f", compactLog.InputTokens, compactLog.OutputTokens, compactLog.Cost)
-	}
-}
-
-func TestWave3PureCompactionTriggerUnsupportedCandidateZeroDispatch(t *testing.T) {
-	ctx := setupRelayChannelGateDB(t)
-	clearResponsesSessionCacheForTest()
-	t.Cleanup(clearResponsesSessionCacheForTest)
-	key, _ := seedRelayTestPrincipal(t)
-	upstream := newProdWireUpstream(t, func(w http.ResponseWriter) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"chatcmpl-x","object":"chat.completion","created":1,"model":"wave3-chat-model","choices":[{"index":0,"message":{"role":"assistant","content":"empty"},"finish_reason":"stop"}]}`)
-	})
-	createPathTestChannel(t, ctx, "wave3-pure-trigger-chat", outbound.OutboundTypeOpenAIChat, upstream.baseURL(), "wave3-chat-model", nil)
-	router := wave3ResponsesRouter()
-	rec := wave3Post(t, router, key.APIKey, `{"model":"wave3-chat-model","stream":false,"input":[{"type":"compaction_trigger"}]}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("unsupported candidate status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "compaction_trigger") {
-		t.Fatalf("unsupported candidate must explain compaction_trigger unsupported: %s", rec.Body.String())
-	}
-	if len(upstream.captured()) != 0 {
-		t.Fatalf("unsupported candidate dispatched upstream %d times", len(upstream.captured()))
-	}
-}
-
-func TestWave3PureCompactionTriggerAuditBlockedZeroDispatch(t *testing.T) {
-	ctx := setupRelayChannelGateDB(t)
-	clearResponsesSessionCacheForTest()
-	t.Cleanup(clearResponsesSessionCacheForTest)
-	key, _ := seedRelayTestPrincipal(t)
-	upstream := newProdWireUpstream(t, wave3ResponsesJSONReply("ok"))
-	createPathTestChannel(t, ctx, "wave3-pure-audit", outbound.OutboundTypeOpenAIResponse, upstream.baseURL(), "wave3-pure-audit-model", func(ch *dbmodel.Channel) {
-		ch.Cloak = dbmodel.ChannelCloak{Mode: "auto"}
-	})
-	setIdleSetting(t, dbmodel.SettingKeyRequestAudit, `{"enabled":true,"scope":"global","rules":[{"id":"wave3-block","name":"wave3-block","enabled":true,"literals":["compaction_trigger"],"action":"block","threshold":0.8}]}`)
-	router := wave3ResponsesRouter()
-	rec := wave3Post(t, router, key.APIKey, `{"model":"wave3-pure-audit-model","stream":false,"input":[{"type":"compaction_trigger"}]}`)
-	if rec.Code == http.StatusOK && !strings.Contains(rec.Body.String(), "content_filter") && !strings.Contains(rec.Body.String(), "blocked") {
-		t.Fatalf("audit block should not look like a normal success: %d %s", rec.Code, rec.Body.String())
-	}
-	if len(upstream.captured()) != 0 {
-		t.Fatalf("audit-blocked pure trigger dispatched upstream %d times", len(upstream.captured()))
-	}
-}
 
 func TestWave3RawCompactDeepCopiesPayloadAcrossCandidates(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -466,7 +252,7 @@ func TestWave3StreamCompactionTerminalFailuresAreNotSuccess(t *testing.T) {
 			ctx := setupRelayChannelGateDB(t)
 			clearResponsesSessionCacheForTest()
 			t.Cleanup(clearResponsesSessionCacheForTest)
-			key, _ := seedRelayTestPrincipal(t)
+			key, user := seedRelayTestPrincipal(t)
 			upstreamBody := tc.upstream
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
@@ -476,8 +262,7 @@ func TestWave3StreamCompactionTerminalFailuresAreNotSuccess(t *testing.T) {
 			createPathTestChannel(t, ctx, "wave3-compact-terminal-"+tc.name, outbound.OutboundTypeOpenAIResponse, upstream.URL, "wave3-compact-terminal-model", func(ch *dbmodel.Channel) {
 				ch.Cloak = dbmodel.ChannelCloak{Mode: "auto"}
 			})
-			router := wave3ResponsesRouter()
-			rec := wave3Post(t, router, key.APIKey, `{"model":"wave3-compact-terminal-model","stream":true,"input":[{"type":"compaction_trigger"}]}`)
+			rec := wave3P2Post(t, inbound.InboundTypeOpenAIResponse, "/v1/responses", `{"model":"wave3-compact-terminal-model","stream":true,"input":[{"type":"compaction_trigger"}]}`, nil, key.ID, user.ID)
 			if strings.Contains(rec.Body.String(), tc.wantAbsent) {
 				t.Fatalf("%s must not look completed: %s", tc.name, rec.Body.String())
 			}

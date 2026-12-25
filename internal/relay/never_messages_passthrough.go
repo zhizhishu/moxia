@@ -156,6 +156,9 @@ func stripNativeMessagesOwnership(req *model.InternalLLMRequest) {
 	if req == nil || len(req.AnthropicExtraTopLevel) == 0 {
 		return
 	}
+	// Candidate/racer templates can share the underlying map; never mutate a
+	// shallow copy in place. Build a private copy before deleting ownership keys.
+	req.AnthropicExtraTopLevel = cloneRawJSONMessageMap(req.AnthropicExtraTopLevel)
 	delete(req.AnthropicExtraTopLevel, "previous_response_id")
 	delete(req.AnthropicExtraTopLevel, "encrypted_content")
 }

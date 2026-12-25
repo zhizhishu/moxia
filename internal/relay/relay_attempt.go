@@ -155,6 +155,26 @@ func estInputTokensForBodyBytes(size int64) int64 {
 	return size / 4
 }
 
+// localUndispatchedClientError reports a deterministic local 4xx rejection that
+// happened before any bytes reached the upstream. Such a rejection is about the
+// request/configuration, never evidence against the selected key or channel
+// health, so callers must not charge key/channel health side effects.
+func localUndispatchedClientError(err error, statusCode int, upstreamResponded, dispatched bool) bool {
+	if err == nil || upstreamResponded || dispatched {
+		return false
+	}
+	if upstreamErrorOf(err) != nil {
+		return false
+	}
+	status := statusCode
+	if status == 0 {
+		if s, _, _, ok := relayErrorDetails(err); ok {
+			status = s
+		}
+	}
+	return status == http.StatusBadRequest
+}
+
 // attempt 统一管理一次通道尝试的完整生命周期
 func (ra *relayAttempt) attempt() attemptResult {
 	runtimeModel := ra.resolveRuntimeModel()
@@ -287,15 +307,20 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// 响应发客户端之前同步落表（原请求仍走下面的既有救援/安全出口，本调用不改终态）。
 	// 判定只认解析出来的 envelope 里精确的政策码，普通 4xx/5xx/客户端中断都不写。
 	notePolicyReplayDenial(ra.relayRequest, fwdErr, recordStatusCode, ra.channel.ID)
-	op.ChannelKeyRecordUse(ra.usedKey, recordStatusCode, usedAt, 0)
-	effects := localCircuitEffects(ra.channel, decision, recordStatusCode, fwdErr)
-	applyErrorDecisionEffects(effects, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey, ra.channel.DisableCircuitBreaker)
+	dispatched := ra.metrics != nil && !ra.metrics.attemptDispatchAt.IsZero()
+	localNoDispatch := localUndispatchedClientError(fwdErr, recordStatusCode, ra.upstreamResponded, dispatched)
+	if !localNoDispatch {
+		op.ChannelKeyRecordUse(ra.usedKey, recordStatusCode, usedAt, 0)
+		effects := localCircuitEffects(ra.channel, decision, recordStatusCode, fwdErr)
+		applyErrorDecisionEffects(effects, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey, ra.channel.DisableCircuitBreaker)
+	}
+	span.SetOutputIncompleteReason(ra.outputIncompleteReason)
 	ra.endAttemptSpan(span, dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr, attemptAuditSecrets(ra.channel, ra.usedKey.ChannelKey)...))
 
 	// Built-in channel-health counting keeps the existing status whitelist. Operator
 	// rules may explicitly upgrade a normally non-channel failure (for example a
 	// provider-specific 400) to record_failure; the unified judge owns that override.
-	breakerCounted := decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
+	breakerCounted := !localNoDispatch && decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
 	if breakerCounted && ra.channel.ResolveCircuitMode() != dbmodel.CircuitModeDirect {
 		recordProtection(ra.channel, ra.usedKey.ID, ra.apiKeyID, ra.clientSessionKey, runtimeModel,
 			ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), recordStatusCode, fwdErr, span.Duration())

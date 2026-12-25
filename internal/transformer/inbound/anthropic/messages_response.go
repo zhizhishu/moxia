@@ -265,17 +265,6 @@ func (i *MessagesInbound) finalizeMessageEvents(usage *model.Usage) ([][]byte, e
 	return events, nil
 }
 
-func joinSSEEvents(events [][]byte) []byte {
-	result := make([]byte, 0)
-	for idx, event := range events {
-		if idx > 0 {
-			result = append(result, '\n')
-		}
-		result = append(result, event...)
-	}
-	return result
-}
-
 func (i *MessagesInbound) convertUsage(usage *model.Usage) *Usage {
 	return convertAnthropicClientUsage(usage)
 }
@@ -361,9 +350,13 @@ func (i *MessagesInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 			result.Model = chunk.Model
 		}
 
-		// Capture usage from the last chunk that has it
+		// Keep the latest authoritative cumulative usage snapshot. A later
+		// usage-bearing chunk may omit fields that were already reported earlier
+		// (for example message_start carries input/cache, message_delta carries
+		// output); merging by presence keeps the newest counts without losing
+		// the earlier buckets or letting an explicit zero be overwritten.
 		if chunk.Usage != nil {
-			result.Usage = chunk.Usage
+			result.Usage = mergeInboundStreamUsage(result.Usage, chunk.Usage)
 		}
 		if chunk.AnthropicStopReasonPresent || chunk.AnthropicStopReason != nil {
 			result.AnthropicStopReasonPresent = chunk.AnthropicStopReasonPresent || result.AnthropicStopReasonPresent
@@ -495,51 +488,4 @@ func (i *MessagesInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 	i.streamChunks = nil
 
 	return result, nil
-}
-
-// streamTextBuffer returns the accumulation buffer for one index, creating it on
-// first use. Presence in the map is what marks "this index received a fragment",
-// which is how the aggregation keeps the nil-vs-empty distinction the previous
-// pointer-append form had.
-func streamTextBuffer(buffers map[int]*strings.Builder, index int) *strings.Builder {
-	if buffer, ok := buffers[index]; ok {
-		return buffer
-	}
-	buffer := &strings.Builder{}
-	buffers[index] = buffer
-	return buffer
-}
-
-// mergeToolCall merges a tool call delta into the existing tool calls slice
-func mergeToolCall(toolCalls []model.ToolCall, delta model.ToolCall) []model.ToolCall {
-	// Find existing tool call by index
-	for i, tc := range toolCalls {
-		if tc.Index == delta.Index {
-			// Merge the delta into existing tool call
-			if delta.ID != "" {
-				toolCalls[i].ID = delta.ID
-			}
-			if delta.Type != "" {
-				toolCalls[i].Type = delta.Type
-			}
-			if delta.Function.Name != "" && toolCalls[i].Function.Name == "" {
-				// Tool call name is atomic, never a streamed fragment. Take the
-				// first non-empty value; never concatenate (some upstream shapes
-				// repeat the full name on every chunk, which would duplicate it).
-				toolCalls[i].Function.Name = delta.Function.Name
-			}
-			if delta.Function.Arguments != "" {
-				toolCalls[i].Function.Arguments += delta.Function.Arguments
-			}
-			return toolCalls
-		}
-	}
-
-	// New tool call, add it
-	return append(toolCalls, delta)
-}
-
-// formatSSEEvent 格式化为完整的 SSE 事件格式
-func formatSSEEvent(eventType string, data []byte) []byte {
-	return []byte(fmt.Sprintf("event:%s\ndata:%s\n\n", eventType, string(data)))
 }
