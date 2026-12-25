@@ -487,7 +487,7 @@ func assertSensitiveHeadersStripped(t *testing.T, path string, h http.Header) {
 	}
 }
 
-func TestAllowedMultiValueClientHeadersKeepAllValuesAndOrder(t *testing.T) {
+func TestTransparentAllowedMultiValueClientHeadersKeepAllValuesAndOrder(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
