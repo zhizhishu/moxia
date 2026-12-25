@@ -174,10 +174,10 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 	if len(toolCalls) > 0 {
 		choice.FinishReason = lo.ToPtr("tool_calls")
 	} else if resp.Status != nil {
-		switch *resp.Status {
+		switch strings.ToLower(strings.TrimSpace(*resp.Status)) {
 		case "completed":
 			choice.FinishReason = lo.ToPtr("stop")
-		case "failed":
+		case "failed", "error", "cancelled":
 			choice.FinishReason = lo.ToPtr("error")
 		case "incomplete":
 			choice.FinishReason = lo.ToPtr("length")

@@ -91,6 +91,7 @@ type ResponsesUsage struct {
 
 type ResponsesError struct {
 	Code    ResponsesErrorCode `json:"code"`
+	Type    string             `json:"type,omitempty"`
 	Message string             `json:"message"`
 }
 

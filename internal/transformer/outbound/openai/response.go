@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/utils/xurl"
@@ -167,9 +168,60 @@ func (o *ResponseOutbound) TransformResponse(ctx context.Context, response *http
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal responses api response: %w", err)
 	}
+	if errResp := responsesResponseInternalError(&resp); errResp != nil {
+		return nil, errResp
+	}
+	if resp.Status == nil {
+		if len(resp.Output) == 0 {
+			return nil, fmt.Errorf("responses api response is incomplete: missing status and output")
+		}
+	} else {
+		switch strings.ToLower(strings.TrimSpace(*resp.Status)) {
+		case "completed", "incomplete":
+		default:
+			return nil, fmt.Errorf("responses api response is incomplete: status %q is not terminal", *resp.Status)
+		}
+	}
 
 	// Convert to internal response
 	result := convertToLLMResponseFromResponses(&resp, !o.skipResponseMetadata)
 	captureResponsesImageUsage(result.Usage, body, false)
 	return result, nil
+}
+
+// responsesResponseInternalError turns an error carried inside an HTTP 2xx
+// Responses JSON body into a real outbound error. Some compatible gateways
+// answer 200 with {"error":{...}} or a failed/cancelled status; treating that
+// as a normal response would make the inbound writer fabricate a completed
+// empty reply.
+func responsesResponseInternalError(resp *ResponsesResponse) *model.ResponseError {
+	if resp == nil {
+		return nil
+	}
+	status := ""
+	if resp.Status != nil {
+		status = strings.ToLower(strings.TrimSpace(*resp.Status))
+	}
+	failedStatus := status == "failed" || status == "error" || status == "cancelled"
+	if resp.Error == nil && !failedStatus {
+		return nil
+	}
+	detail := model.ErrorDetail{}
+	if resp.Error != nil {
+		detail.Code = strings.TrimSpace(string(resp.Error.Code))
+		detail.Type = strings.TrimSpace(resp.Error.Type)
+		detail.Message = strings.TrimSpace(resp.Error.Message)
+	}
+	if failedStatus {
+		if detail.Message == "" {
+			detail.Message = "responses api response status " + status
+		}
+		if detail.Type == "" {
+			detail.Type = "upstream_error"
+		}
+	}
+	if detail.Message == "" {
+		detail.Message = "responses api response contained an internal error"
+	}
+	return &model.ResponseError{Detail: detail}
 }
