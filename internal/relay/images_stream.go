@@ -141,6 +141,9 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		completedScanner  = newUsageScanner()
 		idScanner         = newResponsesIDScanner()
 		stopAfterBoundary bool
+		// responsesTerminalSeen 记 Responses/compact 流是否真的收到过终态事件；
+		// StopOnResponsesTerminal 开启时，只有开场 ID 后 EOF 不得按成功收尾。
+		responsesTerminalSeen bool
 		// failedTerminalPayload 记上游 response.failed 终态帧原文：流正常收尾后按失败记账。
 		failedTerminalPayload []byte
 		lastWriteAt           = time.Now()
@@ -163,6 +166,21 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 	// 帧边界照样收尾，但任何一帧在写出前都必须先过错误判定。两选项同开不再退回逐行 flush
 	// （旧退回会让 responses/compact 的错误帧原样下写、绕过 clientSafeUpstreamMessage）。
 	frameMode := options.RedactUpstreamErrorEvents
+
+	// requireResponsesTerminal rejects a Responses/compact stream that ended at
+	// EOF without any terminal event (e.g. only an opening response id). The
+	// caller must not treat that as success, save an owner, or commit turn-state.
+	requireResponsesTerminal := func() error {
+		if !options.StopOnResponsesTerminal || responsesTerminalSeen {
+			return nil
+		}
+		return &localRelayError{
+			status:   http.StatusBadGateway,
+			code:     upstreamStreamTruncatedCode,
+			strategy: "stream_missing_terminal;upstream_forwarded=true",
+			message:  upstreamStreamTruncatedMessage,
+		}
+	}
 
 	// emitLines 把一组已经决定要写的行写给下游，并做与逐行版完全一致的记账：
 	// 写失败 = 客户端已经断了（按「已提交」收口，不再换候选）；写过 data 承载行才算
@@ -323,6 +341,9 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 				if failedTerminalPayload != nil {
 					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), &upstreamStreamFailedTerminalError{payload: string(failedTerminalPayload)}
 				}
+				if err := requireResponsesTerminal(); err != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
+				}
 				return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 			}
 			if r.eof {
@@ -331,6 +352,9 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 				}
 				if failedTerminalPayload != nil {
 					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), &upstreamStreamFailedTerminalError{payload: string(failedTerminalPayload)}
+				}
+				if err := requireResponsesTerminal(); err != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
 				}
 				return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 			}
@@ -372,6 +396,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 					failedTerminalPayload = append([]byte(nil), payload...)
 				}
 				if options.StopOnResponsesTerminal && (payloadTerminal || eventTerminal) {
+					responsesTerminalSeen = true
 					stopAfterBoundary = true
 					terminalPayloadLine = payloadTerminal || eventTerminal
 				}

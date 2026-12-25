@@ -178,6 +178,11 @@ retryWithAdapter:
 			if chatAdapter != nil {
 				fallbackTried = true
 				outAdapter = chatAdapter
+				// The retry is handled by the Chat adapter; expose that as the attempt's
+				// active adapter so the terminal-observation guard evaluates the adapter
+				// that actually produced the response (the old Responses adapter never
+				// saw this wire, which skipped legitimate transcript recording).
+				ra.outAdapter = chatAdapter
 				ra.internalRequest = cloneInternalRequestForRetry(originalInternalRequest)
 				_ = response.Body.Close()
 				// Restore the original attempt's wire name, never map its RHS again.
@@ -201,24 +206,24 @@ retryWithAdapter:
 	// 处理响应
 	if forceNonStreamUpstream {
 		if err := ra.handleNonStreamResponseAsStream(ctx, response, outAdapter); err != nil {
-			return response.StatusCode, err
+			return response.StatusCode, ra.finishCommittedFailureMetricsOnly(err)
 		}
 		return response.StatusCode, nil
 	}
 	if (forceResponsesStreamUpstream || forceAnthropicStreamUpstream) && (originalStream == nil || !*originalStream) {
 		if err := ra.handleStreamResponseAsNonStream(ctx, response, outAdapter, 0); err != nil {
-			return response.StatusCode, err
+			return response.StatusCode, ra.finishCommittedFailureMetricsOnly(err)
 		}
 		return response.StatusCode, nil
 	}
 	if forceResponsesStreamUpstream || forceAnthropicStreamUpstream || (ra.internalRequest.Stream != nil && *ra.internalRequest.Stream) {
 		if err := ra.handleStreamResponse(ctx, response, outAdapter); err != nil {
-			return response.StatusCode, err
+			return response.StatusCode, ra.finishCommittedFailureMetricsOnly(err)
 		}
 		return response.StatusCode, nil
 	}
 	if err := ra.handleResponse(ctx, response, outAdapter); err != nil {
-		return response.StatusCode, err
+		return response.StatusCode, ra.finishCommittedFailureMetricsOnly(err)
 	}
 	return response.StatusCode, nil
 }

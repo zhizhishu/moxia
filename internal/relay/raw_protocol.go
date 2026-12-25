@@ -300,14 +300,7 @@ runIterator:
 			if fwdErr == nil {
 				metrics.ActualModel = item.ModelName
 				if usage != nil && !options.NonBilling {
-					if isDecisionsRawProtocol(options) {
-						// OpenAI Decisions API（gpt-6-luna）：输出免费，只按输入计费
-						// （官方价目 output $0）。价格本身不写死、仍走模型价目表——
-						// 这里只是把输出 token 清零，等效于输出单价为零时的结果。
-						usage.OutputTokens = 0
-						usage.CompletionTokens = 0
-					}
-					metrics.SetUsage(item.ModelName, *usage)
+					applyRawProtocolUsage(metrics, options, item.ModelName, usage)
 				}
 				if options.PerCallBilling && !options.NonBilling && !rawProtocolUsagePositive(usage) {
 					applyRawProtocolPerCallCost(metrics, item.ModelName)
@@ -345,7 +338,16 @@ runIterator:
 			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
 			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
 			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
-			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
+			// 可计费 raw 端点在已经交付内容并拿到权威 usage 后才失败时，仍按这份
+			// 权威用量结算渠道与用户；失败状态保持。compact 的 NonBilling 不结算。
+			failureCostDelta := 0.0
+			if written && usage != nil && !options.NonBilling && rawProtocolUsagePositive(usage) {
+				metrics.ActualModel = item.ModelName
+				applyRawProtocolUsage(metrics, options, item.ModelName, usage)
+				metrics.ResponseContent = buildRawProtocolResponseContent(options, stream, upstreamCT, usage)
+				failureCostDelta = metrics.Stats.InputCost + metrics.Stats.OutputCost
+			}
+			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, failureCostDelta)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr, attemptAuditSecrets(channel, usedKey.ChannelKey)...))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr) && !rawUnsupportedOnGeneric(options, channel.Type, statusCode)
 			if !channel.DisableCircuitBreaker && breakerCounted {

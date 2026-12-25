@@ -50,15 +50,20 @@ func (m *rawProtocolRelayMetrics) Save(ctx context.Context, success bool, err er
 		log.Warnf("failed to record user relay ip: %v", err)
 	}
 	op.APIKeyRecordUse(m.APIKeyID, m.RequestIP, m.StartTime.Unix())
+	// 成功照旧结算；已交付且拿到权威 usage 后才失败的 raw 请求（UsageSeen 由
+	// raw_protocol.go 在 committed failure 分支写入）也按实际用量结算，失败状态不变。
+	totalCost := globalStats.InputCost + globalStats.OutputCost
+	billableFailure := !success && m.UsageSeen && totalCost > 0
+	billable := success || billableFailure
 	quotaCost := 0.0
-	if success {
-		quotaCost = globalStats.InputCost + globalStats.OutputCost - m.PreCharged
+	if billable {
+		quotaCost = totalCost - m.PreCharged
 	}
 	if quotaCost < 0 {
 		quotaCost = 0
 	}
-	if !m.quota.finish(persistCtx, quotaCost, success) && success {
-		if charge := globalStats.InputCost + globalStats.OutputCost - m.PreCharged; charge > 0 {
+	if !m.quota.finish(persistCtx, quotaCost, success) && billable {
+		if charge := totalCost - m.PreCharged; charge > 0 {
 			if err := op.UserRecordUsage(m.UserID, charge, persistCtx); err != nil {
 				log.Warnf("failed to record user usage: %v", err)
 			}

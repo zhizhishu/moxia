@@ -123,7 +123,9 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 				*estimated = *usage
 			}
 			estimated.CompletionTokens = int64(est)
-			if estimated.PromptTokens == 0 && m.InternalRequest != nil {
+			// Only estimate the prompt when the upstream omitted it. An explicit
+			// prompt_tokens=0 (PromptTokensPresent) is authoritative and must stay 0.
+			if estimated.PromptTokens == 0 && !estimated.PromptTokensPresent && m.InternalRequest != nil {
 				estimated.PromptTokens = int64(estimatePromptTokens(m.InternalRequest, actualModel))
 			}
 			usage = estimated

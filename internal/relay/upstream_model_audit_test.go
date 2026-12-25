@@ -361,7 +361,7 @@ func TestGeminiUpstreamModelAuditKeepsMappedChatBodyContract(t *testing.T) {
 func TestGeminiStreamUpstreamModelAuditKeepsChatSseContract(t *testing.T) {
 	ra, rec := newGeminiChatAttempt(t, false)
 
-	sse := "data: " + `{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"hi"}]}}],"modelVersion":"gemini-2.5-pro"}` + "\n\n"
+	sse := "data: " + `{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}],"modelVersion":"gemini-2.5-pro"}` + "\n\n"
 	response := &http.Response{
 		Header: http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body:   io.NopCloser(strings.NewReader(sse)),
@@ -389,7 +389,7 @@ func TestGeminiStreamUpstreamModelAuditKeepsChatSseContract(t *testing.T) {
 func TestGeminiStreamUpstreamModelAuditKeepsMappedChatSseContract(t *testing.T) {
 	ra, rec := newGeminiChatAttempt(t, true)
 
-	sse := "data: " + `{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"hi"}]}}],"modelVersion":"gemini-2.5-pro"}` + "\n\n"
+	sse := "data: " + `{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}],"modelVersion":"gemini-2.5-pro"}` + "\n\n"
 	response := &http.Response{
 		Header: http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body:   io.NopCloser(strings.NewReader(sse)),

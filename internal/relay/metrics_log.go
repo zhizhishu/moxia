@@ -150,8 +150,16 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 	// 必须在 UsageSource 定下来之后做：它就是「这份用量是不是上游自报」的判据。
 	relayLog.Attempts = attemptsWithReasoningTokenProvenance(attempts, relayLog.UsageSource, m.InternalResponse)
 	if m.InternalResponse != nil && m.InternalResponse.Usage != nil {
-		relayLog.CacheWrite5mTokens = int(m.InternalResponse.Usage.CacheCreation5mInputTokens)
-		relayLog.CacheWrite1hTokens = int(m.InternalResponse.Usage.CacheCreation1hInputTokens)
+		usage := m.InternalResponse.Usage
+		cacheWrite5m, cacheWrite1h := usage.CacheCreation5mInputTokens, usage.CacheCreation1hInputTokens
+		// An authoritative explicit zero flat total supersedes any stale TTL
+		// breakdown carried from an earlier cumulative frame; keep the logged
+		// buckets consistent with the billed total.
+		if usage.CacheCreationInputTokensPresent && usage.CacheCreationInputTokens == 0 {
+			cacheWrite5m, cacheWrite1h = 0, 0
+		}
+		relayLog.CacheWrite5mTokens = int(cacheWrite5m)
+		relayLog.CacheWrite1hTokens = int(cacheWrite1h)
 	}
 
 	// 请求内容。marshal、ParamOverride 合并、剥二进制都在副本上完成，正文按原样落库
