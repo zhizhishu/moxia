@@ -57,10 +57,10 @@ func TestScopedDebugCaptureRequiresPositiveExplicitID(t *testing.T) {
 	}
 
 	inbound := http.Header{
-		"Authorization":    {"Bearer scoped-inbound-secret-123"},
-		"Cookie":           {"session=scoped-cookie-secret"},
+		"Authorization":     {"Bearer scoped-inbound-secret-123"},
+		"Cookie":            {"session=scoped-cookie-secret"},
 		"Anthropic-Version": {"2023-06-01"},
-		"X-Unknown":        {"user-private-value"},
+		"X-Unknown":         {"user-private-value"},
 	}
 	enabled := NewRelayMetrics(42, 1, "", "m", nil)
 	enabled.enableDebugCapture(inbound)
@@ -137,19 +137,19 @@ func TestScopedDebugCaptureProjectsSafeProtocolAndTiming(t *testing.T) {
 	)
 
 	inbound := http.Header{
-		"Authorization":     {inboundAuth},
-		"aUtHoRiZaTiOn":     {"Bearer " + inboundToken},
-		"Cookie":            {inboundCookie},
-		"x-api-key":         {inboundAlias},
-		"X-Goog-Api-Key":    {googleAlias},
-		"MJ-API-SECRET":     {mjAlias},
-		"X-Auth-Token":      {inboundAlias},
-		"Anthropic-Version": {"2023-06-01"},
-		"User-Agent":        {"debug-test-client/1.0"},
-		"Anthropic-Beta":    {"beta-normal", "echo " + inboundAlias},
-		"X-Long":            {strings.Repeat("x", 4096)},
+		"Authorization":       {inboundAuth},
+		"aUtHoRiZaTiOn":       {"Bearer " + inboundToken},
+		"Cookie":              {inboundCookie},
+		"x-api-key":           {inboundAlias},
+		"X-Goog-Api-Key":      {googleAlias},
+		"MJ-API-SECRET":       {mjAlias},
+		"X-Auth-Token":        {inboundAlias},
+		"Anthropic-Version":   {"2023-06-01"},
+		"User-Agent":          {"debug-test-client/1.0"},
+		"Anthropic-Beta":      {"beta-normal", "echo " + inboundAlias},
+		"X-Long":              {strings.Repeat("x", 4096)},
 		"X-Stainless-Timeout": {strings.Repeat("z", 4096)},
-		"X-Unknown":         {"private " + inboundAlias},
+		"X-Unknown":           {"private " + inboundAlias},
 	}
 	inboundBefore := inbound.Clone()
 
@@ -176,27 +176,27 @@ func TestScopedDebugCaptureProjectsSafeProtocolAndTiming(t *testing.T) {
 		Method: http.MethodPost,
 		URL:    reqURL,
 		Header: http.Header{
-			"Authorization":     {"Bearer " + channelKey},
-			"x-api-key":         {"dup-channel-1", "dup-channel-2"},
-			"Content-Type":      {"application/json"},
-			"User-Agent":        {"codex_cli_rs/0.42.0"},
-			"Anthropic-Beta":    {"normal-beta", "echo " + inboundAlias},
-			"X-Custom":          {"echo " + channelKey},
-			"X-Long":            {strings.Repeat("y", 4096)},
+			"Authorization":      {"Bearer " + channelKey},
+			"x-api-key":          {"dup-channel-1", "dup-channel-2"},
+			"Content-Type":       {"application/json"},
+			"User-Agent":         {"codex_cli_rs/0.42.0"},
+			"Anthropic-Beta":     {"normal-beta", "echo " + inboundAlias},
+			"X-Custom":           {"echo " + channelKey},
+			"X-Long":             {strings.Repeat("y", 4096)},
 			"X-Unknown-Protocol": {"private " + inboundCookie},
 		},
 	}
 	resp := &http.Response{
 		StatusCode: http.StatusServiceUnavailable,
 		Header: http.Header{
-			"Content-Type":    {"application/json"},
-			"Cache-Control":   {"max-age=0", "echo " + issuedCookieVal},
-			"Set-Cookie":      {issuedCookie + "; Path=/; HttpOnly"},
-			"X-Cookie-Echo":   {"prefix " + issuedCookieVal},
-			"X-Issued-Token":  {issuedToken},
-			"Anthropic-Beta":  {"ok", "echo " + channelKey},
-			"Date":            {"Wed, 21 Oct 2015 07:28:00 GMT"},
-			"X-Unknown-Resp":  {"private " + inboundAlias},
+			"Content-Type":   {"application/json"},
+			"Cache-Control":  {"max-age=0", "echo " + issuedCookieVal},
+			"Set-Cookie":     {issuedCookie + "; Path=/; HttpOnly"},
+			"X-Cookie-Echo":  {"prefix " + issuedCookieVal},
+			"X-Issued-Token": {issuedToken},
+			"Anthropic-Beta": {"ok", "echo " + channelKey},
+			"Date":           {"Wed, 21 Oct 2015 07:28:00 GMT"},
+			"X-Unknown-Resp": {"private " + inboundAlias},
 		},
 	}
 	reqBefore := req.Header.Clone()
