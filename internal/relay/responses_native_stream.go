@@ -347,6 +347,12 @@ func nativeResponsesEventKey(data string) string {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(data)), &probe); err != nil || probe.Type == "" {
 		return ""
 	}
+	// Delta events repeat the same type/item/index key for every token; keeping
+	// them out of the duplicate filter prevents a fallback after native mode is
+	// disabled from dropping later deltas that share an earlier delta's key.
+	if strings.HasSuffix(probe.Type, ".delta") {
+		return ""
+	}
 	itemID := probe.ItemID
 	if itemID == "" && probe.Item != nil {
 		itemID = probe.Item.ID

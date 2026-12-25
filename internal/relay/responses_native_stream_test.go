@@ -265,3 +265,37 @@ func TestNativeResponsesSSEKeepsErrorAndTruncationProtection(t *testing.T) {
 		}
 	})
 }
+
+func TestNativeResponsesSSEFallbackAfterDeltaKeepsLaterDeltas(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayErrorDB(t)
+
+	upstreamBody := sseDataLines(
+		`{"type":"response.created","sequence_number":0,"response":{"id":"resp_fb","object":"response","created_at":123,"model":"native-fb","status":"in_progress","output":[]}}`,
+		`{"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"id":"msg_fb","type":"message","role":"assistant","status":"in_progress","content":[]}}`,
+		`{"type":"response.content_part.added","sequence_number":2,"item_id":"msg_fb","output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}`,
+		`{"type":"response.output_text.delta","sequence_number":3,"item_id":"msg_fb","output_index":0,"content_index":0,"delta":"A"}`,
+		`{"type":"response.queued","sequence_number":4}`,
+		`{"type":"response.output_text.delta","sequence_number":5,"item_id":"msg_fb","output_index":0,"content_index":0,"delta":"B"}`,
+		`{"type":"response.output_text.done","sequence_number":6,"item_id":"msg_fb","output_index":0,"content_index":0,"text":"AB"}`,
+		`{"type":"response.content_part.done","sequence_number":7,"item_id":"msg_fb","output_index":0,"content_index":0,"part":{"type":"output_text","text":"AB","annotations":[]}}`,
+		`{"type":"response.output_item.done","sequence_number":8,"output_index":0,"item":{"id":"msg_fb","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"AB","annotations":[]}]}}`,
+		`{"type":"response.completed","sequence_number":9,"response":{"id":"resp_fb","object":"response","created_at":123,"model":"native-fb","status":"completed","output":[{"id":"msg_fb","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"AB","annotations":[]}]}],"usage":{"input_tokens":2,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":3}}}`,
+	)
+	body := runNativeResponsesSSE(t, ctx, "native-fb", "native-fb", nil, upstreamBody)
+	events := parseNativeSSE(t, body)
+	var deltas []string
+	for _, ev := range events {
+		payload := decodeNativeEvent(t, ev.data)
+		if payload["type"] == "response.output_text.delta" {
+			delta, _ := payload["delta"].(string)
+			deltas = append(deltas, delta)
+		}
+	}
+	if strings.Join(deltas, "") != "AB" {
+		t.Fatalf("fallback after native delta lost tokens: deltas=%v body=%s", deltas, body)
+	}
+	if strings.Count(body, `"type":"response.completed"`) != 1 {
+		t.Fatalf("fallback duplicated terminal event: %s", body)
+	}
+}
