@@ -242,12 +242,12 @@ func TestScopedDebugCaptureTightensProtocolHeaderShapes(t *testing.T) {
 
 func TestScopedDebugCaptureCollapsesCaseDuplicateHeaderKeys(t *testing.T) {
 	inbound := http.Header{
-		"Anthropic-Version":   {"2023-06-01"},
-		"anthropic-version":   {"2023-06-01"},
-		"X-Dup":               {"alpha"},
-		"x-dup":               {"beta"},
-		"Authorization":       {"Bearer inbound-secret-one"},
-		"aUtHoRiZaTiOn":       {"Bearer inbound-secret-two"},
+		"Anthropic-Version": {"2023-06-01"},
+		"anthropic-version": {"2023-06-01"},
+		"X-Dup":             {"alpha"},
+		"x-dup":             {"beta"},
+		"Authorization":     {"Bearer inbound-secret-one"},
+		"aUtHoRiZaTiOn":     {"Bearer inbound-secret-two"},
 	}
 	projected := scopedHeaderProjection(inbound, nil, true)
 	seen := map[string]int{}
