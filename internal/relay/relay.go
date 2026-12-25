@@ -46,15 +46,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		response.Body = io.NopCloser(br)
 	}
 
-	// Codex Responses passthrough forwards compressed bytes verbatim and decodes a copy for parsing.
-	ra.clearEncodedResponsesPassthrough()
-	encodedPassthrough, encErr := ra.attachEncodedResponsesStream(response, outAdapter)
-	if encErr != nil {
-		return fmt.Errorf("failed to decode upstream response encoding: %w", encErr)
-	}
-	if encodedPassthrough != nil {
-		defer ra.finishEncodedResponsesStream(encodedPassthrough)
-	} else if err := unwrapResponseEncoding(response); err != nil {
+	if err := unwrapResponseEncoding(response); err != nil {
 		return fmt.Errorf("failed to unwrap upstream response encoding: %w", err)
 	}
 	// 设置 SSE 响应头：必须走共享出口，第一次写（含心跳注释）之前就把 request-id 两个头
@@ -113,7 +105,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 	var keepaliveC <-chan time.Time
 	var keepaliveTicker *time.Ticker
 	keepaliveInterval := currentStreamKeepaliveInterval()
-	if keepaliveInterval > 0 && encodedPassthrough == nil {
+	if keepaliveInterval > 0 {
 		keepaliveTicker = time.NewTicker(keepaliveInterval)
 		keepaliveC = keepaliveTicker.C
 		defer keepaliveTicker.Stop()
@@ -246,9 +238,6 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		if len(data) == 0 {
 			return nil
 		}
-		if encodedPassthrough != nil {
-			return encodedPassthrough.bufferDecoded(data)
-		}
 		if _, err := ra.c.Writer.Write(data); err != nil {
 			log.Infof("client disconnected during stream write: %v", err)
 			return fmt.Errorf("client disconnected during stream write: %w", err)
@@ -297,15 +286,12 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 	prelude := newStreamPreludeBuffer(maxPendingPreludeBytes, func() { _ = response.Body.Close() }, nativeState)
 	commitPendingPrelude := func() error {
 		if ra.wroteMeaningfulDownstream {
-			return flushEncodedArmed(encodedPassthrough)
+			return nil
 		}
 		if err := ra.requestState.commitBusiness(); err != nil {
 			return err
 		}
-		pending, err := commitStreamPrelude(encodedPassthrough, prelude)
-		if err != nil {
-			return err
-		}
+		pending := prelude.commit()
 		if len(pending) > 0 {
 			if err := writeStreamData(pending); err != nil {
 				return err
@@ -559,7 +545,6 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 					ra.rememberRejectedResponsesEncryptedContent()
 					log.Warnf("upstream rejected encrypted reasoning content mid-stream on channel %s (already forwarded=%v)", ra.channel.Name, ra.wroteMeaningfulDownstream)
 				}
-				encodedPassthrough.failBeforeRaw(ra.c, ra.requestModel)
 				return &localRelayError{
 					status:   http.StatusBadGateway,
 					code:     "moxia_upstream_stream_error",
@@ -675,7 +660,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			}
 			if streamTerminalSeen() {
 				if nativeState != nil && nativeState.terminalSeen {
-					if streamDoneSeen && encodedPassthrough == nil {
+					if streamDoneSeen {
 						return nil
 					}
 					nativeDone.arm(nativeResponsesDoneGracePeriod)

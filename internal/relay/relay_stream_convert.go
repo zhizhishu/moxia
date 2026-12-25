@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -395,6 +396,7 @@ readLoop:
 		}
 		ra.c.Writer.Flush()
 	} else {
+		ra.c.Header("Content-Length", strconv.Itoa(len(inResponse)))
 		ra.c.Data(http.StatusOK, "application/json", inResponse)
 	}
 	return nil

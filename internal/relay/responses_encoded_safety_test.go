@@ -1,9 +1,6 @@
 package relay
 
 import (
-	"bytes"
-	"compress/gzip"
-	"io"
 	"strings"
 	"testing"
 
@@ -33,7 +30,10 @@ func TestResponsesEncodedSSEUpstreamErrorUsesUnifiedProjection(t *testing.T) {
 				`{"type":"response.failed","response":{"id":"resp_enc_err","status":"failed","error":{"code":"server_error","message":"SECRET-UPSTREAM-DETAIL"}}}`,
 			)
 			rec, _, _ := runEncodedResponsesSSE(t, ctx, encoding, upstreamBody)
-			decoded := decodeResponsesTestBody(t, encoding, rec.Body.Bytes())
+			if got := rec.Header().Get("Content-Encoding"); got != "" {
+				t.Fatalf("downstream Content-Encoding = %q, want absent", got)
+			}
+			decoded := rec.Body.String()
 			if strings.Contains(decoded, "SECRET-UPSTREAM-DETAIL") {
 				t.Fatalf("encoded stream leaked raw upstream error: %s", decoded)
 			}
@@ -79,24 +79,43 @@ func TestResponsesEncodedSSELargeMidStreamErrorAbortsWithoutLeak(t *testing.T) {
 		`{"type":"response.failed","response":{"id":"resp_enc_big_err","status":"failed","error":{"code":"server_error","message":"SECRET-UPSTREAM-DETAIL"}}}`,
 	)
 	rec, _, _ := runEncodedResponsesSSE(t, ctx, "gzip", upstreamBody)
-	raw := rec.Body.Bytes()
-	if len(raw) == 0 {
-		t.Fatal("expected safe raw prefix to have been flushed before the mid-stream error")
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("downstream Content-Encoding = %q, want absent", got)
 	}
-	if bytes.Contains(raw, []byte("SECRET-UPSTREAM-DETAIL")) {
+	body := rec.Body.String()
+	if strings.Contains(body, "SECRET-UPSTREAM-DETAIL") {
 		t.Fatal("raw upstream error detail leaked into downstream bytes")
 	}
-	zr, err := gzip.NewReader(bytes.NewReader(raw))
-	if err == nil {
-		decoded, readErr := io.ReadAll(zr)
-		_ = zr.Close()
-		if readErr == nil {
-			if strings.Contains(string(decoded), "SECRET-UPSTREAM-DETAIL") || strings.Contains(string(decoded), `"type":"response.completed"`) {
-				t.Fatalf("mid-stream abort must not look complete or leak: %s", decoded)
-			}
-		} else if strings.Contains(string(decoded), "SECRET-UPSTREAM-DETAIL") {
-			t.Fatalf("mid-stream abort leaked partial error: %s", decoded)
-		}
+	if strings.Contains(body, `"type":"response.completed"`) {
+		t.Fatalf("mid-stream failure must not look complete: %s", body)
+	}
+	if strings.Count(body, `"type":"response.failed"`) != 1 {
+		t.Fatalf("expected one unified failure frame: %s", body)
+	}
+}
+
+func TestResponsesCompressedSSELateProjectionCompletesStream(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayErrorDB(t)
+	large := encodedLargeDeltaText(64 * 1024)
+	upstreamBody := sseDataLines(
+		`{"type":"response.created","sequence_number":0,"response":{"id":"resp_late_proj","object":"response","created_at":123,"model":"enc-model","status":"in_progress","output":[]}}`,
+		`{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_late_proj","output_index":0,"content_index":0,"delta":"`+large+`"}`,
+		`{"type":"response.completed","sequence_number":2,"response":{"id":"resp_late_proj","object":"response","created_at":123,"model":"enc-model","status":"completed","output":[{"id":"msg_late_proj","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"`+large+`","annotations":[]}]}],"usage":{"input_tokens":2,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":3},"service_tier":"priority","system_fingerprint":"fp_up"}}`,
+	)
+	rec, _, _ := runEncodedResponsesSSE(t, ctx, "gzip", upstreamBody)
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("downstream Content-Encoding = %q, want absent", got)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"type":"response.completed"`) {
+		t.Fatalf("late projection truncated a valid stream: %s", body)
+	}
+	if strings.Contains(body, "moxia_upstream_stream_truncated") || strings.Contains(body, "response.failed") {
+		t.Fatalf("late projection must not fail a valid stream: %s", body)
+	}
+	if strings.Contains(body, "service_tier") || strings.Contains(body, "system_fingerprint") {
+		t.Fatalf("late projection kept cleared identity fields: %s", body)
 	}
 }
 
@@ -112,19 +131,15 @@ func TestResponsesEncodedSSEBrDeflateMidStreamTruncationAbortsSafely(t *testing.
 				`{"type":"response.output_text.delta","sequence_number":2,"item_id":"msg_enc_trunc","output_index":0,"content_index":0,"delta":"`+large+`"}`,
 			)
 			rec, _, _ := runEncodedResponsesSSE(t, ctx, encoding, upstreamBody)
-			raw := rec.Body.Bytes()
-			if len(raw) == 0 {
-				t.Fatal("expected raw prefix to have been flushed before truncation")
+			if got := rec.Header().Get("Content-Encoding"); got != "" {
+				t.Fatalf("downstream Content-Encoding = %q, want absent", got)
 			}
-			r, err := newEncodedResponseDecoder(bytes.NewReader(raw), encoding)
-			if err == nil {
-				decoded, readErr := io.ReadAll(r)
-				_ = r.Close()
-				if readErr == nil {
-					if strings.Contains(string(decoded), `"type":"response.completed"`) || strings.Contains(string(decoded), `"type":"response.failed"`) {
-						t.Fatalf("truncated br/deflate stream must not fake a terminal: %s", decoded)
-					}
-				}
+			body := rec.Body.String()
+			if !strings.Contains(body, "response.failed") || !strings.Contains(body, "moxia_upstream_stream_truncated") {
+				t.Fatalf("truncated stream must emit protected failure frame: %s", body)
+			}
+			if strings.Contains(body, `"type":"response.completed"`) {
+				t.Fatalf("truncated stream must not fake a terminal: %s", body)
 			}
 		})
 	}

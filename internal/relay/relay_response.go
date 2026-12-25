@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -170,30 +171,12 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 	if responseIsEventStream(response) {
 		return ra.handleStreamResponseAsNonStream(ctx, response, outAdapter, 0)
 	}
-	// Codex Responses JSON passthrough keeps compressed bytes verbatim while a decoded
-	// copy feeds the outbound parser for usage/identity observation.
-	ra.clearEncodedResponsesPassthrough()
-	var encodedPassthrough *encodedResponsesPassthrough
-	if strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "json") {
-		p, err := ra.newEncodedResponsesPassthrough(response, outAdapter)
-		if err != nil {
-			return fmt.Errorf("failed to decode upstream response encoding: %w", err)
-		}
-		if p != nil {
-			encodedPassthrough = p
-			ra.c.Header("Content-Encoding", p.headerValue)
-			ra.setEncodedResponsesPassthrough(p)
-			defer ra.finishEncodedResponsesStream(p)
-		}
-	}
 	// Decompress any upstream Content-Encoding before the outbound parses the body. The
 	// claude/anthropic outbound advertises gzip,deflate,br,zstd and the shared transport has
 	// DisableCompression=true, so Go does not auto-decompress here (unlike the streaming path,
 	// which already calls unwrapResponseEncoding). No-ops on identity/absent/unknown encoding.
-	if encodedPassthrough == nil {
-		if err := unwrapResponseEncoding(response); err != nil {
-			return fmt.Errorf("failed to unwrap upstream response encoding: %w", err)
-		}
+	if err := unwrapResponseEncoding(response); err != nil {
+		return fmt.Errorf("failed to unwrap upstream response encoding: %w", err)
 	}
 	// SSE self-heal fallback: a few upstreams omit (or mislabel) the Content-Type
 	// header while still sending SSE; line-level framing detection on the peeked
@@ -207,11 +190,6 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 		return identifyErr
 	}
 	if isSSE {
-		if encodedPassthrough != nil {
-			response.Header.Del("Content-Encoding")
-			ra.c.Writer.Header().Del("Content-Encoding")
-			ra.clearEncodedResponsesPassthrough()
-		}
 		response.Header.Set("Content-Type", "text/event-stream")
 		return ra.handleStreamResponseAsNonStream(ctx, response, outAdapter, identifyElapsed)
 	}
@@ -242,33 +220,7 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 		inResponse = restored
 	}
 
-	if encodedPassthrough != nil {
-		if encodedJSONProjectionNoop(internalResponse, clientResponse) {
-			contentType := strings.TrimSpace(response.Header.Get("Content-Type"))
-			if contentType == "" {
-				contentType = "application/json"
-			}
-			ra.c.Header("Content-Type", safeDownstreamContentType(contentType))
-			if err := encodedPassthrough.flushBuffered(); err != nil {
-				return err
-			}
-			return nil
-		}
-		encodedPassthrough.stopRaw()
-		ra.c.Writer.Header().Del("Content-Encoding")
-		ra.clearEncodedResponsesPassthrough()
-	}
+	ra.c.Header("Content-Length", strconv.Itoa(len(inResponse)))
 	ra.c.Data(http.StatusOK, "application/json", inResponse)
 	return nil
-}
-
-// encodedJSONProjectionNoop reports whether raw upstream JSON already equals
-// the client projection; otherwise the decoded/projected body is emitted.
-func encodedJSONProjectionNoop(upstream, projected *model.InternalLLMResponse) bool {
-	if upstream == nil || projected == nil {
-		return false
-	}
-	return upstream.ID == projected.ID && upstream.Created == projected.Created &&
-		upstream.Model == projected.Model && upstream.ServiceTier == projected.ServiceTier &&
-		upstream.SystemFingerprint == projected.SystemFingerprint
 }

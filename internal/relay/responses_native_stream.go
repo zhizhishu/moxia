@@ -432,11 +432,6 @@ func (ra *relayAttempt) resolveNativeResponsesEvent(state *nativeResponsesStream
 		}
 		if ok {
 			nativeChunk, nativeKey = decision.raw, decision.key
-			if decision.changed && ra != nil {
-				if p := encodedResponsesPassthroughFromGin(ra.c); p != nil {
-					p.markProjectionNeeded()
-				}
-			}
 			if decision.terminal {
 				state.terminalSeen = true
 			}

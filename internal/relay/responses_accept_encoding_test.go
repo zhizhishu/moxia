@@ -5,9 +5,11 @@ import (
 	"compress/flate"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -54,20 +56,6 @@ func encodeResponsesTestBody(t *testing.T, encoding string, body []byte) []byte 
 	return buf.Bytes()
 }
 
-func decodeResponsesTestBody(t *testing.T, encoding string, body []byte) string {
-	t.Helper()
-	r, err := newEncodedResponseDecoder(bytes.NewReader(body), encoding)
-	if err != nil {
-		t.Fatalf("decode %s body: %v", encoding, err)
-	}
-	defer r.Close()
-	decoded, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("read decoded %s body: %v", encoding, err)
-	}
-	return string(decoded)
-}
-
 func nativeResponsesCompletedSSE(text string) string {
 	return sseDataLines(
 		`{"type":"response.created","sequence_number":0,"response":{"id":"resp_enc","object":"response","created_at":123,"model":"enc-model","status":"in_progress","output":[]}}`,
@@ -89,6 +77,7 @@ func runEncodedResponsesSSE(t *testing.T, ctx context.Context, encoding, upstrea
 		upstreamAE = r.Header.Get("Accept-Encoding")
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Content-Encoding", encoding)
+		w.Header().Set("Content-Length", strconv.Itoa(len(compressed)))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(compressed)
 	}))
@@ -172,7 +161,7 @@ func TestResponsesPassthroughForwardsClientAcceptEncoding(t *testing.T) {
 	}
 }
 
-func TestResponsesEncodedSSEPreservesUpstreamBytesAndParsesUsage(t *testing.T) {
+func TestResponsesCompressedSSEDecodesEventsUsageAndHeaders(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, encoding := range []string{"gzip", "deflate", "br", "zstd"} {
 		t.Run(encoding, func(t *testing.T) {
@@ -182,15 +171,34 @@ func TestResponsesEncodedSSEPreservesUpstreamBytesAndParsesUsage(t *testing.T) {
 			if upstreamAE != encodedResponsesClientAE {
 				t.Fatalf("upstream Accept-Encoding = %q, want %q", upstreamAE, encodedResponsesClientAE)
 			}
-			if got := rec.Header().Get("Content-Encoding"); got != encoding {
-				t.Fatalf("downstream Content-Encoding = %q, want %q", got, encoding)
+			if got := rec.Header().Get("Content-Encoding"); got != "" {
+				t.Fatalf("downstream Content-Encoding = %q, want absent", got)
 			}
-			if !bytes.Equal(rec.Body.Bytes(), compressed) {
-				t.Fatalf("downstream body bytes drifted from upstream compressed bytes: got %d bytes want %d", rec.Body.Len(), len(compressed))
+			body := rec.Body.String()
+			if bytes.Equal(rec.Body.Bytes(), compressed) {
+				t.Fatal("downstream body must be decoded, not raw upstream compressed bytes")
 			}
-			decoded := decodeResponsesTestBody(t, encoding, rec.Body.Bytes())
-			if !strings.Contains(decoded, `"type":"response.completed"`) || !strings.Contains(decoded, `"text":"Hello"`) {
-				t.Fatalf("decoded downstream stream lost terminal/content: %s", decoded)
+			events := parseNativeSSE(t, body)
+			var deltas []string
+			completed := 0
+			for _, ev := range events {
+				payload := decodeNativeEvent(t, ev.data)
+				switch payload["type"] {
+				case "response.output_text.delta":
+					deltas = append(deltas, payload["delta"].(string))
+				case "response.completed":
+					completed++
+					usage := payload["response"].(map[string]any)["usage"].(map[string]any)
+					if usage["total_tokens"] != float64(3) {
+						t.Fatalf("completed usage lost: %#v", usage)
+					}
+				}
+			}
+			if strings.Join(deltas, "") != "Hello" {
+				t.Fatalf("decoded deltas = %v, want Hello; body=%s", deltas, body)
+			}
+			if completed != 1 {
+				t.Fatalf("completed event count=%d want 1; body=%s", completed, body)
 			}
 			logs, err := op.RelayLogList(context.Background(), nil, nil, 1, 10, nil)
 			if err != nil {
@@ -210,7 +218,7 @@ func TestResponsesEncodedSSEPreservesUpstreamBytesAndParsesUsage(t *testing.T) {
 	}
 }
 
-func TestResponsesEncodedSSETruncationStillFailsInBand(t *testing.T) {
+func TestResponsesCompressedSSETruncationStillFailsInBand(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
 	upstreamBody := sseDataLines(
@@ -218,7 +226,10 @@ func TestResponsesEncodedSSETruncationStillFailsInBand(t *testing.T) {
 		`{"type":"response.output_text.delta","sequence_number":1,"delta":"partial"}`,
 	)
 	rec, _, _ := runEncodedResponsesSSE(t, ctx, "gzip", upstreamBody)
-	decoded := decodeResponsesTestBody(t, "gzip", rec.Body.Bytes())
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("downstream Content-Encoding = %q, want absent", got)
+	}
+	decoded := rec.Body.String()
 	if !strings.Contains(decoded, "moxia_upstream_stream_truncated") || !strings.Contains(decoded, "response.failed") {
 		t.Fatalf("truncated encoded stream must still emit failure frame: %s", decoded)
 	}
@@ -227,7 +238,7 @@ func TestResponsesEncodedSSETruncationStillFailsInBand(t *testing.T) {
 	}
 }
 
-func TestResponsesEncodedJSONPreservesUpstreamBytesAndParsesUsage(t *testing.T) {
+func TestResponsesCompressedJSONDecodesProjectionUsageAndHeaders(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
 	jsonBody := `{"id":"resp_json_enc","object":"response","created_at":123,"model":"enc-model","status":"completed","output":[{"id":"msg_json_enc","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}`
@@ -272,11 +283,21 @@ func TestResponsesEncodedJSONPreservesUpstreamBytesAndParsesUsage(t *testing.T) 
 	if upstreamAE != encodedResponsesClientAE {
 		t.Fatalf("upstream Accept-Encoding = %q, want %q", upstreamAE, encodedResponsesClientAE)
 	}
-	if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
-		t.Fatalf("downstream Content-Encoding = %q, want gzip", got)
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("downstream Content-Encoding = %q, want absent", got)
 	}
-	if !bytes.Equal(rec.Body.Bytes(), compressed) {
-		t.Fatalf("downstream JSON bytes drifted from upstream compressed bytes: got %d bytes want %d", rec.Body.Len(), len(compressed))
+	if got := rec.Header().Get("Content-Length"); got != "" && got != strconv.Itoa(rec.Body.Len()) {
+		t.Fatalf("downstream Content-Length = %q, body len=%d", got, rec.Body.Len())
+	}
+	if bytes.Equal(rec.Body.Bytes(), compressed) {
+		t.Fatal("downstream JSON must be decoded, not raw upstream compressed bytes")
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("downstream JSON not decodable: %v body=%s", err, rec.Body.String())
+	}
+	if decoded["id"] != "resp_json_enc" || decoded["status"] != "completed" || !strings.Contains(rec.Body.String(), `"OK"`) {
+		t.Fatalf("decoded JSON content drifted: %s", rec.Body.String())
 	}
 	logs, err := op.RelayLogList(context.Background(), nil, nil, 1, 10, nil)
 	if err != nil || len(logs) == 0 {
