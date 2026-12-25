@@ -330,7 +330,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 	// nothing until the final message: the delta passes through, the chunk counts as
 	// real stream progress, and hasReasoningStream stops the terminal snapshot from
 	// double-counting the same reasoning.
-	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.reasoning.delta":
 		if streamEvent.Delta != "" {
 			o.hasReasoningStream = true
 		}
