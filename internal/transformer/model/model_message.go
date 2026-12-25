@@ -125,6 +125,14 @@ type ResponsesWebSearchEvent struct {
 	ItemRaw     json.RawMessage `json:"-"` // raw web_search_call JSON for added/done
 }
 
+// ResponsesCompactionEvent carries an opaque Responses compaction output item
+// (V2 remote compaction) across the internal model without translating it.
+type ResponsesCompactionEvent struct {
+	Type        string          `json:"-"` // output_item.added/done
+	OutputIndex int             `json:"-"`
+	ItemRaw     json.RawMessage `json:"-"` // raw compaction item JSON
+}
+
 // Message represents a message in the conversation.
 type Message struct {
 	// Native result items include incomplete calls without a base64 result.
@@ -205,6 +213,12 @@ type Message struct {
 
 	// ResponsesWebSearchEvents carries the streaming lifecycle for those items.
 	ResponsesWebSearchEvents []ResponsesWebSearchEvent `json:"-"`
+
+	// ResponsesCompactionItems preserves opaque V2 compaction output items.
+	ResponsesCompactionItems []json.RawMessage `json:"-"`
+
+	// ResponsesCompactionEvents carries their streaming lifecycle.
+	ResponsesCompactionEvents []ResponsesCompactionEvent `json:"-"`
 
 	// CacheControl is used for provider-specific cache control (e.g., Anthropic).
 	// This field is not serialized in JSON.

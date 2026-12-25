@@ -49,6 +49,10 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 		return chunk, nil
 	}
 
+	if chunk, handled := handleCompactionStreamEvent(o, &streamEvent, resp); handled {
+		return chunk, nil
+	}
+
 	if chunk, handled := handleWebSearchStreamEvent(o, &streamEvent, resp); handled {
 		return chunk, nil
 	}

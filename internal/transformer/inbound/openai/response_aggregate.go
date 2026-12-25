@@ -138,6 +138,7 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 				msg := existingChoice.Message
 				msg.ResponsesAnnotations = append(msg.ResponsesAnnotations, delta.ResponsesAnnotations...)
 				msg.ResponsesWebSearchItems = append(msg.ResponsesWebSearchItems, delta.ResponsesWebSearchItems...)
+				msg.ResponsesCompactionItems = append(msg.ResponsesCompactionItems, delta.ResponsesCompactionItems...)
 
 				// Set role if present
 				if delta.Role != "" {

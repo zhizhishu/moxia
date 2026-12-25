@@ -195,6 +195,12 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 			}
 		}
 
+		for _, raw := range message.ResponsesCompactionItems {
+			if item, _, ok := rawToCompactionItem(raw); ok {
+				result.Output = append(result.Output, item)
+			}
+		}
+
 		// Set status based on finish reason
 		if choice.FinishReason != nil {
 			switch *choice.FinishReason {

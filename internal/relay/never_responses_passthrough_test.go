@@ -142,6 +142,9 @@ func TestNeverResponsesPassthroughPreservesOfficialClientWire(t *testing.T) {
 	if !equalStringSlices(gotNames, wantNames) {
 		t.Fatalf("upstream header names/order/case drifted:\n got=%v\nwant=%v\nall=%v", gotNames, wantNames, shot.rawNames)
 	}
+	if !equalStringSlices(shot.rawNames, rawNames) {
+		t.Fatalf("upstream header names/order/case drifted including host/content-length:\n got=%v\nwant=%v", shot.rawNames, rawNames)
+	}
 	for _, name := range wantNames {
 		got := shot.header.Values(name)
 		if strings.EqualFold(name, "authorization") {
@@ -453,6 +456,9 @@ func TestNeverResponsesCompactPassthroughPreservesRawRequestAndResponse(t *testi
 	wantNames := []string{"x-codex-beta-features", "content-type", "authorization", "originator", "user-agent", "accept-encoding"}
 	if got := filterWireNames(shot.rawNames); !equalStringSlices(got, wantNames) {
 		t.Fatalf("compact header names/order/case=%v, want %v", got, wantNames)
+	}
+	if !equalStringSlices(shot.rawNames, rawNames) {
+		t.Fatalf("compact header names/order/case drifted including host/content-length:\n got=%v\nwant=%v", shot.rawNames, rawNames)
 	}
 	if rec.Body.String() != upstreamReply {
 		t.Fatalf("compact raw response changed:\n got=%q\nwant=%q", rec.Body.String(), upstreamReply)

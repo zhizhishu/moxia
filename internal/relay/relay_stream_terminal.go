@@ -314,6 +314,9 @@ func messageHasMeaningfulResponse(msg *model.Message) bool {
 	if len(msg.ToolCalls) > 0 || len(msg.Images) > 0 || msg.Audio != nil {
 		return true
 	}
+	if len(msg.ResponsesCompactionItems) > 0 || len(msg.ResponsesCompactionEvents) > 0 {
+		return true
+	}
 	return false
 }
 

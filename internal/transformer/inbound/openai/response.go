@@ -79,6 +79,11 @@ type ResponseInbound struct {
 	webSearchAnnounced   map[string]bool
 	webSearchDone        map[string]bool
 
+	// Opaque V2 compaction output items use their own lifecycle slots.
+	compactionOutputIdx map[string]int
+	compactionAnnounced map[string]bool
+	compactionDone      map[string]bool
+
 	// glmInlineBuffer holds a GLM text run that is turning into inline tool call
 	// markup. GLM upstreams emit tool calls as literal text markup split across
 	// stream chunks, so the run must be withheld until the markup closes — streaming

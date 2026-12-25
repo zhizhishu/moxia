@@ -76,6 +76,7 @@ type ResponseOutbound struct {
 	hasAnnotationsStream          bool
 	hasWebSearchStream            bool
 	webSearchDone                 map[string]bool
+	compactionDone                map[string]bool
 	imageItemsDone                map[string]bool
 	skipResponseMetadata          bool
 }

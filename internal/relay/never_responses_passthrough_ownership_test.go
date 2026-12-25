@@ -274,3 +274,116 @@ func TestNeverResponsesCompactPassthroughSessionOwnership(t *testing.T) {
 		t.Fatalf("compact other-key encrypted content reached upstream: %s", otherSent)
 	}
 }
+
+func TestRawPassthroughSessionProbeParsesJSONSemantically(t *testing.T) {
+	previous, storeDisabled, hasEncrypted := rawPassthroughSessionProbe([]byte(`{"model":"gpt-5.6-sol","previous\u005fresponse_id":"resp_semantic","store":false,"input":[{"type":"reasoning","encrypted\u005fcontent":"blob"}]}`))
+	if previous != "resp_semantic" || !storeDisabled || !hasEncrypted {
+		t.Fatalf("escaped semantic fields = previous=%q storeDisabled=%v hasEncrypted=%v", previous, storeDisabled, hasEncrypted)
+	}
+
+	previous, _, hasEncrypted = rawPassthroughSessionProbe([]byte(`{"model":"gpt-5.6-sol","input":[{"type":"message","role":"user","content":"literal \"previous_response_id\":\"resp_fake\" and \"encrypted_content\":\"blob\""}]}`))
+	if previous != "" || hasEncrypted {
+		t.Fatalf("prompt text must not look like semantic fields: previous=%q hasEncrypted=%v", previous, hasEncrypted)
+	}
+
+	previous, _, hasEncrypted = rawPassthroughSessionProbe([]byte(`{"model":"gpt-5.6-sol","input":[{"type":"compaction","encrypted_content":"opaque"}]}`))
+	if previous != "" || !hasEncrypted {
+		t.Fatalf("compaction opaque content = previous=%q hasEncrypted=%v", previous, hasEncrypted)
+	}
+}
+
+func TestNeverResponsesPassthroughEscapedForeignCursorStripsOpaqueCompaction(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayChannelGateDB(t)
+	clearResponsesSessionCacheForTest()
+	t.Cleanup(clearResponsesSessionCacheForTest)
+
+	upstream := newProdWireUpstream(t, prodWireResponsesSSEReply)
+	channel := createNeverPassthroughChannel(t, upstream.baseURL(), "gpt-5.6-sol", nil)
+	keyID := reloadNeverPassthroughKeyID(t, ctx, channel.ID)
+
+	ownerKeyID, ownerUserID := createNeverPassthroughTestKey(t, "mw26-semantic-owner", "mw26-semantic-owner-key")
+	borrowerKeyID, borrowerUserID := createNeverPassthroughTestKey(t, "mw26-semantic-borrower", "mw26-semantic-borrower-key")
+	const cursor = "resp_semantic_owner"
+	const opaque = "gAAAAABsemantic_owner_opaque_compaction"
+	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID, ownerKeyID, ownerUserID, "", responseSessionSourceResponses)
+
+	rawNames, headers := neverPassthroughSessionHeaders()
+	rawBody := `{"model":"gpt-5.6-sol","stream":true,"previous\u005fresponse_id":"` + cursor + `","input":[{"type":"compaction","encrypted_content":"` + opaque + `"},{"type":"message","role":"user","content":"continue"}]}`
+
+	rec := doNeverPassthroughRequestAs(t, "/v1/responses", rawBody, rawNames, headers, borrowerKeyID, borrowerUserID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("escaped foreign cursor status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	shots := upstream.captured()
+	if len(shots) != 1 {
+		t.Fatalf("upstream calls=%d, want 1", len(shots))
+	}
+	body := string(shots[0].body)
+	if strings.Contains(body, cursor) {
+		t.Fatalf("escaped foreign cursor reached upstream: %s", body)
+	}
+	if strings.Contains(body, opaque) {
+		t.Fatalf("foreign opaque compaction content reached upstream: %s", body)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(shots[0].body, &payload); err != nil {
+		t.Fatalf("fallback upstream body invalid JSON: %v body=%s", err, body)
+	}
+	if _, ok := payload["previous_response_id"]; ok {
+		t.Fatalf("escaped foreign previous_response_id reached upstream: %s", body)
+	}
+}
+
+func TestNeverResponsesCompactPassthroughStripsForeignOpaqueCompaction(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayChannelGateDB(t)
+	clearResponsesSessionCacheForTest()
+	t.Cleanup(clearResponsesSessionCacheForTest)
+
+	const upstreamReply = `{"id":"resp_compact_opaque","object":"response","created_at":123,"model":"gpt-5.6-sol","status":"completed","output":[],"usage":{"input_tokens":5,"output_tokens":1,"total_tokens":6}}`
+	upstream := newProdWireUpstream(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, upstreamReply)
+	})
+	channel := createNeverPassthroughChannel(t, upstream.baseURL(), "gpt-5.6-sol", nil)
+	keyID := reloadNeverPassthroughKeyID(t, ctx, channel.ID)
+
+	ownerKeyID, ownerUserID := createNeverPassthroughTestKey(t, "mw26-compact-opaque-owner", "mw26-compact-opaque-owner-key")
+	borrowerKeyID, borrowerUserID := createNeverPassthroughTestKey(t, "mw26-compact-opaque-borrower", "mw26-compact-opaque-borrower-key")
+	const cursor = "resp_compact_opaque_owner"
+	const opaque = "gAAAAABcompact_owner_opaque"
+	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID, ownerKeyID, ownerUserID, "", responseSessionSourceResponses)
+
+	rawNames, headers := neverPassthroughSessionHeaders()
+	headers["accept"] = []string{"application/json"}
+	rawBody := `{"model":"gpt-5.6-sol","previous_response_id":"` + cursor + `","input":[{"type":"compaction","encrypted_content":"` + opaque + `"},{"type":"message","role":"user","content":"compact this"}]}`
+
+	rec := doNeverPassthroughRequestAs(t, "/v1/responses/compact", rawBody, rawNames, headers, ownerKeyID, ownerUserID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("compact owner status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	shots := upstream.captured()
+	if len(shots) != 1 || string(shots[0].body) != rawBody {
+		t.Fatalf("same owner compact raw body changed: calls=%d body=%q want=%q", len(shots), string(shots[0].body), rawBody)
+	}
+
+	rec = doNeverPassthroughRequestAs(t, "/v1/responses/compact", rawBody, rawNames, headers, borrowerKeyID, borrowerUserID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("compact foreign opaque status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	shots = upstream.captured()
+	if len(shots) != 2 {
+		t.Fatalf("upstream calls=%d, want 2", len(shots))
+	}
+	sent := string(shots[1].body)
+	if strings.Contains(sent, cursor) {
+		t.Fatalf("foreign compact cursor reached upstream: %s", sent)
+	}
+	if strings.Contains(sent, opaque) {
+		t.Fatalf("foreign compact opaque compaction reached upstream: %s", sent)
+	}
+	if strings.Contains(sent, `"encrypted_content"`) {
+		t.Fatalf("foreign compact encrypted_content field reached upstream: %s", sent)
+	}
+}

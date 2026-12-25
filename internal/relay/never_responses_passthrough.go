@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -105,22 +104,52 @@ func rawPassthroughSessionProbe(raw []byte) (previous string, storeDisabled, has
 	if len(raw) == 0 {
 		return "", false, false
 	}
-	hasEncrypted = bytes.Contains(raw, []byte(`"encrypted_content"`))
-	if !bytes.Contains(raw, []byte(`"previous_response_id"`)) {
-		return "", false, hasEncrypted
+	var payload map[string]any
+	if json.Unmarshal(raw, &payload) != nil {
+		return "", false, false
 	}
-	var probe struct {
-		PreviousResponseID *string `json:"previous_response_id"`
-		Store              *bool   `json:"store"`
+	if value, ok := payload["previous_response_id"].(string); ok {
+		previous = strings.TrimSpace(value)
 	}
-	if json.Unmarshal(raw, &probe) != nil {
-		return "", false, hasEncrypted
+	if value, ok := payload["store"].(bool); ok {
+		storeDisabled = !value
 	}
-	if probe.PreviousResponseID != nil {
-		previous = strings.TrimSpace(*probe.PreviousResponseID)
-	}
-	storeDisabled = probe.Store != nil && !*probe.Store
+	hasEncrypted = rawJSONHasEncryptedContent(payload)
 	return previous, storeDisabled, hasEncrypted
+}
+
+// rawJSONHasEncryptedContent walks the decoded request body so only real JSON
+// fields count as opaque content; prompt text that merely spells the key does not.
+func rawJSONHasEncryptedContent(value any) bool {
+	switch typed := value.(type) {
+	case []any:
+		for _, item := range typed {
+			if rawJSONHasEncryptedContent(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		if raw, ok := typed["encrypted_content"]; ok && raw != nil {
+			if text, isString := raw.(string); !isString || strings.TrimSpace(text) != "" {
+				return true
+			}
+		}
+		for _, item := range typed {
+			if rawJSONHasEncryptedContent(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func responsesItemCarriesEncryptedContent(itemType string) bool {
+	switch strings.ToLower(strings.TrimSpace(itemType)) {
+	case "reasoning", "compaction", "compaction_summary":
+		return true
+	default:
+		return false
+	}
 }
 
 // rawPassthroughOwnershipFallbackReason runs the existing session-cursor and
@@ -289,24 +318,35 @@ func buildRawResponsesPassthroughHeaders(outboundRequest *http.Request, c *gin.C
 	order := make([]string, 0, len(c.Request.Header)+1)
 	seen := make(map[string]bool, len(c.Request.Header)+1)
 	add := func(rawName string) {
-		lower := strings.ToLower(strings.TrimSpace(rawName))
-		if lower == "" || seen[lower] || rawPassthroughHeaderSkip(lower) {
+		name := strings.TrimSpace(rawName)
+		lower := strings.ToLower(name)
+		if lower == "" || seen[lower] {
 			return
 		}
-		if lower == "authorization" {
-			outboundRequest.Header.Add(rawName, "Bearer "+channelKey)
-			order = append(order, rawName)
+		// Host and Content-Length are written by net/http outside Header; keep their
+		// client spelling/position in the order list so the wire rewriter restores it.
+		if lower == "host" || lower == "content-length" {
+			order = append(order, name)
 			seen[lower] = true
 			return
 		}
-		values := rawClientHeaderValues(c.Request.Header, rawName)
+		if rawPassthroughHeaderSkip(lower) {
+			return
+		}
+		if lower == "authorization" {
+			outboundRequest.Header.Add(name, "Bearer "+channelKey)
+			order = append(order, name)
+			seen[lower] = true
+			return
+		}
+		values := rawClientHeaderValues(c.Request.Header, name)
 		if len(values) == 0 {
 			return
 		}
 		for _, value := range values {
-			outboundRequest.Header.Add(rawName, value)
+			outboundRequest.Header.Add(name, value)
 		}
-		order = append(order, rawName)
+		order = append(order, name)
 		seen[lower] = true
 	}
 	if names := rawInboundHeaderNames(c); len(names) > 0 {

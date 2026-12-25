@@ -30,8 +30,14 @@ func (o *ResponseOutbound) terminalOutputChoice(response *ResponsesResponse) *mo
 	}
 	if o.skipResponseMetadata {
 		message.ResponsesWebSearchItems = nil
-	} else if o.hasWebSearchStream && len(message.ResponsesWebSearchItems) > 0 {
-		o.keepUnfinishedSearches(response.Output, message)
+		message.ResponsesCompactionItems = nil
+	} else {
+		if o.hasWebSearchStream && len(message.ResponsesWebSearchItems) > 0 {
+			o.keepUnfinishedSearches(response.Output, message)
+		}
+		if len(message.ResponsesCompactionItems) > 0 {
+			o.keepUnfinishedCompactions(response.Output, message)
+		}
 	}
 	message.ToolCalls = o.terminalToolCallDeltas(response.Output)
 	if terminalOutputMessageIsEmpty(message) {
@@ -175,6 +181,7 @@ func cloneTerminalOutputMessage(message *model.Message) *model.Message {
 	clone.ToolCalls = append([]model.ToolCall(nil), message.ToolCalls...)
 	clone.ResponsesAnnotations = append([]json.RawMessage(nil), message.ResponsesAnnotations...)
 	clone.ResponsesWebSearchItems = append([]json.RawMessage(nil), message.ResponsesWebSearchItems...)
+	clone.ResponsesCompactionItems = append([]json.RawMessage(nil), message.ResponsesCompactionItems...)
 	clone.Content.MultipleContent = append([]model.MessageContentPart(nil), message.Content.MultipleContent...)
 	return &clone
 }
@@ -189,6 +196,7 @@ func terminalOutputMessageIsEmpty(message *model.Message) bool {
 		message.ReasoningSignature == nil &&
 		len(message.ResponsesAnnotations) == 0 &&
 		len(message.ResponsesWebSearchItems) == 0 &&
+		len(message.ResponsesCompactionItems) == 0 &&
 		len(message.ToolCalls) == 0
 }
 

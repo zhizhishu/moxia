@@ -156,6 +156,11 @@ func (i *ResponseInbound) TransformStream(ctx context.Context, stream *model.Int
 				events = append(events, i.handleImageContent(choice.Delta.Content.MultipleContent)...)
 			}
 
+			if delta := choice.Delta; delta != nil && contentIsStillInsideRun &&
+				(len(delta.ResponsesCompactionEvents) > 0 || len(delta.ResponsesCompactionItems) > 0) {
+				events = append(events, i.handleCompactionEvents(delta.ResponsesCompactionEvents, delta.ResponsesCompactionItems)...)
+			}
+
 			// Handle tool calls: only while the run is still open. A stray fragment
 			// arriving after a genuine finish boundary would otherwise re-open a tool
 			// item that nothing ever finalizes.

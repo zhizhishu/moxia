@@ -39,7 +39,9 @@ func responsesInputRawLooksCodexShaped(raw json.RawMessage) bool {
 			// a generic function_call/function_call_output and loses the byte fidelity the upstream
 			// requires for custom/mcp tool history.
 			"tool_call", "local_shell_call", "tool_search_call", "custom_tool_call", "mcp_tool_call",
-			"tool_search_output", "custom_tool_call_output", "mcp_tool_call_output":
+			"tool_search_output", "custom_tool_call_output", "mcp_tool_call_output",
+			// V2 remote compaction items are opaque model-state items; resynthesis would drop them.
+			"compaction_trigger", "compaction", "compaction_summary":
 			return true
 		}
 	}

@@ -709,7 +709,7 @@ func removeEncryptedContentFields(value any) {
 			removeEncryptedContentFields(item)
 		}
 	case map[string]any:
-		if strings.TrimSpace(stringMapValue(typed, "type")) == "reasoning" {
+		if responsesItemCarriesEncryptedContent(stringMapValue(typed, "type")) {
 			delete(typed, "encrypted_content")
 		}
 		for _, item := range typed {

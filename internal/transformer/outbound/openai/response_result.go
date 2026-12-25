@@ -40,6 +40,7 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 		toolCalls          []model.ToolCall
 		annotations        []json.RawMessage
 		webSearchItems     []json.RawMessage
+		compactionItems    []json.RawMessage
 		// messagePhase carries the phase of the (last) assistant message output
 		// item, so it survives the upstream->internal hop and the inbound rebuild
 		// can re-emit it on the client-facing message item.
@@ -56,6 +57,10 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 		case "web_search_call":
 			if raw := extractResponsesWebSearchItemRaw(outputItem); len(raw) != 0 {
 				webSearchItems = append(webSearchItems, raw)
+			}
+		case "compaction", "compaction_summary":
+			if raw := extractResponsesCompactionItemRaw(outputItem); len(raw) != 0 {
+				compactionItems = append(compactionItems, raw)
 			}
 		case "message":
 			annotations = append(annotations, extractResponsesOutputAnnotations(outputItem)...)
@@ -136,12 +141,13 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 	choice := model.Choice{
 		Index: 0,
 		Message: &model.Message{
-			Role:                    "assistant",
-			ToolCalls:               toolCalls,
-			ResponsesPhase:          messagePhase,
-			ResponsesItemID:         messageItemID,
-			ResponsesAnnotations:    annotations,
-			ResponsesWebSearchItems: webSearchItems,
+			Role:                     "assistant",
+			ToolCalls:                toolCalls,
+			ResponsesPhase:           messagePhase,
+			ResponsesItemID:          messageItemID,
+			ResponsesAnnotations:     annotations,
+			ResponsesWebSearchItems:  webSearchItems,
+			ResponsesCompactionItems: compactionItems,
 		},
 	}
 
