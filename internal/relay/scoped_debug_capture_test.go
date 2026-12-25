@@ -26,7 +26,7 @@ func TestScopedDebugCaptureRequiresPositiveExplicitID(t *testing.T) {
 	for _, bad := range []int{0, -1, -99} {
 		disable, err := enableScopedDebugCapture(bad)
 		if err == nil || disable != nil {
-			t.Fatalf("enable scoped capture(%d) = (%v, %v), want error", bad, disable, err)
+			t.Fatalf("enable scoped capture(%d): disable returned=%t, err=%v, want error", bad, disable != nil, err)
 		}
 		if scopedDebugCaptureActive(bad) {
 			t.Fatalf("invalid api key id %d must never be active", bad)
