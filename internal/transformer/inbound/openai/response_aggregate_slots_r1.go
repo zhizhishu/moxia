@@ -1,0 +1,180 @@
+package openai
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+)
+
+func deltaCarriesStreamedContent(delta *model.Message) bool {
+	if delta == nil {
+		return false
+	}
+	if delta.Content.Content != nil && *delta.Content.Content != "" {
+		return true
+	}
+	if len(delta.Content.MultipleContent) > 0 {
+		return true
+	}
+	if delta.GetReasoningContent() != "" || (delta.ReasoningSignature != nil && *delta.ReasoningSignature != "") {
+		return true
+	}
+	if len(delta.ToolCalls) > 0 || len(delta.ResponsesAnnotations) > 0 ||
+		len(delta.ResponsesWebSearchItems) > 0 || len(delta.ResponsesWebSearchEvents) > 0 ||
+		len(delta.ResponsesCompactionItems) > 0 || len(delta.ResponsesCompactionEvents) > 0 {
+		return true
+	}
+	return false
+}
+
+func cloneResponsesOutputSlot(slot model.ResponsesOutputSlot) model.ResponsesOutputSlot {
+	out := slot
+	out.Raw = append(json.RawMessage(nil), slot.Raw...)
+	if len(slot.Annotations) > 0 {
+		out.Annotations = make([]json.RawMessage, len(slot.Annotations))
+		for i := range slot.Annotations {
+			out.Annotations[i] = append(json.RawMessage(nil), slot.Annotations[i]...)
+		}
+	}
+	return out
+}
+
+// materializeAll exposes the builder's ordered slots even when no compaction
+// was streamed, so a sparse terminal compaction snapshot can merge with the
+// already-streamed message/reasoning/tool slots instead of replacing them.
+func (b *responsesStreamSlotBuilder) materializeAll(message *model.Message) []model.ResponsesOutputSlot {
+	if b == nil {
+		return nil
+	}
+	out := make([]model.ResponsesOutputSlot, len(b.slots))
+	copy(out, b.slots)
+	for idx := range out {
+		if builder := b.builders[idx]; builder != nil {
+			out[idx].Text = builder.String()
+		}
+		if out[idx].Kind == "message" && message != nil {
+			if out[idx].ItemID == nil {
+				out[idx].ItemID = message.ResponsesItemID
+			}
+			if out[idx].Phase == nil {
+				out[idx].Phase = message.ResponsesPhase
+			}
+		}
+	}
+	return out
+}
+
+func slotItemID(slot model.ResponsesOutputSlot) string {
+	if slot.ItemID == nil {
+		return ""
+	}
+	return strings.TrimSpace(*slot.ItemID)
+}
+
+func responsesOutputSlotMatches(a, b model.ResponsesOutputSlot) bool {
+	if a.Kind != b.Kind {
+		return false
+	}
+	switch a.Kind {
+	case "message":
+		ida, idb := slotItemID(a), slotItemID(b)
+		if ida != "" && idb != "" {
+			return ida == idb
+		}
+		return a.Text == b.Text
+	case "reasoning":
+		if a.Signature != "" && b.Signature != "" {
+			return a.Signature == b.Signature
+		}
+		if a.Text != "" || b.Text != "" {
+			return a.Text == b.Text
+		}
+		return a.Signature == b.Signature
+	case "compaction", "web_search":
+		return compactionItemIdentity(a.Raw) == compactionItemIdentity(b.Raw)
+	case "tool_call", "image":
+		return a.Index == b.Index
+	default:
+		return a.Text == b.Text && bytes.Equal(bytes.TrimSpace(a.Raw), bytes.TrimSpace(b.Raw))
+	}
+}
+
+func mergeResponsesOutputSlot(existing, snapshot model.ResponsesOutputSlot) model.ResponsesOutputSlot {
+	out := cloneResponsesOutputSlot(snapshot)
+	if out.Kind == "message" || out.Kind == "reasoning" {
+		if out.Text == "" {
+			out.Text = existing.Text
+		}
+		if out.Signature == "" {
+			out.Signature = existing.Signature
+		}
+		if out.ItemID == nil {
+			out.ItemID = existing.ItemID
+		}
+		if out.Phase == nil {
+			out.Phase = existing.Phase
+		}
+		if len(out.Annotations) == 0 && len(existing.Annotations) > 0 {
+			out.Annotations = cloneResponsesOutputSlot(existing).Annotations
+		}
+	}
+	if len(out.Raw) == 0 {
+		out.Raw = append(json.RawMessage(nil), existing.Raw...)
+	}
+	return out
+}
+
+// mergeResponsesOutputSlots reconciles a terminal snapshot with the slots that
+// were already streamed. When the snapshot covers every existing slot it is
+// authoritative for order (terminal-only [A, compaction, B]); when it is sparse
+// it preserves existing slots and appends only genuinely new snapshot items.
+func mergeResponsesOutputSlots(existing, snapshot []model.ResponsesOutputSlot) []model.ResponsesOutputSlot {
+	if len(snapshot) == 0 {
+		return cloneResponsesOutputSlots(existing)
+	}
+	if len(existing) == 0 {
+		return cloneResponsesOutputSlots(snapshot)
+	}
+	used := make([]bool, len(existing))
+	match := make([]int, len(snapshot))
+	for i := range match {
+		match[i] = -1
+	}
+	for i, s := range snapshot {
+		for j, e := range existing {
+			if used[j] {
+				continue
+			}
+			if responsesOutputSlotMatches(e, s) {
+				used[j] = true
+				match[i] = j
+				break
+			}
+		}
+	}
+	allMatched := true
+	for _, u := range used {
+		if !u {
+			allMatched = false
+			break
+		}
+	}
+	if allMatched {
+		out := make([]model.ResponsesOutputSlot, len(snapshot))
+		for i, s := range snapshot {
+			out[i] = mergeResponsesOutputSlot(existing[match[i]], s)
+		}
+		return out
+	}
+	out := cloneResponsesOutputSlots(existing)
+	for i, s := range snapshot {
+		if match[i] >= 0 {
+			out[match[i]] = mergeResponsesOutputSlot(out[match[i]], s)
+		} else {
+			out = append(out, cloneResponsesOutputSlot(s))
+		}
+	}
+	return out
+}

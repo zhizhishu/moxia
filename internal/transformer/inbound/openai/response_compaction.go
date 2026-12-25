@@ -72,7 +72,7 @@ func (i *ResponseInbound) handleCompactionEventsWithSlots(events []model.Respons
 		if !ok {
 			continue
 		}
-		key := inboundCompactionSlotKey(event.SourceSlot, event.OutputIndex, event.OutputIndexPresent, identity)
+		key := inboundCompactionLifecycleKey(compactionRawID(event.ItemRaw), event.SourceSlot, event.OutputIndex, event.OutputIndexPresent, identity)
 		if key == "" {
 			// No identity, source slot, or output_index presence: never silently
 			// merge it with slot 0 or mark an ambiguous slot as completed.
@@ -105,7 +105,7 @@ func (i *ResponseInbound) handleCompactionEventsWithSlots(events []model.Respons
 				idx = slots[itemIndex].OutputIndex
 			}
 		}
-		key := inboundCompactionSlotKey(sourceSlot, idx, hasIdx, identity)
+		key := inboundCompactionLifecycleKey(compactionRawID(raw), sourceSlot, idx, hasIdx, identity)
 		if key == "" {
 			continue
 		}

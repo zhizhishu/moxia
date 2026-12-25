@@ -115,8 +115,12 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 	// Terminal snapshots carry the upstream output item order (including message
 	// segments split around compaction items). Keep them per choice so a
 	// terminal-only [message A, compaction, message B] is not flattened into
-	// [compaction, message AB] by the delta aggregation order.
+	// [compaction, message AB] by the delta aggregation order, while a sparse
+	// terminal snapshot is merged with already-streamed items instead of
+	// overwriting them.
 	sourceOutputSlots := make(map[int][]model.ResponsesOutputSlot)
+	sourceAuthoritative := make(map[int]bool)
+	streamedContentSeen := make(map[int]bool)
 	builderFor := func(choiceIndex int) *responsesStreamSlotBuilder {
 		builder := slotBuilders[choiceIndex]
 		if builder == nil {
@@ -155,7 +159,15 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 				delta := choice.Delta
 				msg := existingChoice.Message
 				if len(delta.ResponsesOutputSlots) > 0 {
-					sourceOutputSlots[choice.Index] = cloneResponsesOutputSlots(delta.ResponsesOutputSlots)
+					snapshot := cloneResponsesOutputSlots(delta.ResponsesOutputSlots)
+					if !streamedContentSeen[choice.Index] && responsesOutputSlotsContainCompaction(snapshot) {
+						sourceOutputSlots[choice.Index] = snapshot
+						sourceAuthoritative[choice.Index] = true
+					} else if prev := sourceOutputSlots[choice.Index]; len(prev) > 0 && !sourceAuthoritative[choice.Index] {
+						sourceOutputSlots[choice.Index] = mergeResponsesOutputSlots(prev, snapshot)
+					} else {
+						sourceOutputSlots[choice.Index] = snapshot
+					}
 				}
 				builder := builderFor(choice.Index)
 				msg.ResponsesAnnotations = append(msg.ResponsesAnnotations, delta.ResponsesAnnotations...)
@@ -176,6 +188,8 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 							slot = delta.ResponsesCompactionItemSlots[itemIndex]
 						}
 						switch {
+						case compactionRawID(raw) != "":
+							key = "id:" + compactionRawID(raw)
 						case slot.SourceSlot != "":
 							key = "src:" + slot.SourceSlot
 						case slot.HasOutputIndex:
@@ -265,6 +279,10 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 				}
 			}
 
+			if choice.Delta != nil && len(choice.Delta.ResponsesOutputSlots) == 0 && deltaCarriesStreamedContent(choice.Delta) {
+				streamedContentSeen[choice.Index] = true
+			}
+
 			// Capture finish reason
 			if choice.FinishReason != nil {
 				existingChoice.FinishReason = choice.FinishReason
@@ -306,7 +324,15 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 			slots = builder.materialize(choice.Message)
 		}
 		if source := sourceOutputSlots[choiceIndex]; len(source) > 0 && responsesOutputSlotsContainCompaction(source) {
-			slots = source
+			existingSlots := slots
+			if builder := slotBuilders[choiceIndex]; builder != nil {
+				existingSlots = builder.materializeAll(choice.Message)
+			}
+			if sourceAuthoritative[choiceIndex] || len(existingSlots) == 0 {
+				slots = source
+			} else {
+				slots = mergeResponsesOutputSlots(existingSlots, source)
+			}
 		}
 		if len(slots) > 0 {
 			choice.Message.ResponsesOutputSlots = slots

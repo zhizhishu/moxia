@@ -3,7 +3,6 @@ package openai
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/zhizhishu/moxia/internal/transformer/model"
@@ -117,31 +116,38 @@ func (o *ResponseOutbound) resolveCompactionSourceSlot(streamEvent *ResponsesStr
 		if mapped, ok := o.compactionSourceByID[id]; ok {
 			return mapped, rawKey
 		}
-	}
-	if streamEvent != nil && streamEvent.OutputIndexPresent {
-		key := fmt.Sprintf("idx:%d", streamEvent.OutputIndex)
-		if id != "" {
-			o.compactionSourceByID[id] = key
+		var key string
+		if streamEvent != nil && streamEvent.OutputIndexPresent {
+			key = fmt.Sprintf("idx:%d", streamEvent.OutputIndex)
+		} else {
+			key = "id:" + id
 		}
-		return key, rawKey
-	}
-	if id != "" {
-		key := "id:" + id
 		o.compactionSourceByID[id] = key
 		return key, rawKey
 	}
+	if streamEvent != nil && streamEvent.OutputIndexPresent {
+		return fmt.Sprintf("idx:%d", streamEvent.OutputIndex), rawKey
+	}
 	isDone := streamEvent != nil && streamEvent.Type == "response.output_item.done"
-	if isDone {
-		if pending := o.compactionPendingAnon[rawKey]; len(pending) > 0 {
-			key := pending[0]
-			o.compactionPendingAnon[rawKey] = pending[1:]
+	if !isDone {
+		key := o.allocateCompactionAnonSlot()
+		if streamEvent != nil {
+			pendingKey := compactionAnonPendingKey(rawKey, streamEvent.OutputIndex, streamEvent.OutputIndexPresent)
+			o.compactionPendingAnon[pendingKey] = append(o.compactionPendingAnon[pendingKey], key)
+		}
+		return key, rawKey
+	}
+	if streamEvent != nil {
+		var keys []string
+		if streamEvent.OutputIndexPresent {
+			keys = append(keys, compactionAnonPendingKey(rawKey, streamEvent.OutputIndex, true))
+		}
+		keys = append(keys, compactionAnonPendingKey(rawKey, 0, false))
+		if key := o.popCompactionAnonPending(keys...); key != "" {
 			return key, rawKey
 		}
-		return o.allocateCompactionAnonSlot(), rawKey
 	}
-	key := o.allocateCompactionAnonSlot()
-	o.compactionPendingAnon[rawKey] = append(o.compactionPendingAnon[rawKey], key)
-	return key, rawKey
+	return o.allocateCompactionAnonSlot(), rawKey
 }
 
 func handleCompactionStreamEvent(o *ResponseOutbound, streamEvent *ResponsesStreamEvent, resp *model.InternalLLMResponse) (*model.InternalLLMResponse, bool) {
@@ -162,12 +168,14 @@ func handleCompactionStreamEvent(o *ResponseOutbound, streamEvent *ResponsesStre
 	if sourceSlot == "" {
 		return nil, true
 	}
+	id := strings.TrimSpace(streamEvent.Item.ID)
+	lifecycle := compactionLifecycleKey(id, sourceSlot)
 	isDone := streamEvent.Type == "response.output_item.done"
 	if isDone {
-		if o.compactionDone[sourceSlot] {
+		if o.compactionDone[lifecycle] {
 			return nil, true
 		}
-	} else if o.compactionAnnounced[sourceSlot] {
+	} else if o.compactionAnnounced[lifecycle] {
 		return nil, true
 	}
 
@@ -180,22 +188,10 @@ func handleCompactionStreamEvent(o *ResponseOutbound, streamEvent *ResponsesStre
 		SourceSlot:         sourceSlot,
 	}}
 	if isDone {
-		o.compactionDone[sourceSlot] = true
-		id := strings.TrimSpace(streamEvent.Item.ID)
+		o.compactionDone[lifecycle] = true
 		if id != "" {
 			o.compactionDoneKeys[id] = true
-		}
-		switch {
-		case strings.HasPrefix(sourceSlot, "idx:"):
-			if id == "" {
-				if idx, err := strconv.Atoi(strings.TrimPrefix(sourceSlot, "idx:")); err == nil {
-					o.compactionDoneSlots[idx] = true
-				}
-				o.compactionDoneAnonRaw[rawKey]++
-			}
-		case strings.HasPrefix(sourceSlot, "id:"):
-			o.compactionDoneKeys[strings.TrimPrefix(sourceSlot, "id:")] = true
-		default:
+		} else {
 			o.compactionDoneAnonRaw[rawKey]++
 		}
 		delta.ResponsesCompactionItems = []json.RawMessage{raw}
@@ -206,7 +202,7 @@ func handleCompactionStreamEvent(o *ResponseOutbound, streamEvent *ResponsesStre
 			SourceSlot:     sourceSlot,
 		}}
 	} else {
-		o.compactionAnnounced[sourceSlot] = true
+		o.compactionAnnounced[lifecycle] = true
 	}
 	resp.Choices = []model.Choice{{Index: 0, Delta: delta}}
 	return resp, true
@@ -214,43 +210,57 @@ func handleCompactionStreamEvent(o *ResponseOutbound, streamEvent *ResponsesStre
 
 // keepUnfinishedCompactions drops terminal-snapshot copies of compaction items
 // whose output_item.done already streamed, keeping only snapshot-only items.
-// Matching is one-to-one: explicit index slots, item IDs and anonymous raw
-// occurrences are consumed exactly once, never collapsed by content alone.
+// ID-bearing items match by ID; anonymous items match their raw content
+// one-to-one, never by both raw content and display position.
 func (o *ResponseOutbound) keepUnfinishedCompactions(output []ResponsesItem, message *model.Message) {
 	o.ensureCompactionState()
 	message.ResponsesCompactionItems = nil
 	message.ResponsesCompactionItemSlots = nil
+
+	// First pass: consume streamed anonymous done records one-to-one by raw
+	// content, independent of the terminal snapshot's display positions.
+	skipAnon := make(map[int]bool)
+	remainingAnon := make(map[string]int, len(o.compactionDoneAnonRaw))
+	for rawKey, count := range o.compactionDoneAnonRaw {
+		if count > 0 {
+			remainingAnon[rawKey] = count
+		}
+	}
+	for index, item := range output {
+		if !isResponsesCompactionItemType(item.Type) || strings.TrimSpace(item.ID) != "" {
+			continue
+		}
+		raw := extractResponsesCompactionItemRaw(item)
+		if len(raw) == 0 {
+			continue
+		}
+		rawKey := string(raw)
+		if remainingAnon[rawKey] > 0 {
+			remainingAnon[rawKey]--
+			skipAnon[index] = true
+		}
+	}
+	o.compactionDoneAnonRaw = remainingAnon
+
 	for index, item := range output {
 		if !isResponsesCompactionItemType(item.Type) {
 			continue
 		}
 		id := strings.TrimSpace(item.ID)
 		if id != "" {
-			// Stable ID is the identity; the terminal output array may prepend or
-			// reorder items, so the old streaming index is not comparable here.
-			if mapped, ok := o.compactionSourceByID[id]; ok && o.compactionDone[mapped] {
+			if o.compactionDoneKeys[id] || o.compactionDone[compactionLifecycleKey(id, "")] {
 				continue
 			}
-			if o.compactionDoneKeys != nil && o.compactionDoneKeys[id] {
-				continue
-			}
-		} else {
 			raw := extractResponsesCompactionItemRaw(item)
 			if len(raw) == 0 {
 				continue
 			}
-			rawKey := string(raw)
-			if o.compactionDoneAnonRaw != nil && o.compactionDoneAnonRaw[rawKey] > 0 {
-				o.compactionDoneAnonRaw[rawKey]--
-				continue
-			}
-			// Anonymous items have no stable ID; only they may fall back to a
-			// one-to-one positional match against a streamed explicit index.
-			if o.compactionDoneSlots != nil && o.compactionDoneSlots[index] {
-				delete(o.compactionDoneSlots, index)
-				continue
-			}
 			slotKey := fmt.Sprintf("idx:%d", index)
+			if mapped, ok := o.compactionSourceByID[id]; ok {
+				slotKey = mapped
+			} else {
+				o.compactionSourceByID[id] = slotKey
+			}
 			message.ResponsesCompactionItems = append(message.ResponsesCompactionItems, raw)
 			message.ResponsesCompactionItemSlots = append(message.ResponsesCompactionItemSlots, model.ResponsesCompactionSlot{
 				OutputIndex:    index,
@@ -258,18 +268,21 @@ func (o *ResponseOutbound) keepUnfinishedCompactions(output []ResponsesItem, mes
 				ItemRaw:        cloneRawMessage(raw),
 				SourceSlot:     slotKey,
 			})
+			// Remember this snapshot-only item so a repeated terminal snapshot
+			// does not emit the same compaction twice.
+			o.compactionDoneKeys[id] = true
+			o.compactionDone[compactionLifecycleKey(id, slotKey)] = true
+			continue
+		}
+		if skipAnon[index] {
 			continue
 		}
 		raw := extractResponsesCompactionItemRaw(item)
 		if len(raw) == 0 {
 			continue
 		}
-		slotKey := fmt.Sprintf("idx:%d", index)
-		if mapped, ok := o.compactionSourceByID[id]; ok {
-			slotKey = mapped
-		} else {
-			o.compactionSourceByID[id] = slotKey
-		}
+		rawKey := string(raw)
+		slotKey := o.allocateCompactionAnonSlot()
 		message.ResponsesCompactionItems = append(message.ResponsesCompactionItems, raw)
 		message.ResponsesCompactionItemSlots = append(message.ResponsesCompactionItemSlots, model.ResponsesCompactionSlot{
 			OutputIndex:    index,
@@ -277,5 +290,6 @@ func (o *ResponseOutbound) keepUnfinishedCompactions(output []ResponsesItem, mes
 			ItemRaw:        cloneRawMessage(raw),
 			SourceSlot:     slotKey,
 		})
+		o.compactionDoneAnonRaw[rawKey]++
 	}
 }

@@ -126,46 +126,53 @@ func (i *ResponseInbound) TransformStream(ctx context.Context, stream *model.Int
 			if choice.Delta != nil && choice.Delta.ResponsesPhase != nil {
 				i.messagePhase = choice.Delta.ResponsesPhase
 			}
-			// Handle reasoning content delta.
-			if choice.Delta != nil && contentIsStillInsideRun {
-				if reasoning := choice.Delta.GetReasoningContent(); reasoning != "" {
-					events = append(events, i.handleReasoningContent(lo.ToPtr(reasoning))...)
+			if choice.Delta != nil && responsesOutputSlotsContainCompaction(choice.Delta.ResponsesOutputSlots) {
+				// A terminal Responses snapshot that carries compaction items must be
+				// rebuilt item-by-item from its source slots so message boundaries
+				// around [A, compaction, B] survive into the client SSE stream.
+				events = append(events, i.handleCompactionSnapshotSlots(choice.Delta, contentIsStillInsideRun)...)
+			} else {
+				// Handle reasoning content delta.
+				if choice.Delta != nil && contentIsStillInsideRun {
+					if reasoning := choice.Delta.GetReasoningContent(); reasoning != "" {
+						events = append(events, i.handleReasoningContent(lo.ToPtr(reasoning))...)
+					}
+					if i.reasoningItemID != "" && choice.Delta.ReasoningSignature != nil && *choice.Delta.ReasoningSignature != "" {
+						i.reasoningSignature = *choice.Delta.ReasoningSignature
+					}
 				}
-				if i.reasoningItemID != "" && choice.Delta.ReasoningSignature != nil && *choice.Delta.ReasoningSignature != "" {
-					i.reasoningSignature = *choice.Delta.ReasoningSignature
+
+				if delta := choice.Delta; delta != nil && contentIsStillInsideRun &&
+					(len(delta.ResponsesWebSearchEvents) > 0 || len(delta.ResponsesWebSearchItems) > 0) {
+					events = append(events, i.handleWebSearchEvents(delta.ResponsesWebSearchEvents, delta.ResponsesWebSearchItems)...)
 				}
-			}
 
-			if delta := choice.Delta; delta != nil && contentIsStillInsideRun &&
-				(len(delta.ResponsesWebSearchEvents) > 0 || len(delta.ResponsesWebSearchItems) > 0) {
-				events = append(events, i.handleWebSearchEvents(delta.ResponsesWebSearchEvents, delta.ResponsesWebSearchItems)...)
-			}
+				// Handle text content delta: always process text delta before closing items, and allow trailing text fragments
+				if choice.Delta != nil && choice.Delta.Content.Content != nil && *choice.Delta.Content.Content != "" {
+					events = append(events, i.handleTextContent(choice.Delta.Content.Content)...)
+				}
 
-			// Handle text content delta: always process text delta before closing items, and allow trailing text fragments
-			if choice.Delta != nil && choice.Delta.Content.Content != nil && *choice.Delta.Content.Content != "" {
-				events = append(events, i.handleTextContent(choice.Delta.Content.Content)...)
-			}
+				if delta := choice.Delta; delta != nil &&
+					(len(delta.ResponsesAnnotations) > 0 || i.messageAnnotationIndex < len(i.messageAnnotations)) {
+					events = append(events, i.handleAnnotations(delta.ResponsesAnnotations)...)
+				}
 
-			if delta := choice.Delta; delta != nil &&
-				(len(delta.ResponsesAnnotations) > 0 || i.messageAnnotationIndex < len(i.messageAnnotations)) {
-				events = append(events, i.handleAnnotations(delta.ResponsesAnnotations)...)
-			}
+				// Handle image content delta produced by canonical Images API bridging.
+				if choice.Delta != nil && len(choice.Delta.Content.MultipleContent) > 0 && contentIsStillInsideRun {
+					events = append(events, i.handleImageContent(choice.Delta.Content.MultipleContent)...)
+				}
 
-			// Handle image content delta produced by canonical Images API bridging.
-			if choice.Delta != nil && len(choice.Delta.Content.MultipleContent) > 0 && contentIsStillInsideRun {
-				events = append(events, i.handleImageContent(choice.Delta.Content.MultipleContent)...)
-			}
+				if delta := choice.Delta; delta != nil && contentIsStillInsideRun &&
+					(len(delta.ResponsesCompactionEvents) > 0 || len(delta.ResponsesCompactionItems) > 0) {
+					events = append(events, i.handleCompactionEventsWithSlots(delta.ResponsesCompactionEvents, delta.ResponsesCompactionItems, delta.ResponsesCompactionItemSlots)...)
+				}
 
-			if delta := choice.Delta; delta != nil && contentIsStillInsideRun &&
-				(len(delta.ResponsesCompactionEvents) > 0 || len(delta.ResponsesCompactionItems) > 0) {
-				events = append(events, i.handleCompactionEventsWithSlots(delta.ResponsesCompactionEvents, delta.ResponsesCompactionItems, delta.ResponsesCompactionItemSlots)...)
-			}
-
-			// Handle tool calls: only while the run is still open. A stray fragment
-			// arriving after a genuine finish boundary would otherwise re-open a tool
-			// item that nothing ever finalizes.
-			if choice.Delta != nil && len(choice.Delta.ToolCalls) > 0 && contentIsStillInsideRun {
-				events = append(events, i.handleToolCalls(choice.Delta.ToolCalls)...)
+				// Handle tool calls: only while the run is still open. A stray fragment
+				// arriving after a genuine finish boundary would otherwise re-open a tool
+				// item that nothing ever finalizes.
+				if choice.Delta != nil && len(choice.Delta.ToolCalls) > 0 && contentIsStillInsideRun {
+					events = append(events, i.handleToolCalls(choice.Delta.ToolCalls)...)
+				}
 			}
 		}
 
