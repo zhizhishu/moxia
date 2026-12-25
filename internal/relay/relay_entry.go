@@ -39,6 +39,7 @@ func HandlerForChannelTest(inboundType inbound.InboundType, c *gin.Context, test
 }
 
 func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *dbmodel.Channel) {
+	archivePolicyAtEntry := snapshotArchivePolicyAtEntry()
 	// 本请求持久日志 ID 在入口预分配一次：预选路失败日志、metrics 落库、对外错误的
 	// request-id 头/文案三处共用同一个值（见 public_failure.go）。
 	requestLogID := ensureRelayRequestLogID(c)
@@ -152,7 +153,7 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	// 初始化 Metrics
 	metrics := NewRelayMetrics(apiKeyID, userID, c.GetString("request_ip"), requestModel, internalRequest)
 	metrics.LogID = requestLogID
-	metrics.beginArchiveCapture()
+	metrics.beginArchiveCaptureWithPolicy(archivePolicyAtEntry)
 	if internalTestChannel == nil {
 		metrics.quota, err = admitRelayUserQuota(c, requestModel)
 		if err != nil {

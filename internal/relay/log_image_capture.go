@@ -285,6 +285,9 @@ func (l *upstreamBodyLog) contentWithImagesField(field string, build func(c *ima
 	var meta *archiveCaptureMeta
 	if l != nil {
 		meta = &l.archive
+		if len(l.contentImageHashes) > 0 {
+			l.contentImageHashes = releaseArchiveTokensForField(l.contentImageHashes, field, l.archive.lifecycle)
+		}
 	}
 	capture := newLogImageCaptureFor(field, meta)
 	content := build(capture)

@@ -772,13 +772,30 @@ func TestArchiveRaceWinnerAttachmentsRetained(t *testing.T) {
 	loserImg := fakeImage(t, 2048)
 	winnerImg := fakeImage(t, 3072)
 	bothArrived := make(chan struct{})
-	var arrivedOnce sync.Once
-	loser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.ReadAll(r.Body)
-		arrivedOnce.Do(func() { close(bothArrived) })
+	var arrivalMu sync.Mutex
+	arrived := 0
+	arrive := func() {
+		arrivalMu.Lock()
+		defer arrivalMu.Unlock()
+		arrived++
+		if arrived == 2 {
+			close(bothArrived)
+		}
+	}
+	waitBoth := func(r *http.Request) bool {
+		arrive()
 		select {
 		case <-bothArrived:
+			return true
 		case <-r.Context().Done():
+			return false
+		case <-time.After(10 * time.Second):
+			return false
+		}
+	}
+	loser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		if !waitBoth(r) {
 			return
 		}
 		time.Sleep(120 * time.Millisecond)
@@ -787,10 +804,7 @@ func TestArchiveRaceWinnerAttachmentsRetained(t *testing.T) {
 	t.Cleanup(loser.Close)
 	winner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
-		arrivedOnce.Do(func() { close(bothArrived) })
-		select {
-		case <-bothArrived:
-		case <-r.Context().Done():
+		if !waitBoth(r) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

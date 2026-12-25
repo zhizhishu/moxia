@@ -51,6 +51,7 @@ type archiveStagedBatch struct {
 	createdAt time.Time
 	bytes     int64
 	entries   []archiveStagedEntry
+	lifecycle *archiveCaptureLifecycle
 }
 
 var (
@@ -164,6 +165,10 @@ func storeArchiveStagedBatch(meta archiveCaptureMeta, entries []archiveStagedEnt
 	} else if reserved > needed {
 		archiveStagingRelease(reserved - needed)
 	}
+	fallbackLifecycle := meta.lifecycle == nil
+	if fallbackLifecycle {
+		meta.lifecycle = newArchiveCaptureLifecycle()
+	}
 	b := &archiveStagedBatch{
 		id:        archiveStageSeq.Add(1),
 		logID:     meta.logID,
@@ -171,6 +176,7 @@ func storeArchiveStagedBatch(meta archiveCaptureMeta, entries []archiveStagedEnt
 		createdAt: time.Now(),
 		bytes:     needed,
 		entries:   entries,
+		lifecycle: meta.lifecycle,
 	}
 	archiveStagingMu.Lock()
 	purgeArchiveStagingLocked(b.createdAt)
@@ -178,6 +184,10 @@ func storeArchiveStagedBatch(meta archiveCaptureMeta, entries []archiveStagedEnt
 		if !evictOldestArchiveStagingLocked() {
 			break
 		}
+	}
+	archiveRegisterLifecycleLocked(meta, b.id, entries)
+	if fallbackLifecycle {
+		archiveStagingFallbackLifecycles[b.id] = meta.lifecycle
 	}
 	archiveStagingBatches[b.id] = b
 	archiveStagingMu.Unlock()
@@ -223,6 +233,7 @@ func releaseArchiveTokens(tokens []string) {
 			archiveStagingRelease(b.bytes)
 		}
 		delete(archiveStagingTerminals, id)
+		archiveDeleteFallbackLocked(id)
 	}
 	archiveStagingMu.Unlock()
 }
@@ -244,6 +255,7 @@ func releaseArchiveStagedForLog(logID int64) {
 			delete(archiveStagingTerminals, id)
 		}
 	}
+	archiveDeleteFallbackForLogLocked(logID)
 	archiveStagingMu.Unlock()
 }
 
@@ -254,15 +266,20 @@ func archiveStagingSnapshot() (batches int, bytes int64) {
 }
 
 func archiveAttemptForLog(l *upstreamBodyLog, relayLog *dbmodel.RelayLog) int {
-	if l != nil && l.archive.attempt > 0 {
-		return l.archive.attempt
+	if l != nil {
+		if l.archive.attempt > 0 {
+			return l.archive.attempt
+		}
+		if l.archive.dispatchChecked && !l.archive.dispatched {
+			return 0
+		}
 	}
 	if relayLog != nil {
 		if attempt, ok := archiveAttemptFromAttempts(relayLog.Attempts); ok {
 			return attempt
 		}
 	}
-	return 1
+	return 0
 }
 
 func splitArchiveTokens(in []string) (hashes []string, tokens []string) {
@@ -361,17 +378,37 @@ func promoteArchiveStaged(l *upstreamBodyLog, relayLog *dbmodel.RelayLog) {
 		relayLog.ID = snowflake.GenerateID()
 	}
 	attempt := archiveAttemptForLog(l, relayLog)
-	for _, token := range tokens {
-		batch, ok := takeArchiveStagedBatch(token)
-		if !ok {
-			continue
+	var claimed map[string]bool
+	missing := false
+	promoteTokens := func(list []string) {
+		for _, token := range list {
+			batch, ok := takeArchiveStagedBatchFor(token, l.archive.lifecycle)
+			if !ok || batch == nil {
+				missing = true
+				continue
+			}
+			for i := range batch.entries {
+				e := &batch.entries[i]
+				if e.placeholder == "" {
+					continue
+				}
+				if claimed == nil {
+					claimed = make(map[string]bool)
+				}
+				claimed[e.field+"\x00"+e.placeholder] = true
+			}
+			promoteArchiveBatch(l, relayLog, batch, attempt)
 		}
-		promoteArchiveBatch(l, relayLog, batch, attempt)
+	}
+	promoteTokens(contentTokens)
+	promoteTokens(upstreamTokens)
+	if missing {
+		omitUnclaimedPendingArchivePlaceholders(l, relayLog, attempt, claimed)
 	}
 	if len(tokens) > 0 {
-		releaseArchiveStagedForLog(relayLog.ID)
+		releaseArchiveStagedForLogLifecycle(relayLog.ID, l.archive.lifecycle)
 		if l.archive.logID > 0 && l.archive.logID != relayLog.ID {
-			releaseArchiveStagedForLog(l.archive.logID)
+			releaseArchiveStagedForLogLifecycle(l.archive.logID, l.archive.lifecycle)
 		}
 	}
 }

@@ -37,6 +37,7 @@ func archiveStageMoveToTerminalLocked(id uint64, b *archiveStagedBatch, reason s
 		e.reservedBytes = 0
 		e.omittedCounted = false
 	}
+	archiveLifecycleMarkTerminalLocked(b, reason)
 	if len(archiveStagingTerminals) >= archiveStagingTerminalMaxBatches {
 		var oldestID uint64
 		var oldestTime time.Time

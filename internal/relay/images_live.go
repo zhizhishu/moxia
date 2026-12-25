@@ -84,22 +84,24 @@ func captureImagesResponse(c *gin.Context, body []byte, usage *imagesUsage) {
 			if u := strings.TrimSpace(item.URL); imageTaskValidHTTPURL(u) {
 				images = append(images, u)
 			}
-			if raw := imageTaskCompactBase64(item.Base64); capture != nil && raw != "" {
+			if capture != nil && item.Base64 != "" {
 				if capture.archive != nil {
-					placeholder, reason := capture.archive.captureBase64Payload(raw, "image", "unknown", 0)
+					placeholder, reason := capture.archive.captureBase64Payload(item.Base64, "image", "unknown", 0)
 					if placeholder != "" {
 						images = append(images, placeholder)
 					} else if reason != "" {
 						images = append(images, "[image omitted: "+reason+"]")
 					}
-				} else if decodedBase64SizeStr(raw) > logimage.MaxImageBytes {
-					images = append(images, "[image omitted: "+omitReasonTooLarge+"]")
-				} else if data, err := decodeLogBase64(raw); err == nil && len(data) > 0 {
-					placeholder, reason := capture.register(data, -1)
-					if placeholder != "" {
-						images = append(images, placeholder)
-					} else if reason != "" {
-						images = append(images, "[image omitted: "+reason+"]")
+				} else if raw := imageTaskCompactBase64(item.Base64); raw != "" {
+					if decodedBase64SizeStr(raw) > logimage.MaxImageBytes {
+						images = append(images, "[image omitted: "+omitReasonTooLarge+"]")
+					} else if data, err := decodeLogBase64(raw); err == nil && len(data) > 0 {
+						placeholder, reason := capture.register(data, -1)
+						if placeholder != "" {
+							images = append(images, placeholder)
+						} else if reason != "" {
+							images = append(images, "[image omitted: "+reason+"]")
+						}
 					}
 				}
 			}

@@ -33,6 +33,13 @@ type archiveCaptureMeta struct {
 	// snapshotted distinguishes an explicit OFF snapshot from an uninitialized
 	// meta that has not read the global policy yet.
 	snapshotted bool
+	// lifecycle retains minimal terminal descriptors for this request even if
+	// the bounded process-wide terminal table overflows.
+	lifecycle *archiveCaptureLifecycle
+	// dispatchChecked/dispatched bind attachment attempt attribution to the real
+	// upstream dispatch marker rather than assuming attempt=1.
+	dispatchChecked bool
+	dispatched      bool
 }
 
 type archiveImageEntry struct {
@@ -122,21 +129,28 @@ func ArchiveCaptureStatsSnapshot() ArchiveCaptureStats {
 // beginArchiveCapture 是请求入口唯一的策略 Load。关闭时零分配/零锁/零系统调用；
 // 开启时把已发布的不可变策略指针存到本请求 metrics，后续字段只查这份指针。
 func (m *RelayMetrics) beginArchiveCapture() {
+	m.beginArchiveCaptureWithPolicy(op.ArchivePolicySnapshot())
+}
+
+// beginArchiveCaptureWithPolicy 使用请求入口处已经拍下的不可变策略快照，
+// 避免慢读体/选路期间翻转开关把 OFF 请求套上归档或把 ON 请求丢掉。
+func (m *RelayMetrics) beginArchiveCaptureWithPolicy(p *op.ArchivePolicy) {
 	if m == nil {
 		return
 	}
-	p := op.ArchivePolicySnapshot()
 	if p == nil || !p.Enabled || m.LogID <= 0 {
 		m.archive = archiveCaptureMeta{snapshotted: true}
 		m.upstreamBodyLog.archive = m.archive
 		return
 	}
+	lc := newArchiveCaptureLifecycle()
 	m.archive = archiveCaptureMeta{
 		policy:      p,
 		logID:       m.LogID,
 		userID:      m.UserID,
 		apiKeyID:    m.APIKeyID,
 		snapshotted: true,
+		lifecycle:   lc,
 	}
 	m.upstreamBodyLog.archive = m.archive
 	archiveCaptureBegins.Add(1)
@@ -151,10 +165,22 @@ func (m *RelayMetrics) setArchiveAttempt(attempt int) {
 }
 
 func (m *RelayMetrics) setArchiveAttemptFromAttempts(attempts []dbmodel.ChannelAttempt) {
-	if m == nil || m.archive.policy == nil || len(attempts) == 0 {
+	if m == nil || m.archive.policy == nil {
 		return
 	}
-	if attempt, ok := archiveAttemptFromAttempts(attempts); ok {
+	dispatched := !m.attemptDispatchAt.IsZero() || m.attemptDispatchUnobserved
+	m.archive.dispatchChecked = true
+	m.archive.dispatched = dispatched
+	m.upstreamBodyLog.archive.dispatchChecked = true
+	m.upstreamBodyLog.archive.dispatched = dispatched
+	if idx, ok := dbmodel.RelayLogFinalSuccessAttemptIndex(attempts); ok && attempts[idx].AttemptNum > 0 {
+		m.setArchiveAttempt(attempts[idx].AttemptNum)
+		return
+	}
+	if !dispatched {
+		return
+	}
+	if attempt, ok := archiveLastCountedAttempt(attempts); ok {
 		m.setArchiveAttempt(attempt)
 	}
 }
@@ -175,6 +201,9 @@ func newLogImageCaptureFor(field string, meta *archiveCaptureMeta) *imageCapture
 		*meta = m
 	}
 	if meta != nil && meta.policy != nil && meta.policy.Enabled {
+		if meta.lifecycle == nil {
+			meta.lifecycle = newArchiveCaptureLifecycle()
+		}
 		m := *meta
 		return &imageCapture{archive: &archiveImageCapture{meta: m, field: field}}
 	}

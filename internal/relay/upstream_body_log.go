@@ -143,6 +143,7 @@ func captureOutboundMultipartBody(sink *upstreamBodyLog, bc *bodycache.BodyCache
 	capture := newLogImageCaptureFor("upstream_request_body", &sink.archive)
 	summary, total, err := summarizeOutboundMultipart(bc, srcBoundary, outBoundary, newModel, capture)
 	if err != nil {
+		capture.abort()
 		log.Warnf("failed to summarize multipart upstream request body for log: %v", err)
 		return
 	}
@@ -180,7 +181,12 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func summarizeOutboundMultipart(bc *bodycache.BodyCache, srcBoundary, outBoundary, newModel string, capture *imageCapture) (string, int64, error) {
+func summarizeOutboundMultipart(bc *bodycache.BodyCache, srcBoundary, outBoundary, newModel string, capture *imageCapture) (summaryText string, totalBytes int64, retErr error) {
+	defer func() {
+		if retErr != nil {
+			capture.abort()
+		}
+	}()
 	pr, pw := io.Pipe()
 	defer pr.Close()
 	safe.SafeGo("upstream-body-log-multipart", func() {
