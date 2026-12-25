@@ -122,6 +122,42 @@ func TestScopedDebugCaptureRequiresPositiveExplicitID(t *testing.T) {
 	}
 }
 
+func TestScopedDebugCaptureRejectsPrefixHeadersAndMalformedShapes(t *testing.T) {
+	inbound := http.Header{}
+	inbound.Set("X-Codex-Evil", "private-codex-prefix")
+	inbound.Set("X-Stainless-Evil", "private-stainless-prefix")
+	inbound.Set("X-Codex-Turn-Metadata", "not-json")
+	inbound.Set("Anthropic-Version", "2023-06-01-extra")
+	inbound.Set("X-Stainless-Timeout", "12ms")
+	inbound.Set("X-Request-Id", "bad value")
+	inbound.Set("Retry-After", "tomorrow")
+	inbound.Set("Content-Type", "application/json; charset=utf-8")
+	inbound.Set("X-Codex-Beta-Features", "remote_compaction_v2")
+	inbound.Set("X-Codex-Window-Id", "probe-session:0")
+	inbound.Set("X-Openai-Internal-Codex-Responses-Lite", "true")
+	inbound.Set("Date", "Wed, 21 Oct 2015 07:28:00 GMT")
+	projected := scopedHeaderProjection(inbound, nil, true)
+	got := map[string]string{}
+	for _, h := range projected {
+		got[h.Name] = h.Value
+	}
+	for _, name := range []string{
+		"X-Codex-Evil", "X-Stainless-Evil", "X-Codex-Turn-Metadata",
+		"Anthropic-Version", "X-Stainless-Timeout", "X-Request-Id", "Retry-After",
+	} {
+		if got[name] != dbmodel.RelayLogDebugHeaderHiddenTag {
+			t.Fatalf("%s must be hidden for prefix/malformed shape, got %q", name, got[name])
+		}
+	}
+	if got["Content-Type"] != "application/json; charset=utf-8" ||
+		got["X-Codex-Beta-Features"] != "remote_compaction_v2" ||
+		got["X-Codex-Window-Id"] != "probe-session:0" ||
+		got["X-Openai-Internal-Codex-Responses-Lite"] != "true" ||
+		got["Date"] != "Wed, 21 Oct 2015 07:28:00 GMT" {
+		t.Fatalf("valid exact-allowlist headers lost: %#v", got)
+	}
+}
+
 func TestScopedDebugCaptureProjectsSafeProtocolAndTiming(t *testing.T) {
 	const (
 		inboundAuth     = "Bearer sk-moxia-inbound-secret-abcdef0123456789"
@@ -148,7 +184,7 @@ func TestScopedDebugCaptureProjectsSafeProtocolAndTiming(t *testing.T) {
 		"User-Agent":          {"debug-test-client/1.0"},
 		"Anthropic-Beta":      {"beta-normal", "echo " + inboundAlias},
 		"X-Long":              {strings.Repeat("x", 4096)},
-		"X-Stainless-Timeout": {strings.Repeat("z", 4096)},
+		"X-Stainless-Timeout": {strings.Repeat("1", 4096)},
 		"X-Unknown":           {"private " + inboundAlias},
 	}
 	inboundBefore := inbound.Clone()

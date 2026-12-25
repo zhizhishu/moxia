@@ -11,7 +11,9 @@ package relay
 // 采集只读请求/响应对象，不改动真实传输字节。
 
 import (
+	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 	"net/url"
 	"sort"
@@ -105,18 +107,122 @@ func scopedSensitiveHeader(name string) bool {
 	return strings.HasSuffix(n, "-key") || strings.HasSuffix(n, "_key")
 }
 
-// scopedProtocolHeader 是允许保留值的安全协议元数据白名单；其它头只保存名字与隐藏标记。
+// scopedProtocolHeader 是允许保留值的安全协议元数据精确白名单；其它头只保存名字与隐藏标记。
 func scopedProtocolHeader(name string) bool {
-	n := strings.ToLower(strings.TrimSpace(name))
-	switch n {
+	return scopedProtocolHeaderShape(name) != nil
+}
+
+// scopedProtocolHeaderShape returns the exact value-shape check for a safe header.
+func scopedProtocolHeaderShape(name string) func(string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "accept", "accept-encoding", "accept-language", "cache-control",
-		"connection", "content-encoding", "content-length", "content-type",
-		"date", "originator", "retry-after", "server", "transfer-encoding",
-		"user-agent", "anthropic-version", "anthropic-beta", "openai-beta",
-		"x-request-id", "request-id", "openai-processing-ms":
-		return true
+		"connection", "content-encoding", "server", "transfer-encoding",
+		"user-agent", "anthropic-beta", "openai-beta", "x-codex-beta-features",
+		"x-codex-exclude", "x-codex-exclude-stream-fields":
+		return scopedPrintableHeader
+	case "content-length", "openai-processing-ms", "x-stainless-timeout",
+		"x-stainless-read-timeout", "x-stainless-connect-timeout", "x-stainless-retry-count":
+		return scopedDigitsHeader
+	case "originator", "x-request-id", "request-id", "x-stainless-lang",
+		"x-stainless-runtime", "x-stainless-runtime-version", "x-stainless-package-version",
+		"x-stainless-os", "x-stainless-arch", "x-stainless-helper-method",
+		"x-codex-window-id", "x-codex-installation-id":
+		return scopedTokenHeader
+	case "content-type":
+		return scopedMediaTypeHeader
+	case "date":
+		return scopedHTTPDateHeader
+	case "retry-after":
+		return scopedRetryAfterHeader
+	case "anthropic-version":
+		return scopedVersionDateHeader
+	case "x-codex-turn-metadata":
+		return scopedJSONObjectHeader
+	case "x-openai-internal-codex-responses-lite":
+		return scopedBoolHeader
+	default:
+		return nil
 	}
-	return strings.HasPrefix(n, "x-stainless-") || strings.HasPrefix(n, "x-codex-")
+}
+
+func scopedPrintableHeader(v string) bool {
+	if strings.TrimSpace(v) == "" {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x20 || v[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func scopedTokenHeader(v string) bool {
+	if v == "" {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			strings.ContainsRune("!#$%&'*+-.^_`|~:/", rune(c)) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func scopedDigitsHeader(v string) bool {
+	if v == "" {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func scopedVersionDateHeader(v string) bool {
+	if len(v) != 10 || v[4] != '-' || v[7] != '-' {
+		return false
+	}
+	for i, c := range []byte(v) {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func scopedHTTPDateHeader(v string) bool {
+	_, err := http.ParseTime(v)
+	return err == nil
+}
+
+func scopedMediaTypeHeader(v string) bool {
+	if !scopedPrintableHeader(v) {
+		return false
+	}
+	_, _, err := mime.ParseMediaType(v)
+	return err == nil
+}
+
+func scopedRetryAfterHeader(v string) bool {
+	return scopedDigitsHeader(v) || scopedHTTPDateHeader(v)
+}
+
+func scopedJSONObjectHeader(v string) bool {
+	trimmed := strings.TrimSpace(v)
+	return strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed))
+}
+
+func scopedBoolHeader(v string) bool {
+	return strings.EqualFold(v, "true") || strings.EqualFold(v, "false")
 }
 
 func scopedInboundSecrets(h http.Header) []string {
@@ -174,7 +280,7 @@ func scopedHeaderProjection(h http.Header, secrets []string, inbound bool) []dbm
 		}
 		value := dbmodel.RelayLogDebugHeaderHiddenTag
 		if scopedProtocolHeader(name) {
-			value = scopedHeaderValue(h[name], secrets)
+			value = scopedHeaderValue(name, h[name], secrets)
 		}
 		out = append(out, dbmodel.RelayLogDebugHeader{
 			Name:  truncateUTF8(name, 128),
@@ -184,20 +290,40 @@ func scopedHeaderProjection(h http.Header, secrets []string, inbound bool) []dbm
 	return out
 }
 
-// scopedHeaderValue 在截断前检查所有重复值：任一值命中已知凭据或凭据形状就整头隐藏。
-func scopedHeaderValue(values []string, secrets []string) string {
+// scopedHeaderValue 在截断前检查所有重复值：任一值形态不符、命中已知凭据或凭据形状就整头隐藏。
+func scopedHeaderValue(name string, values []string, secrets []string) string {
 	if len(values) == 0 {
+		return dbmodel.RelayLogDebugHeaderHiddenTag
+	}
+	shape := scopedProtocolHeaderShape(name)
+	if shape == nil {
 		return dbmodel.RelayLogDebugHeaderHiddenTag
 	}
 	for _, raw := range values {
 		if raw == "" {
 			continue
 		}
-		if adminSafeUpstreamText(raw, secrets...) != raw {
+		if !shape(raw) || adminSafeUpstreamText(raw, secrets...) != raw {
 			return dbmodel.RelayLogDebugHeaderHiddenTag
 		}
 	}
-	return truncateUTF8(strings.Join(values, ", "), dbmodel.RelayLogDebugMaxHeaderValue)
+	joined := strings.Join(values, ", ")
+	if !scopedJoinedHeaderSafe(joined) {
+		return dbmodel.RelayLogDebugHeaderHiddenTag
+	}
+	return truncateUTF8(joined, dbmodel.RelayLogDebugMaxHeaderValue)
+}
+
+func scopedJoinedHeaderSafe(v string) bool {
+	if strings.TrimSpace(v) == "" {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x20 || v[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func scopedDebugURL(u *url.URL, secrets []string) string {
