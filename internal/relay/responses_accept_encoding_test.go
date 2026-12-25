@@ -174,6 +174,9 @@ func TestResponsesCompressedSSEDecodesEventsUsageAndHeaders(t *testing.T) {
 			if got := rec.Header().Get("Content-Encoding"); got != "" {
 				t.Fatalf("downstream Content-Encoding = %q, want absent", got)
 			}
+			if got := rec.Header().Get("Content-Length"); got != "" && got != strconv.Itoa(rec.Body.Len()) {
+				t.Fatalf("downstream Content-Length = %q, body len=%d", got, rec.Body.Len())
+			}
 			body := rec.Body.String()
 			if bytes.Equal(rec.Body.Bytes(), compressed) {
 				t.Fatal("downstream body must be decoded, not raw upstream compressed bytes")
@@ -182,6 +185,9 @@ func TestResponsesCompressedSSEDecodesEventsUsageAndHeaders(t *testing.T) {
 			var deltas []string
 			completed := 0
 			for _, ev := range events {
+				if strings.TrimSpace(ev.data) == "[DONE]" {
+					continue
+				}
 				payload := decodeNativeEvent(t, ev.data)
 				switch payload["type"] {
 				case "response.output_text.delta":
