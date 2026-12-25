@@ -311,3 +311,58 @@ func TestTransparentModeLeavesClaudeBehaviorUnchanged(t *testing.T) {
 		t.Fatalf("claude User-Agent = %q, want %q", got, defaultClaudeUserAgent)
 	}
 }
+
+func TestTransparentModeRequiresPairedOfficialIdentity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Request.Header.Set("User-Agent", "curl/8.0.0")
+	c.Request.Header.Set("Originator", "curl")
+	c.Request.Header.Set("Session-Id", "foreign-session")
+
+	channel := &dbmodel.Channel{
+		Type:  outbound.OutboundTypeOpenAIResponse,
+		Cloak: dbmodel.ChannelCloak{Mode: "transparent"},
+	}
+	upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses", nil)
+	ra := &relayAttempt{
+		relayRequest: &relayRequest{
+			c:               c,
+			inboundType:     inbound.InboundTypeOpenAIResponse,
+			internalRequest: &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"},
+		},
+		channel: channel,
+	}
+	ra.copyHeaders(upstreamReq)
+	if got := upstreamReq.Header.Get("User-Agent"); got != defaultCodexUserAgent {
+		t.Fatalf("User-Agent = %q, want profile pair %q", got, defaultCodexUserAgent)
+	}
+	if got := upstreamReq.Header.Get("Originator"); got != defaultCodexOriginator {
+		t.Fatalf("Originator = %q, want profile pair %q", got, defaultCodexOriginator)
+	}
+	if got := upstreamReq.Header.Get("Session-Id"); got == "foreign-session" {
+		t.Fatalf("foreign session id must not pass through: %q", got)
+	}
+
+	// A deprecated TUI pair is also not an official passthrough identity.
+	c2, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c2.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c2.Request.Header.Set("User-Agent", "codex-tui-rs/0.180.0 (Ubuntu)")
+	c2.Request.Header.Set("Originator", "codex-tui-rs")
+	upstreamReq2 := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses", nil)
+	ra2 := &relayAttempt{
+		relayRequest: &relayRequest{
+			c:               c2,
+			inboundType:     inbound.InboundTypeOpenAIResponse,
+			internalRequest: &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"},
+		},
+		channel: channel,
+	}
+	ra2.copyHeaders(upstreamReq2)
+	if got := upstreamReq2.Header.Get("User-Agent"); got != defaultCodexUserAgent {
+		t.Fatalf("tui User-Agent = %q, want profile pair %q", got, defaultCodexUserAgent)
+	}
+	if got := upstreamReq2.Header.Get("Originator"); got != defaultCodexOriginator {
+		t.Fatalf("tui Originator = %q, want profile pair %q", got, defaultCodexOriginator)
+	}
+}

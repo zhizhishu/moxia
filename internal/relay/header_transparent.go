@@ -29,6 +29,13 @@ func transparentResponsesHeaderMode(channel *dbmodel.Channel) bool {
 	return responsesCodexHeaderChannel(channel) && isTransparentForwardMode(channel.Cloak)
 }
 
+// transparentResponsesHeaderModeFor additionally requires the caller to present a
+// self-consistent official Codex identity: transparent mode is a passthrough of
+// that identity, never a blanket bypass for arbitrary/foreign clients.
+func transparentResponsesHeaderModeFor(channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string) bool {
+	return transparentResponsesHeaderMode(channel) && isPairedOfficialCodexIdentity(inboundUserAgent, inboundOriginator)
+}
+
 func codexPairedToken(ua, originator string) (string, bool) {
 	ua = strings.TrimSpace(ua)
 	originator = strings.TrimSpace(originator)
@@ -49,7 +56,7 @@ func codexPairedToken(ua, originator string) (string, bool) {
 // family to the synthesis whitelist or invents an identity for a non-Codex client.
 func isPairedOfficialCodexIdentity(ua, originator string) bool {
 	token, ok := codexPairedToken(ua, originator)
-	if !ok || token == "codex-tui" {
+	if !ok || strings.HasPrefix(token, "codex-tui") {
 		return false
 	}
 	return token == "codex" || strings.HasPrefix(token, "codex_") ||
@@ -57,9 +64,6 @@ func isPairedOfficialCodexIdentity(ua, originator string) bool {
 }
 
 func codexIdentityPairForChannel(channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string, fp resolvedFingerprint) (string, string) {
-	if transparentResponsesHeaderMode(channel) {
-		return strings.TrimSpace(inboundUserAgent), strings.TrimSpace(inboundOriginator)
-	}
 	if responsesCodexHeaderChannel(channel) && isPairedOfficialCodexIdentity(inboundUserAgent, inboundOriginator) {
 		return strings.TrimSpace(inboundUserAgent), strings.TrimSpace(inboundOriginator)
 	}
@@ -146,7 +150,7 @@ func applyTransparentCodexHeaders(req *http.Request, channel *dbmodel.Channel, i
 }
 
 func applyCodexHeaderDefaultsForChannel(req *http.Request, internalRequest *transformermodel.InternalLLMRequest, fp resolvedFingerprint, channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string) {
-	if transparentResponsesHeaderMode(channel) {
+	if transparentResponsesHeaderModeFor(channel, inboundUserAgent, inboundOriginator) {
 		applyTransparentCodexHeaders(req, channel, inboundUserAgent, inboundOriginator)
 		return
 	}

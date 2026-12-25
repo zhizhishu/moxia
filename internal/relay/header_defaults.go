@@ -67,7 +67,15 @@ func ApplyChannelWireHeaders(req *http.Request, options ChannelWireHeaderOptions
 	if req == nil || options.Channel == nil {
 		return
 	}
-	if transparentResponsesHeaderMode(options.Channel) {
+	transparentUA := strings.TrimSpace(options.InboundUserAgent)
+	transparentOriginator := strings.TrimSpace(options.InboundOriginator)
+	if transparentUA == "" {
+		transparentUA = strings.TrimSpace(req.Header.Get("User-Agent"))
+	}
+	if transparentOriginator == "" {
+		transparentOriginator = strings.TrimSpace(req.Header.Get("Originator"))
+	}
+	if transparentResponsesHeaderModeFor(options.Channel, transparentUA, transparentOriginator) {
 		applyTransparentChannelWireHeaders(req, options)
 		return
 	}

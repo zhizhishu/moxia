@@ -17,9 +17,9 @@ import (
 // copyHeaders 复制请求头，过滤 hop-by-hop 头
 func (ra *relayAttempt) copyHeaders(outboundRequest *http.Request) {
 	cliShapedCaller := clientIsCLIShaped(ra.c.Request)
-	transparent := transparentResponsesHeaderMode(ra.channel)
-	allowCodexBusiness := responsesCodexHeaderChannel(ra.channel) &&
-		(transparent || isPairedOfficialCodexIdentity(ra.c.Request.UserAgent(), ra.c.Request.Header.Get("Originator")))
+	pairedOfficial := isPairedOfficialCodexIdentity(ra.c.Request.UserAgent(), ra.c.Request.Header.Get("Originator"))
+	transparent := transparentResponsesHeaderModeFor(ra.channel, ra.c.Request.UserAgent(), ra.c.Request.Header.Get("Originator"))
+	allowCodexBusiness := responsesCodexHeaderChannel(ra.channel) && (transparent || pairedOfficial)
 	for key, values := range ra.c.Request.Header {
 		if !shouldForwardClientHeaderForRequest(key, cliShapedCaller, allowCodexBusiness, transparent) {
 			continue
