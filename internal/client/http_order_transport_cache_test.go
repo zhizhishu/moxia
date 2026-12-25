@@ -163,4 +163,3 @@ func lenOrderCache(rt *faceKeyedPlainTransport) int {
 	defer rt.mu.Unlock()
 	return len(rt.byOrder)
 }
-
