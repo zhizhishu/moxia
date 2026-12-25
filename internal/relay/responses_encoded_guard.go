@@ -22,8 +22,9 @@ import (
 // the SSE scanner's decoded chunk (bounded by encodedDecodedReadChunk) so a
 // late upstream error event can never be flushed before its safe projection.
 const (
-	encodedRawReadChunk     = 512
-	encodedDecodedReadChunk = 512
+	encodedRawReadChunk       = 512
+	encodedDecodedReadChunk   = 512
+	encodedDecodedBufferLimit = 1 << 20
 )
 
 func encodedResponsesHoldback(encoding string) int {
@@ -40,6 +41,9 @@ func (p *encodedResponsesPassthrough) pendingLenLocked() int {
 }
 
 func (p *encodedResponsesPassthrough) flushLocked(force bool) error {
+	if p.projectionNeeded {
+		return nil
+	}
 	limit := p.holdback
 	if force {
 		limit = 0
@@ -82,6 +86,37 @@ func (p *encodedResponsesPassthrough) writeRawBytesLocked(b []byte) error {
 	}
 	p.w.Flush()
 	p.wroteRaw = true
+	p.decoded = nil
+	p.decodedOverflow = false
+	return nil
+}
+
+func (p *encodedResponsesPassthrough) markProjectionNeeded() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.projectionNeeded = true
+	p.pending = nil
+	p.pendingHead = 0
+	p.mu.Unlock()
+}
+
+func (p *encodedResponsesPassthrough) bufferDecoded(data []byte) error {
+	if p == nil || len(data) == 0 {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stopped || p.wroteRaw || p.failureWritten || p.aborted || p.decodedOverflow {
+		return nil
+	}
+	if len(p.decoded)+len(data) > encodedDecodedBufferLimit {
+		p.decoded = nil
+		p.decodedOverflow = true
+		return nil
+	}
+	p.decoded = append(p.decoded, data...)
 	return nil
 }
 
@@ -187,6 +222,11 @@ func (p *encodedResponsesPassthrough) writeResponsesFailure(c *gin.Context, requ
 		p.mu.Unlock()
 		return false
 	}
+	if p.projectionNeeded && p.wroteRaw {
+		p.mu.Unlock()
+		p.abortConnection(c)
+		return true
+	}
 	if p.wroteRaw {
 		if p.encoding != "gzip" && p.encoding != "zstd" {
 			p.mu.Unlock()
@@ -260,6 +300,30 @@ func (ra *relayAttempt) finishEncodedResponsesStream(p *encodedResponsesPassthro
 	if p == nil {
 		return
 	}
+	p.mu.Lock()
+	projectionNeeded, wroteRaw := p.projectionNeeded, p.wroteRaw
+	if projectionNeeded && wroteRaw {
+		p.mu.Unlock()
+		p.abortConnection(ra.c)
+		return
+	}
+	if projectionNeeded {
+		decoded := append([]byte(nil), p.decoded...)
+		usable := !p.decodedOverflow && len(decoded) > 0
+		p.aborted, p.stopped = true, true
+		p.pending, p.pendingHead = nil, 0
+		p.mu.Unlock()
+		if usable && ra != nil && ra.c != nil && ra.c.Writer != nil {
+			ra.c.Writer.Header().Del("Content-Encoding")
+			_, _ = ra.c.Writer.Write(decoded)
+			ra.c.Writer.Flush()
+			ra.clearEncodedResponsesPassthrough()
+			return
+		}
+		p.abortConnection(ra.c)
+		return
+	}
+	p.mu.Unlock()
 	p.flushArmedBeforeFinish()
 	p.stopRaw()
 	if p.wroteAnyRaw() {

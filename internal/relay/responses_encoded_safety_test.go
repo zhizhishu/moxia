@@ -47,6 +47,27 @@ func TestResponsesEncodedSSEUpstreamErrorUsesUnifiedProjection(t *testing.T) {
 	}
 }
 
+func TestResponsesEncodedSSEProjectionFallsBackToProjectedDecodedEvents(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayErrorDB(t)
+	upstreamBody := sseDataLines(
+		`{"type":"response.created","sequence_number":0,"response":{"id":"resp_enc_proj","object":"response","created_at":123,"model":"enc-model","status":"in_progress","output":[],"service_tier":"priority","system_fingerprint":"fp_up"}}`,
+		`{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_enc_proj","output_index":0,"content_index":0,"delta":"Hello"}`,
+		`{"type":"response.completed","sequence_number":2,"response":{"id":"resp_enc_proj","object":"response","created_at":123,"model":"enc-model","status":"completed","output":[{"id":"msg_enc_proj","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Hello","annotations":[]}]}],"usage":{"input_tokens":2,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":3},"service_tier":"priority","system_fingerprint":"fp_up"}}`,
+	)
+	rec, _, _ := runEncodedResponsesSSE(t, ctx, "gzip", upstreamBody)
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("projected fallback must drop Content-Encoding, got %q", got)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "service_tier") || strings.Contains(body, "system_fingerprint") {
+		t.Fatalf("projected fallback kept cleared identity fields: %s", body)
+	}
+	if !strings.Contains(body, `"type":"response.completed"`) || !strings.Contains(body, `"text":"Hello"`) {
+		t.Fatalf("projected fallback lost events: %s", body)
+	}
+}
+
 func TestResponsesEncodedSSELargeMidStreamErrorAbortsWithoutLeak(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)

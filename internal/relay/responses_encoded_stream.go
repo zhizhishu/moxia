@@ -26,22 +26,25 @@ const encodedResponsesStreamKey = "moxia_encoded_responses_stream"
 var errEncodedResponsesStopped = errors.New("encoded responses stream stopped")
 
 type encodedResponsesPassthrough struct {
-	mu             sync.Mutex
-	w              gin.ResponseWriter
-	encoding       string
-	headerValue    string
-	holdback       int
-	stream         bool
-	enabled        bool
-	armed          bool
-	stopped        bool
-	failureWritten bool
-	aborted        bool
-	midStreamError bool
-	wroteRaw       bool
-	writeErr       error
-	pending        []byte
-	pendingHead    int
+	mu               sync.Mutex
+	w                gin.ResponseWriter
+	encoding         string
+	headerValue      string
+	holdback         int
+	stream           bool
+	enabled          bool
+	armed            bool
+	stopped          bool
+	failureWritten   bool
+	aborted          bool
+	midStreamError   bool
+	wroteRaw         bool
+	writeErr         error
+	pending          []byte
+	pendingHead      int
+	decoded          []byte
+	decodedOverflow  bool
+	projectionNeeded bool
 }
 
 type encodedPassthroughRawReader struct {
@@ -229,6 +232,9 @@ func (p *encodedResponsesPassthrough) appendRawLocked(b []byte) error {
 	if p.writeErr != nil {
 		return p.writeErr
 	}
+	if p.projectionNeeded {
+		return nil
+	}
 	p.pending = append(p.pending, b...)
 	if p.enabled {
 		return p.flushLocked(false)
@@ -242,6 +248,9 @@ func (p *encodedResponsesPassthrough) appendRawByteLocked(b byte) error {
 	}
 	if p.writeErr != nil {
 		return p.writeErr
+	}
+	if p.projectionNeeded {
+		return nil
 	}
 	p.pending = append(p.pending, b)
 	if p.enabled {
@@ -355,6 +364,9 @@ func (ra *relayAttempt) attachEncodedResponsesStream(response *http.Response, ou
 func commitStreamPrelude(encoded *encodedResponsesPassthrough, prelude *streamPreludeBuffer) ([]byte, error) {
 	pending := prelude.commit()
 	if encoded != nil {
+		if err := encoded.bufferDecoded(pending); err != nil {
+			return nil, err
+		}
 		encoded.armFlush()
 		return nil, nil
 	}

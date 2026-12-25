@@ -247,7 +247,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			return nil
 		}
 		if encodedPassthrough != nil {
-			return nil
+			return encodedPassthrough.bufferDecoded(data)
 		}
 		if _, err := ra.c.Writer.Write(data); err != nil {
 			log.Infof("client disconnected during stream write: %v", err)

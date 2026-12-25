@@ -192,6 +192,7 @@ type nativeResponsesEventDecision struct {
 	raw      []byte
 	key      string
 	terminal bool
+	changed  bool
 }
 
 // decideNativeResponsesEvent returns ok=true only for a genuine, projection-
@@ -206,7 +207,7 @@ func (ra *relayAttempt) decideNativeResponsesEvent(eventType string, class strea
 	if ra != nil && ra.relayRequest != nil {
 		alias = strings.TrimSpace(ra.requestModel)
 	}
-	projected, _, err := projectNativeResponsesEventData(data, alias)
+	projected, changed, err := projectNativeResponsesEventData(data, alias)
 	if err != nil {
 		return nativeResponsesEventDecision{}, false, err
 	}
@@ -214,6 +215,7 @@ func (ra *relayAttempt) decideNativeResponsesEvent(eventType string, class strea
 		raw:      formatNativeResponsesSSE(eventType, []byte(projected)),
 		key:      nativeResponsesEventKey(data),
 		terminal: class.eventType == "response.completed",
+		changed:  changed,
 	}, true, nil
 }
 
@@ -430,6 +432,11 @@ func (ra *relayAttempt) resolveNativeResponsesEvent(state *nativeResponsesStream
 		}
 		if ok {
 			nativeChunk, nativeKey = decision.raw, decision.key
+			if decision.changed && ra != nil {
+				if p := encodedResponsesPassthroughFromGin(ra.c); p != nil {
+					p.markProjectionNeeded()
+				}
+			}
 			if decision.terminal {
 				state.terminalSeen = true
 			}
