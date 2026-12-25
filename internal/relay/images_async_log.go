@@ -98,7 +98,7 @@ func NewImageTaskLog(task model.ImageTask) *ImageTaskLog {
 	}
 	// 调试模式：执行器这一次上游调用的明细。耗时以「开始执行」为起点（不含排队）；
 	// 异步任务没有入站请求头可记（提交时的请求早就结束了）。
-	m.debug = newDebugRecorder(time.Now(), nil)
+	m.debug = newDebugRecorderForAPIKey(m.APIKeyID, time.Now(), nil)
 	return &ImageTaskLog{metrics: m, task: task, channelID: task.ChannelID, keyID: task.ChannelKeyID}
 }
 

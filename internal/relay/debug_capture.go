@@ -49,6 +49,11 @@ type debugRecorder struct {
 
 	targetSecrets       []string
 	targetHeaderSecrets []string
+
+	// scoped 只由进程内显式启用的 API Key ID 安全诊断模式设置；
+	// 默认 false，保持既有 log_mode=debug 契约不变。
+	scoped        bool
+	scopedSecrets []string
 }
 
 type debugCall struct {
@@ -78,7 +83,7 @@ func (m *RelayMetrics) enableDebugCapture(inbound http.Header) {
 	if m == nil {
 		return
 	}
-	m.debug = newDebugRecorder(m.StartTime, inbound)
+	m.debug = newDebugRecorderForAPIKey(m.APIKeyID, m.StartTime, inbound)
 }
 
 // debugRoute 记下一次选路：分组、模式（优先/轮询）、候选顺序与原因。
@@ -103,6 +108,9 @@ func (d *debugRecorder) route(stage string, group dbmodel.Group, iter *balancer.
 	if iter != nil {
 		route.Candidates = iter.Len()
 		route.Trace = truncateUTF8(iter.DecisionTrace(), dbmodel.RelayLogDebugMaxRouteTrace)
+	}
+	if d.scoped {
+		scopedProjectRoute(&route)
 	}
 	d.mu.Lock()
 	if len(d.routes) >= dbmodel.RelayLogDebugMaxRoutes {
@@ -206,6 +214,10 @@ func (c *debugCall) end(req *http.Request, resp *http.Response, err error) {
 	if c == nil {
 		return
 	}
+	if c.d.scoped {
+		c.endScoped(req, resp, err)
+		return
+	}
 	headerMs := time.Since(c.sentAt).Milliseconds()
 	var method, url string
 	var reqHeaders []dbmodel.RelayLogDebugHeader
@@ -251,7 +263,7 @@ func (c *debugCall) end(req *http.Request, resp *http.Response, err error) {
 
 // errorBody 记下上游非 2xx 的原文（渠道凭据遮蔽、上限 8KB）。body 是已经读出来的副本。
 func (c *debugCall) errorBody(body []byte) {
-	if c == nil || len(body) == 0 {
+	if c == nil || c.d.scoped || len(body) == 0 {
 		return
 	}
 	text := truncateUTF8(adminSafeUpstreamText(string(body), c.secrets...), dbmodel.RelayLogDebugMaxErrorBody)
@@ -262,7 +274,7 @@ func (c *debugCall) errorBody(body []byte) {
 
 // note 给这次上游调用追加一句「网关接下来做了什么」。
 func (c *debugCall) note(note string) {
-	if c == nil || note == "" {
+	if c == nil || c.d.scoped || note == "" {
 		return
 	}
 	c.d.mu.Lock()
@@ -339,6 +351,9 @@ func (d *debugRecorder) build(duration time.Duration, firstToken time.Time) *dbm
 	}
 	start := d.start
 	d.mu.Unlock()
+	if d.scoped {
+		scopedProjectInfo(info)
+	}
 	sort.SliceStable(info.Calls, func(i, j int) bool { return info.Calls[i].StartMs < info.Calls[j].StartMs })
 
 	info.Timing = debugTiming(duration, start, firstToken, info.Calls)

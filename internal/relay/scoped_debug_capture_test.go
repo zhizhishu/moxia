@@ -1,0 +1,312 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+)
+
+func TestScopedDebugCaptureRequiresPositiveExplicitID(t *testing.T) {
+	setupRelayErrorDB(t)
+	if err := op.SettingSetString(dbmodel.SettingKeyLogMode, dbmodel.LogModeNormal); err != nil {
+		t.Fatalf("set normal log mode: %v", err)
+	}
+	op.LogModeOnSettingChanged(dbmodel.SettingKeyLogMode)
+	levelBefore := log.GetLevel()
+
+	for _, bad := range []int{0, -1, -99} {
+		disable, err := enableScopedDebugCapture(bad)
+		if err == nil || disable != nil {
+			t.Fatalf("enable scoped capture(%d) = (%v, %v), want error", bad, disable, err)
+		}
+		if scopedDebugCaptureActive(bad) {
+			t.Fatalf("invalid api key id %d must never be active", bad)
+		}
+	}
+
+	disable, err := enableScopedDebugCapture(42)
+	if err != nil {
+		t.Fatalf("enable scoped capture(42): %v", err)
+	}
+	t.Cleanup(disable)
+	if !scopedDebugCaptureActive(42) {
+		t.Fatal("explicit positive id must be active")
+	}
+	for _, other := range []int{0, 7, 41, 43, -42} {
+		if scopedDebugCaptureActive(other) {
+			t.Fatalf("only the explicit id may be active, got %d", other)
+		}
+	}
+	if op.LogModeDebugActive() {
+		t.Fatal("scoped capture must not turn on global log_mode=debug")
+	}
+	if mode, err := op.SettingGetString(dbmodel.SettingKeyLogMode); err != nil || mode != dbmodel.LogModeNormal {
+		t.Fatalf("scoped capture changed persisted log_mode: %q err=%v", mode, err)
+	}
+	if log.GetLevel() != levelBefore {
+		t.Fatalf("scoped capture changed runtime log level: %q -> %q", levelBefore, log.GetLevel())
+	}
+
+	inbound := http.Header{
+		"Authorization":    {"Bearer scoped-inbound-secret-123"},
+		"Cookie":           {"session=scoped-cookie-secret"},
+		"Anthropic-Version": {"2023-06-01"},
+		"X-Unknown":        {"user-private-value"},
+	}
+	enabled := NewRelayMetrics(42, 1, "", "m", nil)
+	enabled.enableDebugCapture(inbound)
+	if enabled.debug == nil || !enabled.debug.scoped {
+		t.Fatal("enabled api key id must attach the scoped safe recorder")
+	}
+	info := enabled.buildDebugInfo(time.Second)
+	if info == nil {
+		t.Fatal("enabled scoped capture must build safe info")
+	}
+	raw, _ := json.Marshal(info)
+	for _, secret := range []string{"scoped-inbound-secret-123", "scoped-cookie-secret", "user-private-value"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("scoped inbound projection leaked %q: %s", secret, raw)
+		}
+	}
+	for _, h := range info.InboundHeaders {
+		if scopedSensitiveHeader(h.Name) {
+			t.Fatalf("scoped inbound must not store credential header %q", h.Name)
+		}
+	}
+
+	other := NewRelayMetrics(7, 1, "", "m", nil)
+	other.enableDebugCapture(inbound)
+	if other.debug != nil {
+		t.Fatal("another api key id must not attach a recorder")
+	}
+	zero := NewRelayMetrics(0, 1, "", "m", nil)
+	zero.enableDebugCapture(inbound)
+	if zero.debug != nil {
+		t.Fatal("zero api key id must not attach a recorder")
+	}
+
+	rawMetrics := newRawProtocolRelayMetrics(42, 1, "", "m", "responses", "/v1/responses")
+	ctx := rawMetrics.enableDebugCapture(context.Background(), inbound)
+	if rawMetrics.debug == nil || debugRecorderFrom(ctx) != rawMetrics.debug {
+		t.Fatal("raw protocol metrics must attach the scoped recorder")
+	}
+	rawOther := newRawProtocolRelayMetrics(0, 1, "", "m", "responses", "/v1/responses")
+	rawOther.enableDebugCapture(context.Background(), inbound)
+	if rawOther.debug != nil {
+		t.Fatal("raw protocol zero id must not attach a recorder")
+	}
+	imgMetrics := newImagesRelayMetrics(42, 1, "", "img", "images_generations", "/v1/images/generations")
+	imgMetrics.enableDebugCapture(context.Background(), inbound)
+	if imgMetrics.debug == nil {
+		t.Fatal("images metrics must attach the scoped recorder")
+	}
+
+	disable()
+	disable()
+	if scopedDebugCaptureActive(42) {
+		t.Fatal("disable must remove the explicit id")
+	}
+	afterDisable := NewRelayMetrics(42, 1, "", "m", nil)
+	afterDisable.enableDebugCapture(inbound)
+	if afterDisable.debug != nil {
+		t.Fatal("disabled scoped capture must not attach a recorder")
+	}
+}
+
+func TestScopedDebugCaptureProjectsSafeProtocolAndTiming(t *testing.T) {
+	const (
+		inboundAuth     = "Bearer sk-moxia-inbound-secret-abcdef0123456789"
+		inboundToken    = "sk-moxia-inbound-secret-abcdef0123456789"
+		inboundCookie   = "session=cookie-secret-value-42"
+		inboundAlias    = "alias-secret-value-77"
+		googleAlias     = "google-alias-secret-88"
+		mjAlias         = "mj-alias-secret-99"
+		channelKey      = "sk-channel-secret-0123456789abcdef"
+		issuedCookie    = "upstream-session=issued-cookie-secret"
+		issuedCookieVal = "issued-cookie-secret"
+		issuedToken     = "issued-credential-token-value"
+	)
+
+	inbound := http.Header{
+		"Authorization":     {inboundAuth},
+		"aUtHoRiZaTiOn":     {"Bearer " + inboundToken},
+		"Cookie":            {inboundCookie},
+		"x-api-key":         {inboundAlias},
+		"X-Goog-Api-Key":    {googleAlias},
+		"MJ-API-SECRET":     {mjAlias},
+		"X-Auth-Token":      {inboundAlias},
+		"Anthropic-Version": {"2023-06-01"},
+		"User-Agent":        {"debug-test-client/1.0"},
+		"Anthropic-Beta":    {"beta-normal", "echo " + inboundAlias},
+		"X-Long":            {strings.Repeat("x", 4096)},
+		"X-Stainless-Timeout": {strings.Repeat("z", 4096)},
+		"X-Unknown":         {"private " + inboundAlias},
+	}
+	inboundBefore := inbound.Clone()
+
+	start := time.Now().Add(-time.Second)
+	d := newScopedDebugRecorder(start, inbound)
+	if !reflect.DeepEqual(inboundBefore, inbound) {
+		t.Fatal("scoped recorder construction mutated inbound headers")
+	}
+
+	channel := &dbmodel.Channel{
+		ID:   11,
+		Name: "private-channel-name",
+		Keys: []dbmodel.ChannelKey{{ChannelKey: channelKey}},
+	}
+	d.target(channel, 7, channelKey)
+	d.route("primary", dbmodel.Group{ID: 5, Name: "private-group", Mode: dbmodel.GroupModeFillFirst}, nil, true)
+	call := d.beginTarget()
+
+	reqURL, err := url.Parse("http://user:pass@upstream.example:8443/v1/chat/completions?key=" + channelKey + "&foo=bar#frag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &http.Request{
+		Method: http.MethodPost,
+		URL:    reqURL,
+		Header: http.Header{
+			"Authorization":     {"Bearer " + channelKey},
+			"x-api-key":         {"dup-channel-1", "dup-channel-2"},
+			"Content-Type":      {"application/json"},
+			"User-Agent":        {"codex_cli_rs/0.42.0"},
+			"Anthropic-Beta":    {"normal-beta", "echo " + inboundAlias},
+			"X-Custom":          {"echo " + channelKey},
+			"X-Long":            {strings.Repeat("y", 4096)},
+			"X-Unknown-Protocol": {"private " + inboundCookie},
+		},
+	}
+	resp := &http.Response{
+		StatusCode: http.StatusServiceUnavailable,
+		Header: http.Header{
+			"Content-Type":    {"application/json"},
+			"Cache-Control":   {"max-age=0", "echo " + issuedCookieVal},
+			"Set-Cookie":      {issuedCookie + "; Path=/; HttpOnly"},
+			"X-Cookie-Echo":   {"prefix " + issuedCookieVal},
+			"X-Issued-Token":  {issuedToken},
+			"Anthropic-Beta":  {"ok", "echo " + channelKey},
+			"Date":            {"Wed, 21 Oct 2015 07:28:00 GMT"},
+			"X-Unknown-Resp":  {"private " + inboundAlias},
+		},
+	}
+	reqBefore := req.Header.Clone()
+	respBefore := resp.Header.Clone()
+
+	call.end(req, resp, nil)
+	call.errorBody([]byte("rejected " + inboundToken + " " + channelKey + " " + issuedCookieVal))
+	call.note("must not be persisted in scoped mode")
+	if !reflect.DeepEqual(reqBefore, req.Header) || !reflect.DeepEqual(respBefore, resp.Header) {
+		t.Fatal("scoped observation mutated live request/response headers")
+	}
+
+	info := d.build(2*time.Second, start.Add(500*time.Millisecond))
+	if info == nil || len(info.Calls) != 1 {
+		t.Fatalf("missing scoped debug call: %+v", info)
+	}
+	got := info.Calls[0]
+	if got.ChannelID != 11 || got.ChannelKeyID != 7 || got.ChannelName != "" {
+		t.Fatalf("call identity projection wrong: %+v", got)
+	}
+	if got.Method != http.MethodPost || got.Status != http.StatusServiceUnavailable {
+		t.Fatalf("method/status not captured: %+v", got)
+	}
+	if got.URL != "http://upstream.example:8443/v1/chat/completions" {
+		t.Fatalf("URL must drop userinfo/query/fragment, got %q", got.URL)
+	}
+	if got.Error != "" || got.ErrorBody != "" || len(got.Notes) != 0 {
+		t.Fatalf("scoped mode must not store error body/notes: %+v", got)
+	}
+	if info.Timing.TotalMs != 2000 || info.Timing.FirstTokenMs != 500 || info.Timing.GenerationMs != 1500 {
+		t.Fatalf("timing projection wrong: %+v", info.Timing)
+	}
+	if info.Timing.UpstreamCalls != 1 || got.StartMs < 0 || got.HeaderMs < 0 {
+		t.Fatalf("call timing missing: %+v", info.Timing)
+	}
+	if len(info.Routes) != 1 || info.Routes[0].GroupID != 5 || info.Routes[0].GroupName != "" ||
+		info.Routes[0].Mode != "fill_first" || info.Routes[0].Trace != "" {
+		t.Fatalf("route projection wrong: %+v", info.Routes)
+	}
+
+	for _, h := range info.InboundHeaders {
+		if scopedSensitiveHeader(h.Name) {
+			t.Fatalf("inbound credential header persisted: %+v", h)
+		}
+	}
+	inboundByName := map[string]string{}
+	for _, h := range info.InboundHeaders {
+		inboundByName[h.Name] = h.Value
+	}
+	if inboundByName["Anthropic-Version"] != "2023-06-01" || inboundByName["User-Agent"] != "debug-test-client/1.0" {
+		t.Fatalf("protocol inbound headers lost: %+v", inboundByName)
+	}
+	if inboundByName["Anthropic-Beta"] != dbmodel.RelayLogDebugHeaderHiddenTag {
+		t.Fatalf("duplicate inbound echo must be hidden: %q", inboundByName["Anthropic-Beta"])
+	}
+	if inboundByName["X-Long"] != dbmodel.RelayLogDebugHeaderHiddenTag {
+		t.Fatalf("unknown inbound header must not keep value: %q", inboundByName["X-Long"])
+	}
+	if len(inboundByName["X-Stainless-Timeout"]) != dbmodel.RelayLogDebugMaxHeaderValue {
+		t.Fatalf("overlong protocol header must be capped before storage: %d", len(inboundByName["X-Stainless-Timeout"]))
+	}
+
+	reqHeaders := map[string]string{}
+	for _, h := range got.RequestHeaders {
+		reqHeaders[h.Name] = h.Value
+	}
+	if reqHeaders["Content-Type"] != "application/json" || reqHeaders["User-Agent"] != "codex_cli_rs/0.42.0" {
+		t.Fatalf("safe outbound protocol headers lost: %+v", reqHeaders)
+	}
+	if reqHeaders["Authorization"] != dbmodel.RelayLogDebugHeaderHiddenTag || reqHeaders["x-api-key"] != dbmodel.RelayLogDebugHeaderHiddenTag {
+		t.Fatalf("outbound credential aliases must be hidden: %+v", reqHeaders)
+	}
+	if reqHeaders["Anthropic-Beta"] != dbmodel.RelayLogDebugHeaderHiddenTag {
+		t.Fatalf("duplicate outbound echo must be hidden: %q", reqHeaders["Anthropic-Beta"])
+	}
+	if reqHeaders["X-Long"] != dbmodel.RelayLogDebugHeaderHiddenTag || reqHeaders["X-Custom"] != dbmodel.RelayLogDebugHeaderHiddenTag {
+		t.Fatalf("unknown/long outbound headers must not keep values: %+v", reqHeaders)
+	}
+
+	respHeaders := map[string]string{}
+	for _, h := range got.ResponseHeaders {
+		respHeaders[h.Name] = h.Value
+	}
+	if respHeaders["Content-Type"] != "application/json" || respHeaders["Date"] != "Wed, 21 Oct 2015 07:28:00 GMT" {
+		t.Fatalf("safe response protocol headers lost: %+v", respHeaders)
+	}
+	if respHeaders["Set-Cookie"] != dbmodel.RelayLogDebugHeaderHiddenTag || respHeaders["X-Issued-Token"] != dbmodel.RelayLogDebugHeaderHiddenTag {
+		t.Fatalf("issued credentials must be hidden: %+v", respHeaders)
+	}
+	if respHeaders["Cache-Control"] != dbmodel.RelayLogDebugHeaderHiddenTag || respHeaders["Anthropic-Beta"] != dbmodel.RelayLogDebugHeaderHiddenTag {
+		t.Fatalf("response echoed secrets must be hidden: %+v", respHeaders)
+	}
+	if respHeaders["X-Cookie-Echo"] != dbmodel.RelayLogDebugHeaderHiddenTag || respHeaders["X-Unknown-Resp"] != dbmodel.RelayLogDebugHeaderHiddenTag {
+		t.Fatalf("response aliases/unknown headers must not keep values: %+v", respHeaders)
+	}
+
+	raw, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{
+		inboundAuth, inboundToken, inboundCookie, inboundAlias, googleAlias, mjAlias,
+		channelKey, issuedCookie, issuedCookieVal, issuedToken,
+		"private-channel-name", "private-group", "user:pass", "foo=bar", "dup-channel-1", "dup-channel-2",
+	} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("scoped debug info leaked %q: %s", secret, raw)
+		}
+	}
+	if len(raw) > dbmodel.RelayLogDebugMaxTotalBytes {
+		t.Fatalf("scoped debug info exceeds cap: %d", len(raw))
+	}
+}

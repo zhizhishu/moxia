@@ -63,7 +63,7 @@ func (m *imagesRelayMetrics) enableDebugCapture(ctx context.Context, inbound htt
 	if m == nil {
 		return ctx
 	}
-	m.debug = newDebugRecorder(m.StartTime, inbound)
+	m.debug = newDebugRecorderForAPIKey(m.APIKeyID, m.StartTime, inbound)
 	return withDebugRecorder(ctx, m.debug)
 }
 
