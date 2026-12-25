@@ -362,9 +362,8 @@ func imagesAttempt(
 
 func copyHeadersToUpstream(req *http.Request, c *gin.Context, channel *model.Channel, channelKey string, contentType string, stream bool) {
 	cliShapedCaller := clientIsCLIShaped(c.Request)
-	pairedOfficial := isPairedOfficialCodexIdentity(c.Request.UserAgent(), c.Request.Header.Get("Originator"))
-	transparent := transparentResponsesHeaderModeFor(channel, c.Request.UserAgent(), c.Request.Header.Get("Originator"))
-	allowCodexBusiness := responsesCodexHeaderChannel(channel) && (transparent || pairedOfficial)
+	transparent := transparentResponsesHeaderMode(channel)
+	allowCodexBusiness := responsesCodexHeaderChannel(channel) && transparent
 	for k, values := range c.Request.Header {
 		if !shouldForwardClientHeaderForRequest(k, cliShapedCaller, allowCodexBusiness, transparent) {
 			continue

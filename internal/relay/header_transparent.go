@@ -31,13 +31,6 @@ func transparentResponsesHeaderMode(channel *dbmodel.Channel) bool {
 	return responsesCodexHeaderChannel(channel) && isTransparentForwardMode(channel.Cloak)
 }
 
-// transparentResponsesHeaderModeFor additionally requires the caller to present a
-// self-consistent official Codex identity: transparent mode is a passthrough of
-// that identity, never a blanket bypass for arbitrary/foreign clients.
-func transparentResponsesHeaderModeFor(channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string) bool {
-	return transparentResponsesHeaderMode(channel) && isPairedOfficialCodexIdentity(inboundUserAgent, inboundOriginator)
-}
-
 func codexPairedToken(ua, originator string) (string, bool) {
 	ua = strings.TrimSpace(ua)
 	originator = strings.TrimSpace(originator)
@@ -52,11 +45,10 @@ func codexPairedToken(ua, originator string) (string, bool) {
 	return token, true
 }
 
-// isPairedOfficialCodexIdentity recognizes a client that already supplied a
-// self-consistent Codex UA/Originator pair (for example 0.180.0 app-server's
-// codex_app_server pair). It is a passthrough predicate only: it never adds a
-// family to the synthesis whitelist or invents an identity for a non-Codex client.
-func isPairedOfficialCodexIdentity(ua, originator string) bool {
+// hasPairedCodexClientIdentity recognizes a client-declared Codex UA/Originator
+// shape (for example 0.180.0 app-server's codex_app_server pair). It is a shape
+// hint only, never a credential or an authorization gate for sensitive headers.
+func hasPairedCodexClientIdentity(ua, originator string) bool {
 	token, ok := codexPairedToken(ua, originator)
 	if !ok || strings.HasPrefix(token, "codex-tui") {
 		return false
@@ -66,27 +58,32 @@ func isPairedOfficialCodexIdentity(ua, originator string) bool {
 }
 
 func codexIdentityPairForChannel(channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string, fp resolvedFingerprint) (string, string) {
-	if responsesCodexHeaderChannel(channel) && isPairedOfficialCodexIdentity(inboundUserAgent, inboundOriginator) {
+	if responsesCodexHeaderChannel(channel) && hasPairedCodexClientIdentity(inboundUserAgent, inboundOriginator) {
 		return strings.TrimSpace(inboundUserAgent), strings.TrimSpace(inboundOriginator)
 	}
 	return codexIdentityPair(inboundUserAgent, fp)
 }
 
-// shouldForwardClientHeaderForRequest is the copy-path filter with two narrow
-// Response-scoped extensions: transparent mode still strips auth/network/host/
-// hop-by-hop/admin headers but not safe business headers, and a paired official
-// Codex client may keep its end-to-end Session-Id/X-Client-Request-Id values
-// instead of having them replaced by synthesized ones.
+// sensitiveClientHeader is an unconditional deny list, independent of channel
+// mode or any client-reported identity. Authentication headers stay on the
+// original hop-by-hop path; cookie/admin/plan headers are always stripped too.
+func sensitiveClientHeader(lower string) bool {
+	switch lower {
+	case "authorization", "proxy-authorization", "authentication",
+		"x-api-key", "api-key", "apikey", "x-goog-api-key",
+		"cookie", "cookie2", "set-cookie", "x-admin-auth", "x-auth-token":
+		return true
+	}
+	return strings.HasPrefix(lower, "x-moxia-") || strings.HasPrefix(lower, "x-octopus-")
+}
+
+// shouldForwardClientHeaderForRequest is the copy-path filter. Sensitive
+// headers are filtered before any identity/business-header decision so a
+// self-reported Codex pair can never change their handling.
 func shouldForwardClientHeaderForRequest(key string, cliShapedCaller, allowCodexBusiness, transparent bool) bool {
 	lower := strings.ToLower(strings.TrimSpace(key))
-	if lower == "" {
+	if lower == "" || sensitiveClientHeader(lower) {
 		return false
-	}
-	if transparent || allowCodexBusiness {
-		if lower == "cookie" || lower == "x-admin-auth" ||
-			strings.HasPrefix(lower, "x-moxia-") || strings.HasPrefix(lower, "x-octopus-") {
-			return false
-		}
 	}
 	if allowCodexBusiness && (lower == "session-id" || lower == "x-client-request-id") {
 		return true
@@ -106,6 +103,10 @@ func channelHasCustomHeader(channel *dbmodel.Channel, name string) bool {
 	return false
 }
 
+func deprecatedCodexTUIIdentity(ua string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(ua)), "codex-tui")
+}
+
 func applyTransparentChannelWireHeaders(req *http.Request, options ChannelWireHeaderOptions) {
 	channel := options.Channel
 	setHeaderIfMissing(req.Header, "Content-Type", "application/json")
@@ -116,6 +117,10 @@ func applyTransparentChannelWireHeaders(req *http.Request, options ChannelWireHe
 	inboundOriginator := strings.TrimSpace(options.InboundOriginator)
 	if inboundOriginator == "" {
 		inboundOriginator = strings.TrimSpace(req.Header.Get("Originator"))
+	}
+	if deprecatedCodexTUIIdentity(inboundUserAgent) {
+		fp := resolveFingerprintForChannel(channel)
+		inboundUserAgent, inboundOriginator = fp.CodexUserAgent(), fp.CodexOriginator()
 	}
 	if inboundUserAgent != "" {
 		req.Header.Set("User-Agent", inboundUserAgent)
@@ -138,6 +143,10 @@ func applyTransparentChannelWireHeaders(req *http.Request, options ChannelWireHe
 
 func applyTransparentCodexHeaders(req *http.Request, channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string) {
 	setHeaderIfMissing(req.Header, "Content-Type", "application/json")
+	if deprecatedCodexTUIIdentity(inboundUserAgent) {
+		fp := resolveFingerprintForChannel(channel)
+		inboundUserAgent, inboundOriginator = fp.CodexUserAgent(), fp.CodexOriginator()
+	}
 	if !channelHasCustomHeader(channel, "User-Agent") {
 		if ua := strings.TrimSpace(inboundUserAgent); ua != "" {
 			req.Header.Set("User-Agent", ua)
@@ -152,7 +161,7 @@ func applyTransparentCodexHeaders(req *http.Request, channel *dbmodel.Channel, i
 }
 
 func applyCodexHeaderDefaultsForChannel(req *http.Request, internalRequest *transformermodel.InternalLLMRequest, fp resolvedFingerprint, channel *dbmodel.Channel, inboundUserAgent, inboundOriginator string) {
-	if transparentResponsesHeaderModeFor(channel, inboundUserAgent, inboundOriginator) {
+	if transparentResponsesHeaderMode(channel) {
 		applyTransparentCodexHeaders(req, channel, inboundUserAgent, inboundOriginator)
 		return
 	}

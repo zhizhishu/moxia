@@ -236,18 +236,39 @@ func TestPairedOfficialCodexIdentityPassesThroughUnderAuto(t *testing.T) {
 	}
 	ra.copyHeaders(upstreamReq)
 
-	assertTransparentProbeHeaders(t, upstreamReq.Header, transparentProbeUA, transparentProbeOrg)
+	if got := upstreamReq.Header.Get("User-Agent"); got != transparentProbeUA {
+		t.Fatalf("User-Agent = %q, want paired client UA", got)
+	}
+	if got := upstreamReq.Header.Get("Originator"); got != transparentProbeOrg {
+		t.Fatalf("Originator = %q, want paired client originator", got)
+	}
+	if got := upstreamReq.Header.Get("X-Codex-Beta-Features"); got != "remote_compaction_v2" {
+		t.Fatalf("business header lost: %q", got)
+	}
+	if _, ok := upstreamReq.Header["Session-Id"]; ok {
+		t.Fatalf("auto mode must keep original client-trace stripping, got %q", upstreamReq.Header.Get("Session-Id"))
+	}
 	if got := upstreamReq.Header.Get("Accept-Encoding"); got != "gzip, deflate, br, zstd" {
 		t.Fatalf("Accept-Encoding = %q, want client original preserved", got)
 	}
 	if got := upstreamReq.Header.Get("Authorization"); got != "Bearer channel-key" {
 		t.Fatalf("outbound Authorization = %q, want channel credential only", got)
 	}
+	for _, name := range []string{"X-Api-Key", "X-Goog-Api-Key", "Cookie", "X-Admin-Auth", "X-Moxia-Plan", "X-Octopus-Plan"} {
+		if _, ok := upstreamReq.Header[http.CanonicalHeaderKey(name)]; ok {
+			t.Fatalf("%s must not be forwarded upstream", name)
+		}
+	}
 
 	rawReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses/compact", nil)
 	copyHeadersToUpstream(rawReq, c, channel, "channel-key", "application/json", false)
 	applyCodexHeaderDefaultsForChannel(rawReq, nil, resolveFingerprintForChannel(channel), channel, c.Request.UserAgent(), c.Request.Header.Get("Originator"))
-	assertTransparentProbeHeaders(t, rawReq.Header, transparentProbeUA, transparentProbeOrg)
+	if got := rawReq.Header.Get("User-Agent"); got != transparentProbeUA {
+		t.Fatalf("raw User-Agent = %q, want paired client UA", got)
+	}
+	if got := rawReq.Header.Get("Originator"); got != transparentProbeOrg {
+		t.Fatalf("raw Originator = %q, want paired client originator", got)
+	}
 	if _, ok := rawReq.Header["Accept-Encoding"]; ok {
 		t.Fatalf("raw copy path must keep Accept-Encoding absent, got %q", rawReq.Header.Get("Accept-Encoding"))
 	}
@@ -323,19 +344,27 @@ func TestTransparentModeLeavesClaudeBehaviorUnchanged(t *testing.T) {
 	}
 }
 
-func TestTransparentModeRequiresPairedOfficialIdentity(t *testing.T) {
+func TestTransparentModeUsesChannelConfigAndStripsSensitiveHeaders(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	c.Request.Header.Set("User-Agent", "curl/8.0.0")
 	c.Request.Header.Set("Originator", "curl")
 	c.Request.Header.Set("Session-Id", "foreign-session")
+	c.Request.Header.Set("X-Custom-Business", "keep-me")
+	c.Request.Header.Set("Authorization", "Bearer client-secret")
+	c.Request.Header.Set("Cookie", "admin_session=client-secret")
+	c.Request.Header.Set("X-Api-Key", "client-api-key")
+	c.Request.Header.Set("X-Goog-Api-Key", "client-google-key")
+	c.Request.Header.Set("X-Admin-Auth", "client-admin-secret")
+	c.Request.Header.Set("X-Moxia-Plan", "client-plan")
 
 	channel := &dbmodel.Channel{
 		Type:  outbound.OutboundTypeOpenAIResponse,
 		Cloak: dbmodel.ChannelCloak{Mode: "transparent"},
 	}
 	upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses", nil)
+	upstreamReq.Header.Set("Authorization", "Bearer channel-key")
 	ra := &relayAttempt{
 		relayRequest: &relayRequest{
 			c:               c,
@@ -345,17 +374,28 @@ func TestTransparentModeRequiresPairedOfficialIdentity(t *testing.T) {
 		channel: channel,
 	}
 	ra.copyHeaders(upstreamReq)
-	if got := upstreamReq.Header.Get("User-Agent"); got != defaultCodexUserAgent {
-		t.Fatalf("User-Agent = %q, want profile pair %q", got, defaultCodexUserAgent)
+	if got := upstreamReq.Header.Get("User-Agent"); got != "curl/8.0.0" {
+		t.Fatalf("User-Agent = %q, want channel-config transparent passthrough", got)
 	}
-	if got := upstreamReq.Header.Get("Originator"); got != defaultCodexOriginator {
-		t.Fatalf("Originator = %q, want profile pair %q", got, defaultCodexOriginator)
+	if got := upstreamReq.Header.Get("Originator"); got != "curl" {
+		t.Fatalf("Originator = %q, want channel-config transparent passthrough", got)
 	}
-	if got := upstreamReq.Header.Get("Session-Id"); got == "foreign-session" {
-		t.Fatalf("foreign session id must not pass through: %q", got)
+	if got := upstreamReq.Header.Get("Session-Id"); got != "foreign-session" {
+		t.Fatalf("transparent business header lost: %q", got)
+	}
+	if got := upstreamReq.Header.Get("X-Custom-Business"); got != "keep-me" {
+		t.Fatalf("transparent custom business header lost: %q", got)
+	}
+	if got := upstreamReq.Header.Get("Authorization"); got != "Bearer channel-key" {
+		t.Fatalf("Authorization = %q, want channel credential only", got)
+	}
+	for _, name := range []string{"Cookie", "X-Api-Key", "X-Goog-Api-Key", "X-Admin-Auth", "X-Moxia-Plan"} {
+		if _, ok := upstreamReq.Header[http.CanonicalHeaderKey(name)]; ok {
+			t.Fatalf("%s must not be forwarded upstream", name)
+		}
 	}
 
-	// A deprecated TUI pair is also not an official passthrough identity.
+	// A deprecated TUI pair is still rewritten even in transparent mode.
 	c2, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c2.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	c2.Request.Header.Set("User-Agent", "codex-tui-rs/0.180.0 (Ubuntu)")
@@ -375,5 +415,71 @@ func TestTransparentModeRequiresPairedOfficialIdentity(t *testing.T) {
 	}
 	if got := upstreamReq2.Header.Get("Originator"); got != defaultCodexOriginator {
 		t.Fatalf("tui Originator = %q, want profile pair %q", got, defaultCodexOriginator)
+	}
+}
+
+func TestSensitiveClientHeadersIndependentOfIdentity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	identities := []struct {
+		name, ua, org string
+	}{
+		{"paired-official", transparentProbeUA, transparentProbeOrg},
+		{"foreign-curl", "curl/8.0.0", "curl"},
+		{"unpaired-codex", transparentProbeUA, "other_originator"},
+	}
+	for _, mode := range []string{"auto", "transparent"} {
+		for _, id := range identities {
+			t.Run(mode+"/"+id.name, func(t *testing.T) {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+				c.Request.Header.Set("User-Agent", id.ua)
+				c.Request.Header.Set("Originator", id.org)
+				c.Request.Header.Set("Authorization", "Bearer client-secret")
+				c.Request.Header.Set("Proxy-Authorization", "Basic client-proxy-secret")
+				c.Request.Header.Set("X-Api-Key", "client-api-key")
+				c.Request.Header.Set("X-Goog-Api-Key", "client-google-key")
+				c.Request.Header.Set("Cookie", "admin_session=client-secret")
+				c.Request.Header.Set("X-Admin-Auth", "client-admin-secret")
+				c.Request.Header.Set("X-Moxia-Plan", "client-plan")
+				c.Request.Header.Set("X-Octopus-Plan", "legacy-plan")
+				c.Request.Header.Set("X-Custom-Business", "keep-me")
+
+				channel := &dbmodel.Channel{
+					Type:  outbound.OutboundTypeOpenAIResponse,
+					Cloak: dbmodel.ChannelCloak{Mode: mode},
+				}
+				upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses", nil)
+				upstreamReq.Header.Set("Authorization", "Bearer channel-key")
+				ra := &relayAttempt{
+					relayRequest: &relayRequest{
+						c:               c,
+						inboundType:     inbound.InboundTypeOpenAIResponse,
+						internalRequest: &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"},
+					},
+					channel: channel,
+				}
+				ra.copyHeaders(upstreamReq)
+				assertSensitiveHeadersStripped(t, "relay", upstreamReq.Header)
+
+				rawReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses/compact", nil)
+				copyHeadersToUpstream(rawReq, c, channel, "channel-key", "application/json", false)
+				assertSensitiveHeadersStripped(t, "raw", rawReq.Header)
+			})
+		}
+	}
+}
+
+func assertSensitiveHeadersStripped(t *testing.T, path string, h http.Header) {
+	t.Helper()
+	if got := h.Get("Authorization"); got != "Bearer channel-key" {
+		t.Fatalf("%s Authorization = %q, want channel credential only", path, got)
+	}
+	for _, name := range []string{
+		"Proxy-Authorization", "X-Api-Key", "X-Goog-Api-Key", "Cookie",
+		"X-Admin-Auth", "X-Moxia-Plan", "X-Octopus-Plan",
+	} {
+		if _, ok := h[http.CanonicalHeaderKey(name)]; ok {
+			t.Fatalf("%s must not forward sensitive header %s", path, name)
+		}
 	}
 }
