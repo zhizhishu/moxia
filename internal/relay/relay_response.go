@@ -243,16 +243,32 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 	}
 
 	if encodedPassthrough != nil {
-		contentType := strings.TrimSpace(response.Header.Get("Content-Type"))
-		if contentType == "" {
-			contentType = "application/json"
+		if encodedJSONProjectionNoop(internalResponse, clientResponse) {
+			contentType := strings.TrimSpace(response.Header.Get("Content-Type"))
+			if contentType == "" {
+				contentType = "application/json"
+			}
+			ra.c.Header("Content-Type", safeDownstreamContentType(contentType))
+			if err := encodedPassthrough.flushBuffered(); err != nil {
+				return err
+			}
+			return nil
 		}
-		ra.c.Header("Content-Type", safeDownstreamContentType(contentType))
-		if err := encodedPassthrough.flushBuffered(); err != nil {
-			return err
-		}
-		return nil
+		encodedPassthrough.stopRaw()
+		ra.c.Writer.Header().Del("Content-Encoding")
+		ra.clearEncodedResponsesPassthrough()
 	}
 	ra.c.Data(http.StatusOK, "application/json", inResponse)
 	return nil
+}
+
+// encodedJSONProjectionNoop reports whether raw upstream JSON already equals
+// the client projection; otherwise the decoded/projected body is emitted.
+func encodedJSONProjectionNoop(upstream, projected *model.InternalLLMResponse) bool {
+	if upstream == nil || projected == nil {
+		return false
+	}
+	return upstream.ID == projected.ID && upstream.Created == projected.Created &&
+		upstream.Model == projected.Model && upstream.ServiceTier == projected.ServiceTier &&
+		upstream.SystemFingerprint == projected.SystemFingerprint
 }

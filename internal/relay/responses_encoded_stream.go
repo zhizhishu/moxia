@@ -1,10 +1,8 @@
 package relay
 
 import (
-	"bytes"
 	"compress/flate"
 	"compress/gzip"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +14,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
@@ -33,37 +30,97 @@ type encodedResponsesPassthrough struct {
 	w              gin.ResponseWriter
 	encoding       string
 	headerValue    string
+	holdback       int
+	stream         bool
 	enabled        bool
 	armed          bool
 	stopped        bool
 	failureWritten bool
+	aborted        bool
+	midStreamError bool
 	wroteRaw       bool
 	writeErr       error
-	buffered       bytes.Buffer
+	pending        []byte
+	pendingHead    int
 }
 
 type encodedPassthroughRawReader struct {
-	raw io.Reader
+	src io.Reader
 	p   *encodedResponsesPassthrough
+	buf [4096]byte
+	off int
+	n   int
+	err error
 }
 
-func (r *encodedPassthroughRawReader) Read(b []byte) (int, error) {
-	n, err := r.raw.Read(b)
-	if n > 0 {
-		if werr := r.p.writeRaw(b[:n]); werr != nil {
-			return n, werr
+func (r *encodedPassthroughRawReader) fill() error {
+	for r.off >= r.n {
+		if r.err != nil {
+			return r.err
+		}
+		n, err := r.src.Read(r.buf[:])
+		r.off, r.n, r.err = 0, n, err
+		if n > 0 {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 	}
-	return n, err
+	return nil
+}
+
+func (r *encodedPassthroughRawReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if err := r.fill(); err != nil {
+		return 0, err
+	}
+	limit := len(p)
+	if r.p != nil && r.p.stream && limit > encodedRawReadChunk {
+		limit = encodedRawReadChunk
+	}
+	if avail := r.n - r.off; limit > avail {
+		limit = avail
+	}
+	copy(p, r.buf[r.off:r.off+limit])
+	r.off += limit
+	if r.p != nil {
+		if err := r.p.writeRaw(p[:limit]); err != nil {
+			return 0, err
+		}
+	}
+	return limit, nil
+}
+
+func (r *encodedPassthroughRawReader) ReadByte() (byte, error) {
+	if err := r.fill(); err != nil {
+		return 0, err
+	}
+	b := r.buf[r.off]
+	r.off++
+	if r.p != nil {
+		if err := r.p.writeRawByte(b); err != nil {
+			return 0, err
+		}
+	}
+	return b, nil
 }
 
 type encodedPassthroughBody struct {
 	dec  io.ReadCloser
 	raw  io.Closer
+	p    *encodedResponsesPassthrough
 	once sync.Once
 }
 
-func (b *encodedPassthroughBody) Read(p []byte) (int, error) { return b.dec.Read(p) }
+func (b *encodedPassthroughBody) Read(p []byte) (int, error) {
+	if b.p != nil && b.p.stream && len(p) > encodedDecodedReadChunk {
+		p = p[:encodedDecodedReadChunk]
+	}
+	return b.dec.Read(p)
+}
 
 func (b *encodedPassthroughBody) Close() error {
 	var closeErr error
@@ -102,7 +159,7 @@ func newEncodedResponseDecoder(raw io.Reader, encoding string) (io.ReadCloser, e
 	case "br":
 		return io.NopCloser(brotli.NewReader(raw)), nil
 	case "zstd":
-		zr, err := zstd.NewReader(raw)
+		zr, err := zstd.NewReader(raw, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
 		if err != nil {
 			return nil, err
 		}
@@ -119,6 +176,11 @@ func (ra *relayAttempt) newEncodedResponsesPassthrough(response *http.Response, 
 	if !ra.nativeResponsesStreamPassthroughEligible(outAdapter) {
 		return nil, nil
 	}
+	// Raw compressed bytes cannot carry a model rewrite; mapped requests stay on
+	// the decoded/projected path so the public client model is still projected.
+	if ra.modelMapped || (ra.requestModel != "" && ra.wireModel != "" && ra.requestModel != ra.wireModel) {
+		return nil, nil
+	}
 	if ra.precontentHeartbeatCommitted.Load() || ra.c.Writer.Written() {
 		return nil, nil
 	}
@@ -131,13 +193,14 @@ func (ra *relayAttempt) newEncodedResponsesPassthrough(response *http.Response, 
 		w:           ra.c.Writer,
 		encoding:    encoding,
 		headerValue: headerValue,
+		holdback:    encodedResponsesHoldback(encoding),
 	}
 	raw := response.Body
-	dec, err := newEncodedResponseDecoder(&encodedPassthroughRawReader{raw: raw, p: p}, encoding)
+	dec, err := newEncodedResponseDecoder(&encodedPassthroughRawReader{src: raw, p: p}, encoding)
 	if err != nil {
 		return nil, err
 	}
-	response.Body = &encodedPassthroughBody{dec: dec, raw: raw}
+	response.Body = &encodedPassthroughBody{dec: dec, raw: raw, p: p}
 	return p, nil
 }
 
@@ -147,26 +210,43 @@ func (p *encodedResponsesPassthrough) writeRaw(b []byte) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.appendRawLocked(b)
+}
+
+func (p *encodedResponsesPassthrough) writeRawByte(b byte) error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.appendRawByteLocked(b)
+}
+
+func (p *encodedResponsesPassthrough) appendRawLocked(b []byte) error {
 	if p.stopped {
 		return errEncodedResponsesStopped
 	}
 	if p.writeErr != nil {
 		return p.writeErr
 	}
-	if !p.enabled {
-		_, _ = p.buffered.Write(b)
-		return nil
+	p.pending = append(p.pending, b...)
+	if p.enabled {
+		return p.flushLocked(false)
 	}
-	return p.writeLocked(b)
+	return nil
 }
 
-func (p *encodedResponsesPassthrough) writeLocked(b []byte) error {
-	if _, err := p.w.Write(b); err != nil {
-		p.writeErr = fmt.Errorf("client disconnected during encoded stream write: %w", err)
+func (p *encodedResponsesPassthrough) appendRawByteLocked(b byte) error {
+	if p.stopped {
+		return errEncodedResponsesStopped
+	}
+	if p.writeErr != nil {
 		return p.writeErr
 	}
-	p.w.Flush()
-	p.wroteRaw = true
+	p.pending = append(p.pending, b)
+	if p.enabled {
+		return p.flushLocked(false)
+	}
 	return nil
 }
 
@@ -195,14 +275,8 @@ func (p *encodedResponsesPassthrough) flushArmed() error {
 	if p.writeErr != nil {
 		return p.writeErr
 	}
-	if p.buffered.Len() > 0 {
-		if err := p.writeLocked(p.buffered.Bytes()); err != nil {
-			return err
-		}
-		p.buffered.Reset()
-	}
 	p.enabled = true
-	return nil
+	return p.flushLocked(false)
 }
 
 func (p *encodedResponsesPassthrough) flushBuffered() error {
@@ -217,14 +291,8 @@ func (p *encodedResponsesPassthrough) flushBuffered() error {
 	if p.writeErr != nil {
 		return p.writeErr
 	}
-	if p.buffered.Len() > 0 {
-		if err := p.writeLocked(p.buffered.Bytes()); err != nil {
-			return err
-		}
-		p.buffered.Reset()
-	}
 	p.enabled = true
-	return nil
+	return p.flushLocked(true)
 }
 
 func (p *encodedResponsesPassthrough) stopRaw() {
@@ -233,7 +301,8 @@ func (p *encodedResponsesPassthrough) stopRaw() {
 	}
 	p.mu.Lock()
 	p.stopped = true
-	p.buffered.Reset()
+	p.pending = nil
+	p.pendingHead = 0
 	p.mu.Unlock()
 }
 
@@ -244,107 +313,6 @@ func (p *encodedResponsesPassthrough) wroteAnyRaw() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.wroteRaw
-}
-
-func compressEncodedResponsesFrame(encoding string, frame []byte) ([]byte, error) {
-	var buf bytes.Buffer
-	var w io.WriteCloser
-	var err error
-	switch encoding {
-	case "gzip":
-		w = gzip.NewWriter(&buf)
-	case "deflate":
-		w, err = flate.NewWriter(&buf, flate.DefaultCompression)
-	case "br":
-		w = brotli.NewWriter(&buf)
-	case "zstd":
-		w, err = zstd.NewWriter(&buf)
-	default:
-		return nil, fmt.Errorf("unsupported response encoding %q", encoding)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if _, err := w.Write(frame); err != nil {
-		_ = w.Close()
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-func encodedResponsesFailureFrame(c *gin.Context, requestModel, code, message string) ([]byte, bool) {
-	code = strings.TrimSpace(code)
-	if code == "" {
-		code = "upstream_error"
-	}
-	message = strings.TrimSpace(message)
-	if message == "" {
-		message = "upstream stream failed"
-	}
-	e := freezeClientEnvelope(c, inbound.InboundTypeOpenAIResponse, nil, nil)
-	payload, err := json.Marshal(responsesFailedEvent{
-		Type: "response.failed",
-		Response: responsesFailedBody{
-			ID:        e.ID,
-			CreatedAt: e.Created,
-			Object:    "response",
-			Model:     strings.TrimSpace(requestModel),
-			Status:    "failed",
-			Output:    []any{},
-			Error: responsesFailedError{
-				Code:    code,
-				Message: message,
-			},
-		},
-	})
-	if err != nil {
-		_ = c.Error(err)
-		return nil, false
-	}
-	return []byte(fmt.Sprintf("event: response.failed\ndata: %s\n\ndata: [DONE]\n\n", payload)), true
-}
-
-func (p *encodedResponsesPassthrough) writeResponsesFailure(c *gin.Context, requestModel, code, message string) bool {
-	if p == nil {
-		return false
-	}
-	frame, ok := encodedResponsesFailureFrame(c, requestModel, code, message)
-	if !ok {
-		return false
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.failureWritten {
-		return true
-	}
-	if p.writeErr != nil {
-		return false
-	}
-	p.stopped = true
-	if p.wroteRaw && p.encoding != "gzip" && p.encoding != "zstd" {
-		// deflate/brotli cannot be safely appended as a second member after raw
-		// upstream bytes; avoid corrupting the stream with plaintext or garbage.
-		return false
-	}
-	if !p.wroteRaw {
-		p.buffered.Reset()
-		p.enabled = false
-	}
-	encoded, err := compressEncodedResponsesFrame(p.encoding, frame)
-	if err != nil {
-		return false
-	}
-	p.failureWritten = true
-	if _, err := p.w.Write(encoded); err != nil {
-		p.writeErr = err
-		return false
-	}
-	p.w.Flush()
-	p.wroteRaw = true
-	return true
 }
 
 func (ra *relayAttempt) setEncodedResponsesPassthrough(p *encodedResponsesPassthrough) {
@@ -376,6 +344,9 @@ func (ra *relayAttempt) attachEncodedResponsesStream(response *http.Response, ou
 	if err != nil || p == nil {
 		return p, err
 	}
+	p.mu.Lock()
+	p.stream = true
+	p.mu.Unlock()
 	ra.c.Header("Content-Encoding", p.headerValue)
 	ra.setEncodedResponsesPassthrough(p)
 	return p, nil
@@ -395,43 +366,4 @@ func flushEncodedArmed(encoded *encodedResponsesPassthrough) error {
 		return nil
 	}
 	return encoded.flushArmed()
-}
-
-func (p *encodedResponsesPassthrough) failBeforeRaw(c *gin.Context, requestModel string) {
-	if p == nil || p.wroteAnyRaw() {
-		return
-	}
-	p.writeResponsesFailure(c, requestModel, "upstream_error", "upstream stream failed")
-}
-
-func (p *encodedResponsesPassthrough) flushArmedBeforeFinish() {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !p.armed || p.failureWritten || p.stopped || p.writeErr != nil {
-		return
-	}
-	p.armed = false
-	if p.buffered.Len() > 0 {
-		_ = p.writeLocked(p.buffered.Bytes())
-		p.buffered.Reset()
-	}
-	p.enabled = true
-}
-
-func (ra *relayAttempt) finishEncodedResponsesStream(p *encodedResponsesPassthrough) {
-	if p == nil {
-		return
-	}
-	p.flushArmedBeforeFinish()
-	p.stopRaw()
-	if p.wroteAnyRaw() {
-		return
-	}
-	if ra != nil && ra.c != nil && ra.c.Writer != nil {
-		ra.c.Writer.Header().Del("Content-Encoding")
-	}
-	ra.clearEncodedResponsesPassthrough()
 }
