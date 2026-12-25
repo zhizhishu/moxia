@@ -324,7 +324,7 @@ func TestNeverResponsesPassthroughFallsBackWhenMappingOrRedactConfigured(t *test
 		if got := shot.header.Get("User-Agent"); got != dbmodel.DefaultGenericUA {
 			t.Fatalf("fallback must keep existing generic UA, got %q", got)
 		}
-		})
+	})
 }
 
 func TestNeverResponsesPassthroughNonStreamKeepsStreamFalseAndIdentityFields(t *testing.T) {
