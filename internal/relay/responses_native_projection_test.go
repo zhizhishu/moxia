@@ -55,6 +55,33 @@ func TestNativeResponsesSSEAppliesClientProjectionMinimally(t *testing.T) {
 	}
 }
 
+func TestNativeResponsesSSEFreezesFirstIDAndCreatedAcrossFrames(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayErrorDB(t)
+
+	upstreamBody := sseDataLines(
+		`{"type":"response.created","sequence_number":0,"response":{"id":"resp_first","object":"response","created_at":123,"model":"upstream-model","status":"in_progress","output":[]}}`,
+		`{"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_second","object":"response","created_at":456,"model":"upstream-model","status":"in_progress","output":[]}}`,
+		`{"type":"response.output_text.delta","sequence_number":2,"item_id":"msg_freeze","output_index":0,"content_index":0,"delta":"Hi"}`,
+		`{"type":"response.completed","sequence_number":3,"response":{"id":"resp_changed","object":"response","created_at":999,"model":"upstream-model","status":"completed","output":[{"id":"msg_freeze","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Hi","annotations":[]}]}],"usage":{"input_tokens":2,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":3}}}`,
+	)
+	body := runNativeResponsesSSE(t, ctx, "client-model", "upstream-model", map[string]string{"client-model": "upstream-model"}, upstreamBody)
+	events := parseNativeSSE(t, body)
+	if len(events) != 4 {
+		t.Fatalf("event count=%d want 4 body=%s", len(events), body)
+	}
+	for _, idx := range []int{0, 1, 3} {
+		payload := decodeNativeEvent(t, events[idx].data)
+		resp, ok := payload["response"].(map[string]any)
+		if !ok {
+			t.Fatalf("event %d missing response: %#v", idx, payload)
+		}
+		if resp["id"] != "resp_first" || resp["created_at"] != float64(123) {
+			t.Fatalf("event %d did not freeze first upstream id/created: %#v body=%s", idx, resp, body)
+		}
+	}
+}
+
 func TestNativeResponsesSSENoOpProjectionIsByteExact(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)

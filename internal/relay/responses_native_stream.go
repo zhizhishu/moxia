@@ -199,6 +199,23 @@ type nativeResponsesEventDecision struct {
 // free native Responses event. Web search, hosted image generation, non-empty
 // annotations, error/failed/incomplete and response.done alias events stay on
 // the rebuilt path because they require synthesis or compatibility projection.
+func (ra *relayAttempt) nativeResponsesFrozenEnvelope(data string) *clientEnvelope {
+	if ra == nil || ra.c == nil {
+		return nil
+	}
+	rawID, rawCreated := nativeResponsesEventEnvelope(data)
+	if rawID != "" || rawCreated > 0 {
+		e := freezeClientEnvelope(ra.c, inbound.InboundTypeOpenAIResponse, ra.outAdapter, &model.InternalLLMResponse{ID: rawID, Created: rawCreated})
+		return &e
+	}
+	if v, ok := ra.c.Get(clientEnvelopeKey); ok {
+		if e, ok := v.(clientEnvelope); ok {
+			return &e
+		}
+	}
+	return nil
+}
+
 func (ra *relayAttempt) decideNativeResponsesEvent(eventType string, class streamEventClass, data string) (nativeResponsesEventDecision, bool, error) {
 	if class.isDone || !nativeResponsesEventTypeAllowed(class.eventType) || !nativeResponsesEventPayloadAllowed(data) {
 		return nativeResponsesEventDecision{}, false, nil
@@ -207,7 +224,7 @@ func (ra *relayAttempt) decideNativeResponsesEvent(eventType string, class strea
 	if ra != nil && ra.relayRequest != nil {
 		alias = strings.TrimSpace(ra.requestModel)
 	}
-	projected, changed, err := projectNativeResponsesEventData(data, alias)
+	projected, changed, err := projectNativeResponsesEventDataFrozen(data, alias, ra.nativeResponsesFrozenEnvelope(data))
 	if err != nil {
 		return nativeResponsesEventDecision{}, false, err
 	}

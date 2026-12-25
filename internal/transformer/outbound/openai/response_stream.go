@@ -63,6 +63,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 			o.streamModel = streamEvent.Response.Model
 			resp.ID = o.streamID
 			resp.Model = o.streamModel
+			resp.Created = streamEvent.Response.CreatedAt
 			resp.SystemFingerprint = streamEvent.Response.SystemFingerprint
 		}
 		resp.Choices = []model.Choice{
@@ -354,6 +355,9 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 			if streamEvent.Response.ID != "" {
 				o.streamID = streamEvent.Response.ID
 				resp.ID = o.streamID
+			}
+			if streamEvent.Response.CreatedAt != 0 {
+				resp.Created = streamEvent.Response.CreatedAt
 			}
 			if streamEvent.Response.Model != "" {
 				o.streamModel = streamEvent.Response.Model

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // projectNativeResponsesEventData applies the same client-visible projection as
@@ -11,6 +13,10 @@ import (
 // client-requested public name, service_tier and system_fingerprint are removed.
 // Only fields that actually change are rewritten; a no-op returns the input bytes.
 func projectNativeResponsesEventData(data, alias string) (string, bool, error) {
+	return projectNativeResponsesEventDataFrozen(data, alias, nil)
+}
+
+func projectNativeResponsesEventDataFrozen(data, alias string, frozen *clientEnvelope) (string, bool, error) {
 	raw := []byte(data)
 	start := 0
 	for start < len(raw) && isJSONSpace(raw[start]) {
@@ -23,7 +29,7 @@ func projectNativeResponsesEventData(data, alias string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	projected, changed, err := projectJSONObject(raw[start:end], alias)
+	projected, changed, err := projectJSONObject(raw[start:end], alias, frozen, false)
 	if err != nil {
 		return "", false, err
 	}
@@ -37,6 +43,47 @@ func projectNativeResponsesEventData(data, alias string) (string, bool, error) {
 	return string(out), true, nil
 }
 
+func nativeResponsesEventEnvelope(data string) (string, int64) {
+	var probe struct {
+		Response *struct {
+			ID        string          `json:"id"`
+			CreatedAt json.RawMessage `json:"created_at"`
+		} `json:"response"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(data)), &probe); err != nil || probe.Response == nil {
+		return "", 0
+	}
+	return strings.TrimSpace(probe.Response.ID), parseNativeJSONInt64(probe.Response.CreatedAt)
+}
+
+func parseNativeJSONInt64(raw json.RawMessage) int64 {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0
+	}
+	if n, err := strconv.ParseInt(string(trimmed), 10, 64); err == nil {
+		return n
+	}
+	if f, err := strconv.ParseFloat(string(trimmed), 64); err == nil && f == f && f > -1e18 && f < 1e18 {
+		return int64(f)
+	}
+	return 0
+}
+
+func jsonNumberEqualsInt(raw []byte, want int64) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return false
+	}
+	if n, err := strconv.ParseInt(string(trimmed), 10, 64); err == nil {
+		return n == want
+	}
+	if f, err := strconv.ParseFloat(string(trimmed), 64); err == nil && f == f && f > -1e18 && f < 1e18 {
+		return int64(f) == want
+	}
+	return false
+}
+
 type nativeJSONField struct {
 	leadStart  int
 	keyStart   int
@@ -46,7 +93,7 @@ type nativeJSONField struct {
 	key        string
 }
 
-func projectJSONObject(raw []byte, alias string) ([]byte, bool, error) {
+func projectJSONObject(raw []byte, alias string, frozen *clientEnvelope, inResponse bool) ([]byte, bool, error) {
 	fields, err := parseNativeJSONObject(raw)
 	if err != nil {
 		return nil, false, err
@@ -73,10 +120,22 @@ func projectJSONObject(raw []byte, alias string) ([]byte, bool, error) {
 		case "service_tier", "system_fingerprint":
 			removed, changed = true, true
 			continue
+		case "id":
+			if inResponse && frozen != nil && frozen.ID != "" && !jsonStringEquals(raw[field.valueStart:field.valueEnd], frozen.ID) {
+				encoded, err := json.Marshal(frozen.ID)
+				if err != nil {
+					return nil, false, err
+				}
+				newValue = encoded
+			}
+		case "created_at":
+			if inResponse && frozen != nil && frozen.Created > 0 && !jsonNumberEqualsInt(raw[field.valueStart:field.valueEnd], frozen.Created) {
+				newValue = []byte(strconv.FormatInt(frozen.Created, 10))
+			}
 		case "response":
 			value := raw[field.valueStart:field.valueEnd]
 			if len(value) > 0 && value[0] == '{' {
-				nested, nestedChanged, err := projectJSONObject(value, alias)
+				nested, nestedChanged, err := projectJSONObject(value, alias, frozen, true)
 				if err != nil {
 					return nil, false, err
 				}
