@@ -279,17 +279,22 @@ func convertResponsesUsage(usage *ResponsesUsage) *model.Usage {
 	}
 
 	result := &model.Usage{
-		PromptTokens:             usage.InputTokens,
-		CompletionTokens:         usage.OutputTokens,
-		TotalTokens:              usage.TotalTokens,
-		CacheCreationInputTokens: usage.CacheCreationInputTokens,
+		PromptTokens:                    usage.InputTokens,
+		CompletionTokens:                usage.OutputTokens,
+		TotalTokens:                     usage.TotalTokens,
+		CacheCreationInputTokens:        usage.CacheCreationInputTokens,
+		PromptTokensPresent:             usage.InputTokensPresent || usage.InputTokens != 0,
+		CacheCreationInputTokensPresent: usage.CacheCreationInputTokensPresent || usage.CacheCreationInputTokens != 0,
 	}
 
 	result.CompletionTokensReported = usage.OutputZeroReported
-	if usage.InputTokenDetails.CachedTokens > 0 || usage.InputTokenDetails.AudioTokens > 0 {
+	cachedPresent := usage.CachedTokensPresent || usage.CacheReadInputTokensPresent ||
+		usage.InputTokenDetails.CachedTokens != 0 || usage.CacheReadInputTokens != 0
+	if usage.InputTokenDetails.CachedTokens > 0 || usage.InputTokenDetails.AudioTokens > 0 || cachedPresent {
 		result.PromptTokensDetails = &model.PromptTokensDetails{
-			CachedTokens: usage.InputTokenDetails.CachedTokens,
-			AudioTokens:  usage.InputTokenDetails.AudioTokens,
+			CachedTokens:        usage.InputTokenDetails.CachedTokens,
+			CachedTokensPresent: cachedPresent,
+			AudioTokens:         usage.InputTokenDetails.AudioTokens,
 		}
 	}
 	if usage.CacheReadInputTokens > 0 || usage.CacheCreationInputTokens > 0 {
@@ -300,6 +305,10 @@ func convertResponsesUsage(usage *ResponsesUsage) *model.Usage {
 			result.PromptTokensDetails.CachedTokens = usage.CacheReadInputTokens
 		}
 		result.SeparateCacheInputTokens = result.CacheTokensExceedPrompt()
+	}
+	if usage.CacheReadInputTokensPresent || usage.CachedTokensPresent ||
+		(result.PromptTokensDetails != nil && result.PromptTokensDetails.CachedTokensPresent) {
+		result.CacheReadInputTokensPresent = true
 	}
 
 	if usage.ReasoningTokensPresent || usage.OutputTokenDetails.ReasoningTokens > 0 || usage.OutputTokenDetails.AudioTokens > 0 || usage.OutputTokenDetails.AcceptedPredictionTokens > 0 || usage.OutputTokenDetails.RejectedPredictionTokens > 0 {

@@ -22,8 +22,8 @@ import (
 //   - use_time          = 同一个 attemptEndAt − StartTime（elapsed → Save → relay_logs.use_time）。
 //
 // 尾巴被放大成一条可观测的边界：slowCollectInbound 在 collectResponse 的第一步
-// （GetInternalResponse 调用时）先记录当时的边界状态，再睡 collectDelay。collectResponse
-// 里真实的同步会话写库（recordChatSessionFromInbound）也会在这段窗口里跑。
+// （GetInternalResponse 调用时）先记录当时的边界状态，再睡 collectDelay。截断流按 R2
+// 不发布会话 owner，但 collectResponse 的尾巴仍在这段窗口里真实执行。
 //
 // 断言全部是「同一批观测彼此相等 / 有因果先后」，没有绝对墙钟截止时间：CI 调度慢也只会
 // 让整次 attempt 更长，不会把尾巴误报成上游耗时（或反过来）。
@@ -161,9 +161,11 @@ func TestAttemptUsesOneCapturedUpstreamEnd(t *testing.T) {
 		t.Fatalf("attempt.Duration = %dms，比假上游的实际耗时 %v 还短：账面少了上游时间", wantDuration, upstreamDelay)
 	}
 
-	// 3) collectResponse 的同步会话写库真的在这段窗口里跑过（真实尾巴，不是空转）。
-	if session, ok, err := op.ResponseSessionOwner(context.Background(), metrics.InternalResponse.ID); err != nil || !ok {
-		t.Fatalf("collectResponse 的同步会话写库没有真的发生: ok=%v err=%v session=%#v", ok, err, session)
+	// 3) 截断流不得发布会话 owner（Wave 3 R2 不变量：截断/失败流不发布半截对话/会话
+	// owner，但仍按已交付 usage 计费）。尾巴确实执行过由上面的 boundary.at（进入
+	// collectResponse 时的边界快照）和整次 attempt 的 total 跨度证明，不再依赖会话写库。
+	if session, ok, err := op.ResponseSessionOwner(context.Background(), metrics.InternalResponse.ID); err != nil || ok {
+		t.Fatalf("截断流不得发布会话 owner（R2）: ok=%v err=%v session=%#v", ok, err, session)
 	}
 
 	// 4) 落库的 use_time 必须正好是「结束时刻 − StartTime」，不是 Save 那一刻的墙钟。

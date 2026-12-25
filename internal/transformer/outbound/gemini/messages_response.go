@@ -195,9 +195,10 @@ func convertGeminiToLLMResponse(geminiResp *model.GeminiGenerateContentResponse,
 	// Convert usage metadata
 	if geminiResp.UsageMetadata != nil {
 		usage := &model.Usage{
-			PromptTokens:     int64(geminiResp.UsageMetadata.PromptTokenCount),
-			CompletionTokens: int64(geminiResp.UsageMetadata.CandidatesTokenCount),
-			TotalTokens:      int64(geminiResp.UsageMetadata.TotalTokenCount),
+			PromptTokens:        int64(geminiResp.UsageMetadata.PromptTokenCount),
+			CompletionTokens:    int64(geminiResp.UsageMetadata.CandidatesTokenCount),
+			TotalTokens:         int64(geminiResp.UsageMetadata.TotalTokenCount),
+			PromptTokensPresent: geminiResp.UsageMetadata.PromptTokenCountPresent || geminiResp.UsageMetadata.PromptTokenCount != 0,
 		}
 		// Gemini 的 candidatesTokenCount 与 thoughtsTokenCount 是并列两栏：思考 token
 		// 从来不在 candidates 里。这是**协议的形状**，与这次到底思考了多少无关，所以
@@ -214,12 +215,15 @@ func convertGeminiToLLMResponse(geminiResp *model.GeminiGenerateContentResponse,
 			}
 		}
 
-		// Add cached tokens to prompt tokens details if present
-		if geminiResp.UsageMetadata.CachedContentTokenCount > 0 {
+		// Add cached tokens to prompt tokens details when reported, including an
+		// explicit zero, so missing and explicit-zero stay distinguishable.
+		if geminiResp.UsageMetadata.CachedContentTokenCount > 0 || geminiResp.UsageMetadata.CachedContentTokenCountPresent {
 			if usage.PromptTokensDetails == nil {
 				usage.PromptTokensDetails = &model.PromptTokensDetails{}
 			}
 			usage.PromptTokensDetails.CachedTokens = int64(geminiResp.UsageMetadata.CachedContentTokenCount)
+			usage.PromptTokensDetails.CachedTokensPresent = true
+			usage.CacheReadInputTokensPresent = true
 		}
 
 		// Add thoughts tokens to completion tokens details if present

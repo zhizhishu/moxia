@@ -44,7 +44,7 @@ func proxyNonStreamWithResponseID(c *gin.Context, respUp *http.Response) (*image
 	c.Header("Content-Type", safeDownstreamContentType(ct))
 	c.Status(respUp.StatusCode)
 
-	scanner := newUsageScanner()
+	scanner := newUsageScannerT2()
 	idScanner := newResponsesIDScanner()
 
 	buf := make([]byte, 32*1024)

@@ -231,7 +231,7 @@ type ImageTaskSettlement struct {
 //   - 存量任务（BillingMode 为空）：只认预扣，不结算。
 func ImageTaskSettle(task model.ImageTask, body []byte) ImageTaskSettlement {
 	s := ImageTaskSettlement{Cost: task.Cost}
-	scanner := newUsageScanner()
+	scanner := newUsageScannerT2()
 	scanner.Feed(body)
 	s.usage = scanner.Usage()
 

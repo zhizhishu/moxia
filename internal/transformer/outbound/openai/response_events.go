@@ -82,11 +82,19 @@ type ResponsesUsage struct {
 		AcceptedPredictionTokens int64 `json:"accepted_prediction_tokens,omitempty"`
 		RejectedPredictionTokens int64 `json:"rejected_prediction_tokens,omitempty"`
 	} `json:"output_tokens_details"`
-	ReasoningTokensPresent   bool  `json:"-"`
-	OutputZeroReported       bool  `json:"-"`
-	TotalTokens              int64 `json:"total_tokens"`
-	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens,omitempty"`
-	CacheReadInputTokens     int64 `json:"cache_read_input_tokens,omitempty"`
+	ReasoningTokensPresent bool `json:"-"`
+	OutputZeroReported     bool `json:"-"`
+	// InputTokensPresent / CachedTokensPresent / CacheReadInputTokensPresent /
+	// CacheCreationInputTokensPresent distinguish an explicitly reported zero
+	// from an omitted field. Null is treated as omitted, matching live usage
+	// normalization for output_tokens.
+	InputTokensPresent              bool  `json:"-"`
+	CachedTokensPresent             bool  `json:"-"`
+	CacheReadInputTokensPresent     bool  `json:"-"`
+	CacheCreationInputTokensPresent bool  `json:"-"`
+	TotalTokens                     int64 `json:"total_tokens"`
+	CacheCreationInputTokens        int64 `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens            int64 `json:"cache_read_input_tokens,omitempty"`
 }
 
 type ResponsesError struct {
@@ -284,6 +292,41 @@ func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 		if u.OutputTokenDetails.RejectedPredictionTokens == 0 && aux.CompletionTokensDetails.RejectedPredictionTokens != nil {
 			u.OutputTokenDetails.RejectedPredictionTokens = *aux.CompletionTokensDetails.RejectedPredictionTokens
 		}
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(data, &raw) == nil {
+		present := func(key string) bool {
+			v, ok := raw[key]
+			if !ok {
+				return false
+			}
+			trimmed := bytes.TrimSpace(v)
+			return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+		}
+		nestedPresent := func(parent, key string) bool {
+			parentRaw, ok := raw[parent]
+			if !ok {
+				return false
+			}
+			var nested map[string]json.RawMessage
+			if json.Unmarshal(parentRaw, &nested) != nil {
+				return false
+			}
+			v, ok := nested[key]
+			if !ok {
+				return false
+			}
+			trimmed := bytes.TrimSpace(v)
+			return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+		}
+		u.InputTokensPresent = present("input_tokens") || present("prompt_tokens")
+		cachedPresent := nestedPresent("input_tokens_details", "cached_tokens") ||
+			nestedPresent("prompt_tokens_details", "cached_tokens") ||
+			present("cached_tokens") || present("prompt_cache_hit_tokens") ||
+			present("cache_read_input_tokens")
+		u.CachedTokensPresent = cachedPresent
+		u.CacheReadInputTokensPresent = cachedPresent
+		u.CacheCreationInputTokensPresent = present("cache_creation_input_tokens")
 	}
 	return nil
 }
