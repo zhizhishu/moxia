@@ -154,25 +154,9 @@ func updateChannel(c *gin.Context) {
 	if before != nil && before.ResolveCircuitMode() != channel.ResolveCircuitMode() {
 		balancer.ResetChannel(channel.ID)
 	}
-	// Credential rotation clears only the rotated/deleted key targets via ResetScoped;
-	// sibling keys and their breaker state stay intact.
-	if before != nil {
-		oldKeys := make(map[int]string, len(before.Keys))
-		for _, k := range before.Keys {
-			oldKeys[k.ID] = k.ChannelKey
-		}
-		for _, k := range channel.Keys {
-			if oldMaterial, ok := oldKeys[k.ID]; ok {
-				if oldMaterial != k.ChannelKey {
-					balancer.ResetScoped(channel.ID, k.ID, "")
-				}
-				delete(oldKeys, k.ID)
-			}
-		}
-		for keyID := range oldKeys {
-			balancer.ResetScoped(channel.ID, keyID, "")
-		}
-	}
+	// Credential retirement happens atomically with cache publication under the
+	// credential commit boundary (R3 transition hook). Do not broad ResetScoped here:
+	// a new-generation request may already have installed legitimate protection.
 	scheduleChannelPostProcess([]model.Channel{*channel})
 	// An enable/disable toggled through the edit form must reconcile access-plan routes
 	// promptly, not only at the tail of post-process (which can wait on delay probes). The

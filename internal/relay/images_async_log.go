@@ -309,10 +309,10 @@ func (l *ImageTaskLog) Finish(success bool, statusCode int, resultJSON string, f
 			log.Warnf("image task log: record channel key use failed: %v", err)
 		}
 		if success {
-			balancer.RecordRuntimeSuccess(l.channelID, l.keyID, l.task.Model, balancer.AttemptRuntimeMetrics{
+			balancer.RecordObservedSuccess(l.channelID, l.keyID, l.task.Model, "", "", balancer.AttemptRuntimeMetrics{
 				Duration:     l.callDur,
 				OutputTokens: stats.OutputToken,
-			})
+			}, m.APIKeyID, "", l.channelKey)
 		}
 	}
 	if err := op.UserRecordRelayIP(m.UserID, m.RequestIP, m.StartTime.Unix(), ctx); err != nil {

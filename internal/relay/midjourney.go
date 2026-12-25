@@ -926,11 +926,10 @@ runIterator:
 
 			if fwdErr == nil {
 				span.End(model.AttemptSuccess, statusCode, "")
-				balancer.RecordRuntimeSuccess(channel.ID, usedKey.ID, item.ModelName, balancer.AttemptRuntimeMetrics{
+				balancer.RecordObservedSuccess(channel.ID, usedKey.ID, item.ModelName, "", "", balancer.AttemptRuntimeMetrics{
 					Duration:   span.Duration(),
 					FirstToken: span.Duration(),
-				})
-				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
+				}, apiKeyID, "", usedKey)
 				// HTTP 2xx：上游已经给出业务结论（受理或拒绝），无论哪种都不再换渠道。
 				accepted := finishMidjourneySubmit(c, ctx, plan, channel, usedKey.ID, item.ModelName, statusCode, respBody, upstreamCT, routeOriginPlanID(routeResult), metrics, policyReplay, body)
 				costDelta := metrics.Stats.InputCost + metrics.Stats.OutputCost

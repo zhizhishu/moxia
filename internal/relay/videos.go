@@ -323,12 +323,11 @@ runIterator:
 				costDelta := metrics.Stats.InputCost + metrics.Stats.OutputCost
 				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, costDelta)
 				span.End(model.AttemptSuccess, statusCode, "")
-				balancer.RecordRuntimeSuccess(channel.ID, usedKey.ID, item.ModelName, balancer.AttemptRuntimeMetrics{
+				balancer.RecordObservedSuccess(channel.ID, usedKey.ID, item.ModelName, "", "", balancer.AttemptRuntimeMetrics{
 					Duration:   span.Duration(),
 					FirstToken: span.Duration(),
 					Stream:     false,
-				})
-				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
+				}, apiKeyID, "", usedKey)
 
 				writeVideoResponse(c, statusCode, upstreamCT, body)
 				metrics.Save(ctx, true, nil, append(allAttempts, iter.Attempts()...))

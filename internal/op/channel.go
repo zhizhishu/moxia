@@ -88,6 +88,11 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 		if err := tx.Create(channel).Error; err != nil {
 			return err
 		}
+		// A same-ID replacement is a new entity: never inherit stats rows left by
+		// a previous channel identity.
+		if err := tx.Where("channel_id = ?", channel.ID).Delete(&model.StatsChannel{}).Error; err != nil {
+			return err
+		}
 		if !wantEnabled {
 			if err := persistDisabledAfterCreate(tx, &model.Channel{}, []int{channel.ID}); err != nil {
 				return err
@@ -112,6 +117,8 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 	cached.ModelMappingAliasOnly = slices.Clone(channel.ModelMappingAliasOnly)
 	channelCachePublishMu.Lock()
 	markChannelCacheRecreatedLocked(channel.ID)
+	bumpChannelEntityEpochLockedS2(channel.ID)
+	resetChannelStatsStateS2(channel.ID)
 	channelCache.Set(channel.ID, cached)
 	for _, k := range channel.Keys {
 		if k.ID != 0 {
@@ -333,7 +340,11 @@ func ChannelEnabledIfObservedKey(id int, enabled bool, observed model.ChannelKey
 func ChannelDel(id int, ctx context.Context) error {
 	channelAccessPlanReadMu.Lock()
 	defer channelAccessPlanReadMu.Unlock()
-	if _, ok := channelCache.Get(id); !ok {
+	channelCachePublishMu.Lock()
+	oldCached, ok := channelCache.Get(id)
+	startEntityEpoch := channelEntityEpochLockedS2(id)
+	channelCachePublishMu.Unlock()
+	if !ok {
 		return fmt.Errorf("channel not found")
 	}
 
@@ -379,21 +390,43 @@ func ChannelDel(id int, ctx context.Context) error {
 
 	// 删除缓存并打删除墓碑：与刷新共用 channelCachePublishMu，先递增墓碑
 	// 再移除缓存，使删除前已发出 SELECT 的迟到刷新无法把旧行重新发布回来。
+	// 同 ID 重建窗口：若新实体已在本事务提交后发布，只保留新实体并标记 recreated，
+	// 旧删除不得移除新缓存，也不得清掉新实体的统计。
 	channelCachePublishMu.Lock()
 	channelCacheDeleteSeq++
 	channelCacheDeleteTombstones[id] = channelDeleteTombstone{seq: channelCacheDeleteSeq}
-	channelCache.Update(id, func(current model.Channel, exists bool) (model.Channel, bool) {
-		if exists {
+	if channelEntityEpochLockedS2(id) != startEntityEpoch {
+		markChannelCacheRecreatedLocked(id)
+		if current, exists := channelCache.Get(id); exists {
+			keep := make(map[int]struct{}, len(current.Keys))
 			for _, k := range current.Keys {
 				if k.ID != 0 {
+					keep[k.ID] = struct{}{}
+				}
+			}
+			for _, k := range oldCached.Keys {
+				if k.ID == 0 {
+					continue
+				}
+				if _, kept := keep[k.ID]; !kept {
 					channelKeyCache.Del(k.ID)
 				}
 			}
 		}
-		return current, false
-	})
+	} else {
+		channelCache.Update(id, func(current model.Channel, exists bool) (model.Channel, bool) {
+			if exists {
+				for _, k := range current.Keys {
+					if k.ID != 0 {
+						channelKeyCache.Del(k.ID)
+					}
+				}
+			}
+			return current, false
+		})
+		resetChannelStatsStateS2(id)
+	}
 	channelCachePublishMu.Unlock()
-	StatsChannelDel(id)
 
 	return nil
 }

@@ -81,11 +81,17 @@ func gentleBusyWithoutProviderStop(status int, err error) bool {
 }
 
 func recordProtection(ch *dbmodel.Channel, keyID, apiKeyID int, session, name, endpoint, capability string, status int, err error, duration time.Duration, observedKey ...dbmodel.ChannelKey) {
-	mode := ch.ResolveCircuitMode()
-	if mode == dbmodel.CircuitModeDirect {
+	if ch == nil {
 		return
 	}
-	if len(observedKey) > 0 && !observedChannelKeyCurrent(observedKey[0]) {
+	if len(observedKey) > 0 {
+		// Generation-fenced check + write in one credential commit boundary; a
+		// late old-generation failure can never install or broadly reset new state.
+		recordObservedProtection(ch, keyID, apiKeyID, session, name, endpoint, capability, status, err, duration, observedKey[0])
+		return
+	}
+	mode := ch.ResolveCircuitMode()
+	if mode == dbmodel.CircuitModeDirect {
 		return
 	}
 	retryAfter, _ := retryAfterFromError(err)
@@ -95,9 +101,6 @@ func recordProtection(ch *dbmodel.Channel, keyID, apiKeyID int, session, name, e
 		balancer.RecordGentleBusyFailure(target, apiKeyID, session, duration, ch.MaxRestSeconds)
 	} else {
 		balancer.RecordProtectedFailure(target, apiKeyID, session, status, retryAfter, duration, mode == dbmodel.CircuitModeGentle, outage, ch.MaxRestSeconds)
-	}
-	if len(observedKey) > 0 && !observedChannelKeyCurrent(observedKey[0]) {
-		balancer.ResetScoped(ch.ID, keyID, name)
 	}
 }
 

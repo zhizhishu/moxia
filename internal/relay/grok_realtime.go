@@ -302,14 +302,13 @@ runIterator:
 			costDelta := metrics.Stats.InputCost + metrics.Stats.OutputCost
 			op.ChannelKeyRecordUse(usedKey, http.StatusSwitchingProtocols, usedAt, costDelta)
 			span.End(model.AttemptSuccess, http.StatusSwitchingProtocols, "")
-			balancer.RecordRuntimeSuccess(channel.ID, usedKey.ID, item.ModelName, balancer.AttemptRuntimeMetrics{
+			successApplied := balancer.RecordObservedSuccess(channel.ID, usedKey.ID, item.ModelName, "", "", balancer.AttemptRuntimeMetrics{
 				Duration:     span.Duration(),
 				FirstToken:   firstTokenDurationSince(metrics.FirstToken, span.StartedAt()),
 				OutputTokens: metrics.Stats.OutputToken,
 				Stream:       true,
-			})
-			balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
-			if stickyEnabled {
+			}, apiKeyID, clientSession.Key, usedKey)
+			if successApplied && stickyEnabled {
 				balancer.SetStickyWithSessionKeyGeneration(apiKeyID, requestModel, iter.StickySessionKey(clientSession.Key), channel.ID, usedKey.ID, channelKeyCredentialGeneration(channel, usedKey))
 			}
 			// 会话一旦建立就按成功落账：会话中途断开时，前面已交付的音频/文本同样要计费。

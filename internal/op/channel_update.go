@@ -453,7 +453,7 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 	}
 
 	if resetRuntime {
-		resetStatsChannelCache(req.ID)
+		resetChannelStatsStateS2(req.ID)
 		resetIDs := append([]int(nil), resetKeyIDs...)
 		resetIDs = append(resetIDs, rotatedKeyIDs...)
 		clearChannelKeysDirty(resetIDs)

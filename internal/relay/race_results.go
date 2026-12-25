@@ -117,7 +117,7 @@ func recordLoserResults(
 
 		breakerCounted := !localNoDispatch && shouldRecordBreakerFailure(recStatus, res.err)
 		if breakerCounted {
-			recordProtection(res.channel, res.key.ID, parentReq.apiKeyID, parentReq.clientSessionKey, res.runtimeModel, endpoint, res.capabilityKey, recStatus, res.err, res.duration, res.key)
+			recordObservedProtection(res.channel, res.key.ID, parentReq.apiKeyID, parentReq.clientSessionKey, res.runtimeModel, endpoint, res.capabilityKey, recStatus, res.err, res.duration, res.key)
 		}
 		if breakerCounted && !res.channel.DisableCircuitBreaker {
 			applyCircuitErrorRulesForObservedKey(res.channel.ID, res.key, res.runtimeModel, recStatus, res.err, endpoint, res.capabilityKey)
