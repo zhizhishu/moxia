@@ -75,7 +75,7 @@ func recordResponsesSession(responseID string, channelID, channelKeyID int) {
 
 // recordResponsesSessionWithContext keeps the pre-isolation signature (no owner
 // identity / conversation root) so existing callers and tests are unaffected;
-// records written this way carry owner 0/0 and are treated as unrestricted.
+// records written this way carry owner 0/0 and fail closed on lookup.
 func recordResponsesSessionWithContext(ctx context.Context, responseID string, channelID, channelKeyID int) {
 	recordResponsesSessionOwned(ctx, responseID, channelID, channelKeyID, 0, 0, "", responseSessionSourceResponses)
 }
@@ -204,16 +204,13 @@ func responsesSessionOwnerWithContext(ctx context.Context, responseID string) (r
 }
 
 // responsesSessionOwnerMatches reports whether reqTokenID/reqUserID may use a
-// response id owned by entry. Fail-closed: a recorded owner matches only when
-// BOTH key and user match (a transferred key keeps its token id but changes
-// user, so token-only matching would hand the old session to the new owner).
-// An owner with no recorded identity (0/0 — legacy rows written before
-// isolation, or genuinely tokenless traffic) stays unrestricted until TTL.
+// response id owned by entry. Fail-closed via the shared pure predicate: a
+// recorded owner matches only when BOTH key and user match (a transferred key
+// keeps its token id but changes user, so token-only matching would hand the
+// old session to the new owner). Legacy rows with no recorded identity (0/0)
+// are never unrestricted and are never claimed.
 func responsesSessionOwnerMatches(entry responsesSessionEntry, reqTokenID, reqUserID int) bool {
-	if entry.ownerTokenID == 0 && entry.ownerUserID == 0 {
-		return true
-	}
-	return entry.ownerTokenID == reqTokenID && entry.ownerUserID == reqUserID
+	return dbmodel.ResponseSessionOwnerMatches(entry.ownerTokenID, entry.ownerUserID, reqTokenID, reqUserID)
 }
 
 // responsesSessionEntryRetired reports whether a recorded cursor belongs to a
@@ -312,8 +309,7 @@ func PruneResponsesSessionsExpired() {
 }
 
 // recordResponsesSessionTranscript keeps the pre-isolation signature (no owner);
-// transcripts written this way carry owner 0/0 and are readable by any requester
-// for backward compatibility.
+// transcripts written this way carry owner 0/0 and fail closed on read.
 func recordResponsesSessionTranscript(responseID string, messages []transformerModel.Message) {
 	recordResponsesSessionTranscriptOwned(responseID, messages, nil, 0, 0)
 }
@@ -1131,7 +1127,7 @@ func (ra *relayAttempt) restoreCodexToolsForStatelessOutbound() {
 		return
 	}
 	req := ra.internalRequest
-	if len(req.Tools) > 0 || len(req.ResponsesToolsRaw) > 0 {
+	if len(req.Tools) > 0 || len(req.ResponsesToolsRaw) > 0 || req.ResponsesToolsPresent {
 		return
 	}
 	if req.PreviousResponseID == nil || strings.TrimSpace(*req.PreviousResponseID) == "" {

@@ -208,8 +208,7 @@ func (ra *relayAttempt) handleStreamResponseAsNonStream(ctx context.Context, res
 	// so failover across channels stays possible (see the all-channels-failed path).
 	// X-Accel-Buffering: no tells an nginx/1Panel front proxy not to buffer the
 	// heartbeats, so they actually reach the client instead of being held back.
-	ra.c.Header("Content-Type", "application/json")
-	ra.c.Header("X-Accel-Buffering", "no")
+	prepareFirstResponseHeaders(ra.c, responseHeadJSON, relayRequestIDString(ra.c))
 	var keepaliveC <-chan time.Time
 	var keepaliveTicker *time.Ticker
 	if keepaliveInterval := currentStreamKeepaliveInterval(); keepaliveInterval > 0 {
@@ -269,13 +268,10 @@ readLoop:
 			// 同一事实也钉在响应上：竞速的 racer 各持一份 relayRequest 副本，收尾路径只
 			// 能通过 gin 上下文知道「body 已经是 JSON」（B04）。
 			ra.c.Set(nonStreamJSONKeepaliveContextKey, true)
-			// 头提交前写上 request id：非流式客户端最终拿到 JSON 错误体时也能凭它查日志。
-			writePublicRequestIDHeader(ra.c, relayRequestIDString(ra.c))
-			if _, werr := ra.c.Writer.Write([]byte("\n")); werr != nil {
+			if werr := writeFirstResponseBeat(ra.c, responseHeadJSON, []byte("\n"), relayRequestIDString(ra.c), nil); werr != nil {
 				_ = response.Body.Close()
 				return fmt.Errorf("client disconnected during forced responses stream keepalive: %w", werr)
 			}
-			ra.c.Writer.Flush()
 		case r, ok := <-results:
 			if !ok {
 				break readLoop
@@ -415,6 +411,7 @@ readLoop:
 		}
 		ra.c.Writer.Flush()
 	} else {
+		prepareFirstResponseHeaders(ra.c, responseHeadJSON, relayRequestIDString(ra.c))
 		ra.c.Header("Content-Length", strconv.Itoa(len(inResponse)))
 		ra.c.Data(http.StatusOK, "application/json", inResponse)
 	}

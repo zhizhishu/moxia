@@ -43,7 +43,7 @@ func (r *InternalLLMRequest) Validate() error {
 		return errors.New("cannot specify both messages and input")
 	}
 
-	if !isEmbeddingRequest && !isChatRequest {
+	if !isEmbeddingRequest && !isChatRequest && !r.IsPureResponsesCompactionTrigger() {
 		return errors.New("either messages or input is required")
 	}
 
@@ -155,6 +155,23 @@ func (r *InternalLLMRequest) IsChatRequest() bool {
 	return len(r.Messages) > 0
 }
 
+// IsPureResponsesCompactionTrigger reports the narrow pure-trigger contract:
+// a Responses request whose input was exactly one legal compaction_trigger item
+// and no ordinary message. This one predicate is shared by model validation and
+// the relay's empty-input check; callers must never fabricate a user message.
+func (r *InternalLLMRequest) IsPureResponsesCompactionTrigger() bool {
+	if r == nil || !r.ResponsesCompactionTriggerOnly {
+		return false
+	}
+	if r.RawAPIFormat != APIFormatOpenAIResponse {
+		return false
+	}
+	if len(r.Messages) != 0 || r.EmbeddingInput != nil {
+		return false
+	}
+	return true
+}
+
 func (r *InternalLLMRequest) ClearHelpFields() {
 	for i, msg := range r.Messages {
 		msg.ClearHelpFields()
@@ -175,6 +192,7 @@ func (r *InternalLLMRequest) ClearHelpFields() {
 	r.ResponsesInstructions = nil
 	r.ResponsesInputRaw = nil
 	r.ResponsesToolsRaw = nil
+	r.ResponsesToolsPresent = false
 	r.ResponsesToolChoiceRaw = nil
 	r.ResponsesTextRaw = nil
 }

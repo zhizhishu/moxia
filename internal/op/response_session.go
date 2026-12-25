@@ -194,12 +194,10 @@ func ResponseSessionTranscriptOwnedGeneration(
 	if err != nil || !ok {
 		return ResponseSessionTranscript{}, 0, false, err
 	}
-	// Legacy rows (0/0) stay unrestricted; every recorded owner must match
-	// both key and user, so a key transferred to another user loses the old session.
-	ownerMatches := row.OwnerTokenID == 0 && row.OwnerUserID == 0
-	if !ownerMatches {
-		ownerMatches = row.OwnerTokenID == ownerTokenID && row.OwnerUserID == ownerUserID
-	}
+	// Fail-closed via the shared pure matcher: legacy owner-less rows (0/0) are
+	// never unrestricted and are not claimed; every owned row must match both key
+	// and user, so a key transferred to another user loses the old session.
+	ownerMatches := model.ResponseSessionOwnerMatches(row.OwnerTokenID, row.OwnerUserID, ownerTokenID, ownerUserID)
 	if !ownerMatches || strings.TrimSpace(row.TranscriptJSON) == "" {
 		return ResponseSessionTranscript{}, row.CredentialGeneration, false, nil
 	}

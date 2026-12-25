@@ -269,8 +269,7 @@ func outboundGoldenCodex(t *testing.T, profileID int) {
 			// Recover the fixed session from metadata: removing fingerprint preparation
 			// must fail the non-nil prompt-cache-key assertion below.
 			ra.internalRequest.PromptCacheKey = nil
-			store, parallel := true, true
-			ra.internalRequest.Store, ra.internalRequest.ParallelToolCalls = &store, &parallel
+			ra.internalRequest.Store, ra.internalRequest.ParallelToolCalls = nil, nil
 			ra.c.Request.Header.Set("Originator", "mismatched-client")
 			ra.c.Request.Header.Set("Accept-Encoding", "gzip")
 			ra.channel.CustomHeader = []dbmodel.CustomHeader{{HeaderKey: "User-Agent", HeaderValue: "operator/1.0"}, {HeaderKey: "Originator", HeaderValue: "wrong"}, {HeaderKey: "Accept-Encoding", HeaderValue: "br"}}

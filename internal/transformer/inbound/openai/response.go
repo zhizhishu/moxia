@@ -116,6 +116,9 @@ type ResponseInbound struct {
 	// appends, and Function.Arguments is refreshed from it so every reader still
 	// sees the same complete string.
 	toolCallArgs map[int]*strings.Builder
+	// finalizedToolIndexes prevents a late namespace-only delta from reopening an
+	// already-finalized tool item as a duplicate added/done pair.
+	finalizedToolIndexes map[int]bool
 
 	// Finalized output items keyed by output_index, captured as each
 	// response.output_item.done is emitted, so the terminal response.completed event
@@ -197,6 +200,13 @@ func (i *ResponseInbound) TransformRequest(ctx context.Context, body []byte) (*m
 	if err != nil {
 		return nil, err
 	}
+	keyOrder := topLevelKeyOrder(body)
+	for _, key := range keyOrder {
+		if strings.TrimSpace(key) == "tools" {
+			internalReq.ResponsesToolsPresent = true
+			break
+		}
+	}
 	// Image settings are help metadata for the image-generation bridge only.
 	// Keep the original Responses input/tools shape for all other requests.
 	if internalReq.IsImageGenerationRequest() {
@@ -205,7 +215,7 @@ func (i *ResponseInbound) TransformRequest(ctx context.Context, body []byte) (*m
 	// Record the client's top-level key sequence so a same-protocol relay hands the
 	// provider the same member order the client used. A genuine Codex CLI sends
 	// `model, stream, input, ...`; the outbound struct's field order is not that.
-	internalReq.ResponsesKeyOrder = topLevelKeyOrder(body)
+	internalReq.ResponsesKeyOrder = keyOrder
 	return internalReq, nil
 }
 

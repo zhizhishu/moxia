@@ -34,6 +34,8 @@ func mtNewAttempt(t *testing.T, req *model.InternalLLMRequest, codexClient bool)
 			c:               c,
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIResponse},
 	}
@@ -126,7 +128,7 @@ func TestCodexMultiturnBridgeKeepsParallelToolCallPairsAndContext(t *testing.T) 
 				{ID: "call_orphan", Type: "function", Function: model.FunctionCall{Name: "read_file", Arguments: `{"path":"orphan.go"}`}},
 			},
 		},
-	}, []model.Tool{{Type: "function", Function: model.Function{Name: "read_file"}}}, 0, 0)
+	}, []model.Tool{{Type: "function", Function: model.Function{Name: "read_file"}}}, 1, 1)
 
 	req := mtTransformResponses(t, `{
 		"model":"gpt-5.6-sol",
@@ -266,7 +268,7 @@ func TestCodexMultiturnBridgePreservesCustomToolCallFreeformInput(t *testing.T) 
 			ID: "call_custom_mt", Type: model.ToolCallTypeCustom,
 			Function: model.FunctionCall{Name: "exec", Arguments: freeform},
 		}}},
-	}, []model.Tool{{Type: "function", Function: model.Function{Name: "exec"}}}, 0, 0)
+	}, []model.Tool{{Type: "function", Function: model.Function{Name: "exec"}}}, 1, 1)
 
 	req := mtTransformResponses(t, `{
 		"model":"gpt-5.6-sol",
@@ -469,8 +471,8 @@ func TestCodexMultiturnRealCodexRawInputForwardedWithContinuationFields(t *testi
 		"previous_response_id":"resp_real_codex_prev",
 		"input":` + rawInput + `,
 		"include":["custom.keep"],
-		"store":true,
-		"parallel_tool_calls":true,
+		"store":false,
+		"parallel_tool_calls":false,
 		"reasoning":{"effort":"high","summary":"auto","context":"client_chosen"},
 		"text":{"verbosity":"high"},
 		"tool_choice":"auto",
@@ -489,7 +491,7 @@ func TestCodexMultiturnRealCodexRawInputForwardedWithContinuationFields(t *testi
 		t.Fatalf("real codex continuation cursor must not be bridged away, got %#v", req.PreviousResponseID)
 	}
 	if req.Store == nil || *req.Store || req.ParallelToolCalls == nil || *req.ParallelToolCalls {
-		t.Fatalf("codex shape must coerce store/parallel_tool_calls to false, store=%#v parallel=%#v", req.Store, req.ParallelToolCalls)
+		t.Fatalf("explicit store=false/parallel_tool_calls=false must survive the shaper, store=%#v parallel=%#v", req.Store, req.ParallelToolCalls)
 	}
 	if req.ReasoningContext != "all_turns" || req.ReasoningSummary != "auto" || req.ReasoningEffort != "high" {
 		t.Fatalf("reasoning continuation fields drifted: context=%q summary=%q effort=%q", req.ReasoningContext, req.ReasoningSummary, req.ReasoningEffort)

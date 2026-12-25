@@ -22,6 +22,18 @@ const (
 	clientInvalidRequestCode = "client_invalid_request"
 )
 
+// pureCompactionTriggerUnsupportedError is the deterministic local rejection for
+// a pure compaction_trigger request whose candidate pool contains no Responses
+// protocol channel. It must be terminal with zero upstream dispatch.
+func pureCompactionTriggerUnsupportedError() error {
+	return &transformerModel.ClientRequestError{
+		StatusCode: http.StatusBadRequest,
+		Type:       "invalid_request_error",
+		Code:       "compaction_trigger_unsupported",
+		Message:    "compaction_trigger requires an OpenAI Responses channel",
+	}
+}
+
 func clientValidationErrorCode(err error) string {
 	if isEmptyClientRequestError(err) {
 		return clientEmptyRequestCode
@@ -132,6 +144,9 @@ func requestHasNoEffectiveInput(req *transformerModel.InternalLLMRequest) bool {
 	// upstream's call: InternalLLMRequest.Validate already rejects it with
 	// "input cannot be empty".
 	if req.IsEmbeddingRequest() {
+		return false
+	}
+	if req.IsPureResponsesCompactionTrigger() {
 		return false
 	}
 	if len(req.Messages) == 0 {

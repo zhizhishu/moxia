@@ -172,7 +172,7 @@ func applyProbeOutboundShape(req *model.InternalLLMRequest, shape ProbeOutboundS
 			Content: model.MessageContent{Content: &content},
 		}}, req.Messages...)
 	}
-	if len(shape.CodexTools) > 0 && len(req.Tools) == 0 && len(req.ResponsesToolsRaw) == 0 {
+	if len(shape.CodexTools) > 0 && len(req.Tools) == 0 && len(req.ResponsesToolsRaw) == 0 && !req.ResponsesToolsPresent {
 		req.Tools = append([]model.Tool(nil), shape.CodexTools...)
 	}
 }

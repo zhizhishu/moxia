@@ -41,10 +41,7 @@ func (ra *relayAttempt) handleNonStreamResponseAsStream(ctx context.Context, res
 	// and system_fingerprint for the attempt-scoped observation above.
 	internalResponse = ra.projectClientResponse(internalResponse, outAdapter)
 
-	ra.c.Header("Content-Type", "text/event-stream")
-	ra.c.Header("Cache-Control", "no-cache")
-	ra.c.Header("Connection", "keep-alive")
-	ra.c.Header("X-Accel-Buffering", "no")
+	prepareFirstResponseHeaders(ra.c, responseHeadSSE, relayRequestIDString(ra.c))
 
 	if err := ra.requestState.commitBusiness(); err != nil {
 		return err

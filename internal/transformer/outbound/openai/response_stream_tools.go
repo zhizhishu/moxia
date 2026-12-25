@@ -31,6 +31,7 @@ func (o *ResponseOutbound) terminalOutputChoice(response *ResponsesResponse) *mo
 	if o.skipResponseMetadata {
 		message.ResponsesWebSearchItems = nil
 		message.ResponsesCompactionItems = nil
+		message.ResponsesCompactionItemSlots = nil
 	} else {
 		if o.hasWebSearchStream && len(message.ResponsesWebSearchItems) > 0 {
 			o.keepUnfinishedSearches(response.Output, message)
@@ -82,7 +83,13 @@ func (o *ResponseOutbound) terminalToolCallDeltas(outputItems []ResponsesItem) [
 			o.toolCallNameEmittedByOutputIndex[outputIndex] ||
 			previousArguments != ""
 		emittedName := o.emitToolCallName(outputIndex, name)
-		if wasPreviouslyEmitted && emittedName == "" && argumentsDelta == "" {
+		namespace := strings.TrimSpace(outputItem.Namespace)
+		emittedNamespace := ""
+		if namespace != "" && o.toolCallNamespaceByOutputIndex[outputIndex] != namespace {
+			emittedNamespace = namespace
+			o.toolCallNamespaceByOutputIndex[outputIndex] = namespace
+		}
+		if wasPreviouslyEmitted && emittedName == "" && argumentsDelta == "" && emittedNamespace == "" {
 			continue
 		}
 		o.toolCallIDByOutputIndex[outputIndex] = callID
@@ -94,7 +101,7 @@ func (o *ResponseOutbound) terminalToolCallDeltas(outputItems []ResponsesItem) [
 			Type:  o.toolCallType(outputIndex),
 			Function: model.FunctionCall{
 				Name:      emittedName,
-				Namespace: outputItem.Namespace,
+				Namespace: emittedNamespace,
 				Arguments: argumentsDelta,
 			},
 		})
@@ -182,6 +189,8 @@ func cloneTerminalOutputMessage(message *model.Message) *model.Message {
 	clone.ResponsesAnnotations = append([]json.RawMessage(nil), message.ResponsesAnnotations...)
 	clone.ResponsesWebSearchItems = append([]json.RawMessage(nil), message.ResponsesWebSearchItems...)
 	clone.ResponsesCompactionItems = append([]json.RawMessage(nil), message.ResponsesCompactionItems...)
+	clone.ResponsesCompactionItemSlots = append([]model.ResponsesCompactionSlot(nil), message.ResponsesCompactionItemSlots...)
+	clone.ResponsesOutputSlots = append([]model.ResponsesOutputSlot(nil), message.ResponsesOutputSlots...)
 	clone.Content.MultipleContent = append([]model.MessageContentPart(nil), message.Content.MultipleContent...)
 	return &clone
 }
@@ -222,6 +231,9 @@ func (o *ResponseOutbound) ensureToolCallState() {
 	}
 	if o.toolCallNameEmittedByOutputIndex == nil {
 		o.toolCallNameEmittedByOutputIndex = make(map[int]bool)
+	}
+	if o.toolCallNamespaceByOutputIndex == nil {
+		o.toolCallNamespaceByOutputIndex = make(map[int]string)
 	}
 	if o.toolCallArgsByOutputIndex == nil {
 		o.toolCallArgsByOutputIndex = make(map[int]string)

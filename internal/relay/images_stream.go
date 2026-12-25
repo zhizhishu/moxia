@@ -29,11 +29,8 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		return nil, false, "", fmt.Errorf("upstream returned non-SSE content-type %q for stream request: %s", adminSafeUpstreamText(ct, options.AuditSecrets...), upstreamBodySummary(string(b), options.AuditSecrets...))
 	}
 
-	// 设置 SSE 响应头
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-	c.Header("X-Accel-Buffering", "no")
+	// 设置 SSE 响应头（与所有首拍共用同一次提交裁决）
+	prepareFirstResponseHeaders(c, responseHeadSSE, relayRequestIDString(c))
 
 	type lineResult struct {
 		line     []byte

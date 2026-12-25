@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
@@ -21,7 +22,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
-	"github.com/gin-gonic/gin"
 )
 
 var redactTokenRe = regexp.MustCompile(`\{\{Redact:[a-f0-9]{64}\}\}`)
@@ -866,10 +866,11 @@ func TestRelayRedactBridgedHistoryRedacted(t *testing.T) {
 	setupRedactDB(t)
 	clearResponsesSessionCacheForTest()
 
+	key, user := seedRelayTestPrincipal(t)
 	previous := "resp_redact_bridged_parent"
-	recordResponsesSessionTranscript(previous, []model.Message{
+	recordResponsesSessionTranscriptOwned(previous, []model.Message{
 		{Role: "user", Content: model.MessageContent{Content: strPtr("old contact is old@example.com")}},
-	})
+	}, nil, key.ID, user.ID)
 
 	var mu sync.Mutex
 	var upstreamBody string
@@ -894,8 +895,8 @@ func TestRelayRedactBridgedHistoryRedacted(t *testing.T) {
 
 	engine := gin.New()
 	engine.POST("/v1/responses", func(c *gin.Context) {
-		c.Set("api_key_id", 0)
-		c.Set("user_id", 0)
+		c.Set("api_key_id", key.ID)
+		c.Set("user_id", user.ID)
 		c.Set("request_ip", "127.0.0.1")
 		Handler(inbound.InboundTypeOpenAIResponse, c)
 	})

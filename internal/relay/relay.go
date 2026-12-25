@@ -51,7 +51,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 	}
 	// 设置 SSE 响应头：必须走共享出口，第一次写（含心跳注释）之前就把 request-id 两个头
 	// 都钉上——头一提交就再也写不进去了，客户端只能从错误文案里找回同一个 ID（B06）。
-	setDownstreamSSEHeadersCtx(ra.c)
+	prepareFirstResponseHeaders(ra.c, responseHeadSSE, relayRequestIDString(ra.c))
 	firstToken := true
 
 	type sseReadResult struct {
@@ -247,6 +247,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 		if len(data) == 0 {
 			return nil
 		}
+		prepareFirstResponseHeaders(ra.c, responseHeadSSE, relayRequestIDString(ra.c))
 		if _, err := ra.c.Writer.Write(data); err != nil {
 			log.Infof("client disconnected during stream write: %v", err)
 			return fmt.Errorf("client disconnected during stream write: %w", err)

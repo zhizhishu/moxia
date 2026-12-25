@@ -56,6 +56,7 @@ type ResponseOutbound struct {
 	toolCallIDByOutputIndex          map[int]string
 	toolCallNameByOutputIndex        map[int]string
 	toolCallNameEmittedByOutputIndex map[int]bool
+	toolCallNamespaceByOutputIndex   map[int]string
 	toolCallArgsByOutputIndex        map[int]string
 	// Streaming item identity -> streaming output_index. Terminal snapshots can
 	// prepend/omit non-streamed items, so their array position is not an identity.
@@ -77,6 +78,9 @@ type ResponseOutbound struct {
 	hasWebSearchStream            bool
 	webSearchDone                 map[string]bool
 	compactionDone                map[string]bool
+	compactionAnnounced           map[string]bool
+	compactionDoneSlots           map[int]bool
+	compactionDoneKeys            map[string]bool
 	imageItemsDone                map[string]bool
 	skipResponseMetadata          bool
 }

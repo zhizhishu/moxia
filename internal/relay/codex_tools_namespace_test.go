@@ -82,7 +82,7 @@ func TestCodexResponsesNamespacedToolsAndChoicePreservedThroughWire(t *testing.T
 		`"text":{"verbosity":"medium"},` +
 		`"metadata":{"trace":"ctn-namespace-tools"},` +
 		`"temperature":0.2,` +
-		`"store":true` +
+		`"store":false` +
 		`}`
 	for _, tc := range []struct {
 		name        string
@@ -120,7 +120,7 @@ func TestCodexResponsesNamespacedToolsAndChoicePreservedThroughWire(t *testing.T
 				t.Fatalf("wire temperature drifted: %#v", wire["temperature"])
 			}
 			if wire["store"] != false {
-				t.Fatalf("codex shape must force store=false, got %#v", wire["store"])
+				t.Fatalf("explicit store=false must survive, got %#v", wire["store"])
 			}
 		})
 	}

@@ -46,6 +46,54 @@ func setDownstreamSSEHeadersCtxWithID(c *gin.Context, requestID string) {
 	c.Header("X-Accel-Buffering", "no")
 }
 
+type responseHeadContract int
+
+const (
+	responseHeadSSE responseHeadContract = iota
+	responseHeadJSON
+)
+
+// prepareFirstResponseHeaders is the single first-response-header commit
+// decision. It only stages protocol headers while the response head is still
+// uncommitted; once anything reached the wire it returns false and never tries
+// to "fix" headers after the fact.
+func prepareFirstResponseHeaders(c *gin.Context, contract responseHeadContract, requestID string) bool {
+	if c == nil || c.Writer == nil || c.Writer.Written() {
+		return false
+	}
+	switch contract {
+	case responseHeadSSE:
+		setDownstreamSSEHeadersCtxWithID(c, requestID)
+	case responseHeadJSON:
+		writePublicRequestIDHeader(c, requestID)
+		c.Header("Content-Type", "application/json")
+		c.Header("X-Accel-Buffering", "no")
+	}
+	return true
+}
+
+// writeFirstResponseBeat writes one keepalive/blank-line beat through the same
+// header-commit decision. The first beat stages the complete protocol headers;
+// continuation beats only append bytes. committed records a real successful
+// write, never an inferred header map mutation.
+func writeFirstResponseBeat(c *gin.Context, contract responseHeadContract, beat []byte, requestID string, committed *atomic.Bool) error {
+	if len(beat) == 0 || c == nil || c.Writer == nil {
+		return nil
+	}
+	if requestID == "" {
+		requestID = relayRequestIDString(c)
+	}
+	prepareFirstResponseHeaders(c, contract, requestID)
+	_, err := c.Writer.Write(beat)
+	if err == nil {
+		c.Writer.Flush()
+		if committed != nil {
+			committed.Store(true)
+		}
+	}
+	return err
+}
+
 // startDownstreamFirstByteKeepalive is the context-only sibling of
 // (*relayAttempt).startFirstByteKeepalive for the raw-protocol streaming path
 // (codex /responses etc.), which has no relayAttempt. It injects ignorable SSE comment
@@ -105,15 +153,7 @@ func writeRescueFirstBeat(c *gin.Context, committed *atomic.Bool) error {
 	if c == nil || c.Writer == nil || currentStreamKeepaliveInterval() <= 0 {
 		return nil
 	}
-	setDownstreamSSEHeadersCtx(c)
-	if _, err := c.Writer.Write([]byte(":\n\n")); err != nil {
-		return err
-	}
-	c.Writer.Flush()
-	if committed != nil {
-		committed.Store(true)
-	}
-	return nil
+	return writeFirstResponseBeat(c, responseHeadSSE, []byte(":\n\n"), relayRequestIDString(c), committed)
 }
 
 // startDownstreamKeepaliveWithDelay injects ignorable SSE comment heartbeats (":\n\n")
@@ -176,9 +216,8 @@ func startDownstreamKeepalive(ctx context.Context, c *gin.Context, delay time.Du
 				if !headersSet {
 					// Commit the anti-buffering headers before the first heartbeat byte so a
 					// front proxy (nginx/OpenResty) forwards the pre-content heartbeats instead
-					// of buffering them. proxySSEWithOptions re-sets the same headers later
-					// (idempotent, no-op once committed).
-					setDownstreamSSEHeadersCtxWithID(c, requestID)
+					// of buffering them. Every first beat goes through the same decision.
+					prepareFirstResponseHeaders(c, responseHeadSSE, requestID)
 					headersSet = true
 				}
 				_, werr := c.Writer.Write([]byte(":\n\n"))
@@ -255,10 +294,15 @@ func (ra *relayAttempt) startFirstByteKeepalive(ctx context.Context) func() {
 		// once the upstream response arrives. Guarded by prewarmMu so it is ordered before
 		// the writes and never races the main goroutine (which only runs after stop()).
 		ra.prewarmMu.Lock()
-		if !ra.prewarmStopped {
-			setDownstreamSSEHeadersCtxWithID(ra.c, requestID)
+		if ra.prewarmStopped {
+			ra.prewarmMu.Unlock()
+			return
 		}
+		werr := writeFirstResponseBeat(ra.c, responseHeadSSE, ra.streamKeepaliveData(), requestID, &ra.precontentHeartbeatCommitted)
 		ra.prewarmMu.Unlock()
+		if werr != nil {
+			return
+		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {

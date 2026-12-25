@@ -270,7 +270,7 @@ func TestRawResponsesCompactPrioritizesKnownResponseOwnerChannelKey(t *testing.T
 	if len(ownerChannelPtr.Keys) < 2 {
 		t.Fatalf("expected two owner keys, got %#v", ownerChannelPtr.Keys)
 	}
-	recordResponsesSession("resp_prev_compact_owner", ownerChannel.ID, ownerChannelPtr.Keys[1].ID)
+	recordResponsesSessionOwned(context.Background(), "resp_prev_compact_owner", ownerChannel.ID, ownerChannelPtr.Keys[1].ID, 0, 1, "", responseSessionSourceResponses)
 
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -282,7 +282,7 @@ func TestRawResponsesCompactPrioritizesKnownResponseOwnerChannelKey(t *testing.T
 	req.Header.Set("Content-Type", "application/json")
 	c.Request = req
 	c.Set("api_key_id", 0)
-	c.Set("user_id", 0)
+	c.Set("user_id", 1)
 	c.Set("request_ip", "127.0.0.1")
 
 	RawProtocolHandler(RawProtocolOptions{Endpoint: "/responses/compact", Name: "responses_compact", NonBilling: true}, c)
@@ -321,7 +321,7 @@ func TestRawResponsesCompactDoesNotForwardOwnerCursorToNonOwner(t *testing.T) {
 	if len(ownerChannelPtr.Keys) != 1 {
 		t.Fatalf("expected one owner key, got %#v", ownerChannelPtr.Keys)
 	}
-	recordResponsesSession("resp_prev_elsewhere", ownerChannel.ID, ownerChannelPtr.Keys[0].ID)
+	recordResponsesSessionOwned(context.Background(), "resp_prev_elsewhere", ownerChannel.ID, ownerChannelPtr.Keys[0].ID, 1, 1, "", responseSessionSourceResponses)
 
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)

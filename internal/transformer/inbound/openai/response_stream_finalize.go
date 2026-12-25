@@ -270,6 +270,10 @@ func (i *ResponseInbound) finalizeToolItem(idx int) [][]byte {
 		// re-enter closeToolItem, mistake the still-present
 		// slot for a deferred-announce fallback, and re-emit output_item.added against
 		// an already-finalized item. Same fix as the function_call tail above.
+		if i.finalizedToolIndexes == nil {
+			i.finalizedToolIndexes = make(map[int]bool)
+		}
+		i.finalizedToolIndexes[idx] = true
 		delete(i.toolCalls, idx)
 		return events
 	}
@@ -305,6 +309,10 @@ func (i *ResponseInbound) finalizeToolItem(idx int) [][]byte {
 		}))
 
 		i.toolCallItemStarted[idx] = false
+		if i.finalizedToolIndexes == nil {
+			i.finalizedToolIndexes = make(map[int]bool)
+		}
+		i.finalizedToolIndexes[idx] = true
 		delete(i.toolCalls, idx)
 		return events
 	}
@@ -346,6 +354,10 @@ func (i *ResponseInbound) finalizeToolItem(idx int) [][]byte {
 	// slot for a deferred-announce fallback, and re-emit output_item.added against an
 	// already-finalized item ("re-opens already-finalized item"). Mirrors sub2api's
 	// finalize-once contract.
+	if i.finalizedToolIndexes == nil {
+		i.finalizedToolIndexes = make(map[int]bool)
+	}
+	i.finalizedToolIndexes[idx] = true
 	delete(i.toolCalls, idx)
 	return events
 }

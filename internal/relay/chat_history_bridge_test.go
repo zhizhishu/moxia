@@ -22,6 +22,8 @@ func newChatResponsesAttempt(req *model.InternalLLMRequest, channelType outbound
 		relayRequest: &relayRequest{
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{Type: channelType},
 	}
@@ -32,10 +34,10 @@ func newChatResponsesAttempt(req *model.InternalLLMRequest, channelType outbound
 func TestBridgeResponsesHistoryForChatRebuildsFromTranscript(t *testing.T) {
 	clearResponsesSessionCacheForTest()
 	previous := "resp_chat_parent"
-	recordResponsesSessionTranscript(previous, []model.Message{
+	recordResponsesSessionTranscriptOwned(previous, []model.Message{
 		{Role: "user", Content: model.MessageContent{Content: strPtr("first question")}},
 		{Role: "assistant", Content: model.MessageContent{Content: strPtr("first answer")}},
-	})
+	}, nil, 1, 1)
 	req := &model.InternalLLMRequest{
 		Model:              "grok-4.5",
 		RawAPIFormat:       model.APIFormatOpenAIResponse,
@@ -149,14 +151,14 @@ func TestBridgeResponsesHistoryForChatSkipsWhenClientCarriesHistory(t *testing.T
 func TestBridgeResponsesHistoryForChatRebuildsToolOutputContinuation(t *testing.T) {
 	clearResponsesSessionCacheForTest()
 	previous := "resp_toolcall_parent"
-	recordResponsesSessionTranscript(previous, []model.Message{
+	recordResponsesSessionTranscriptOwned(previous, []model.Message{
 		{Role: "user", Content: model.MessageContent{Content: strPtr("read alpha.py")}},
 		{Role: "assistant", ToolCalls: []model.ToolCall{{
 			ID:       "call_alpha",
 			Type:     "function",
 			Function: model.FunctionCall{Name: "read_file", Arguments: `{"path":"alpha.py"}`},
 		}}},
-	})
+	}, nil, 1, 1)
 	req := &model.InternalLLMRequest{
 		Model:              "grok-4.5",
 		RawAPIFormat:       model.APIFormatOpenAIResponse,
@@ -229,13 +231,13 @@ func TestBridgeResponsesHistoryForChatToolOutputMissingTranscriptRejects(t *test
 func TestBridgeResponsesHistoryForChatKeepsFullHistoryNormalizesForWire(t *testing.T) {
 	clearResponsesSessionCacheForTest()
 	previous := "resp_parallel_parent"
-	recordResponsesSessionTranscript(previous, []model.Message{
+	recordResponsesSessionTranscriptOwned(previous, []model.Message{
 		{Role: "user", Content: model.MessageContent{Content: strPtr("read alpha and beta")}},
 		{Role: "assistant", ToolCalls: []model.ToolCall{
 			{ID: "call_a", Type: "function", Function: model.FunctionCall{Name: "read_file", Arguments: `{"path":"alpha.py"}`}},
 			{ID: "call_b", Type: "function", Function: model.FunctionCall{Name: "read_file", Arguments: `{"path":"beta.py"}`}},
 		}},
-	})
+	}, nil, 1, 1)
 	req := &model.InternalLLMRequest{
 		Model:              "grok-4.5",
 		RawAPIFormat:       model.APIFormatOpenAIResponse,
@@ -351,11 +353,12 @@ func TestOpenAIResponsesChatHistoryRebuildSurvivesFailover(t *testing.T) {
 	ctx := setupRelayErrorDB(t)
 	clearResponsesSessionCacheForTest()
 
+	key, user := seedRelayTestPrincipal(t)
 	previous := "resp_failover_parent"
-	recordResponsesSessionTranscript(previous, []model.Message{
+	recordResponsesSessionTranscriptOwned(previous, []model.Message{
 		{Role: "user", Content: model.MessageContent{Content: strPtr("first question")}},
 		{Role: "assistant", Content: model.MessageContent{Content: strPtr("first answer")}},
-	})
+	}, nil, key.ID, user.ID)
 
 	var (
 		mu     sync.Mutex
@@ -419,8 +422,8 @@ func TestOpenAIResponsesChatHistoryRebuildSurvivesFailover(t *testing.T) {
 	}`))
 	req.Header.Set("Content-Type", "application/json")
 	c.Request = req
-	c.Set("api_key_id", 0)
-	c.Set("user_id", 0)
+	c.Set("api_key_id", key.ID)
+	c.Set("user_id", user.ID)
 	c.Set("request_ip", "127.0.0.1")
 
 	Handler(inbound.InboundTypeOpenAIResponse, c)

@@ -75,6 +75,12 @@ type relayHandlerPhases struct {
 	gateSkippedChannels []balancer.GateCandidate
 	gateRequeued        bool
 
+	// Pure compaction_trigger capability bookkeeping: only Responses channels may
+	// execute it; when every candidate is incompatible the request terminates as a
+	// deterministic 400 with zero dispatch.
+	pureTriggerUnsupported    bool
+	pureTriggerCompatibleSeen bool
+
 	// Intervention state lifted above runIterator to ensure exactly one pending ID,
 	// one context/cancel, one keepalive goroutine, and single cleanup across the full request lifecycle.
 	pendingInterventionID     string

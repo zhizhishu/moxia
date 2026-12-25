@@ -293,21 +293,19 @@ func prioritizeRawProtocolResponsesOwner(ctx context.Context, iter *balancer.Ite
 }
 
 func shouldForwardRawProtocolResponsesCursor(ctx context.Context, iter *balancer.Iterator, previousResponseID string, channelID int, channelKeyID int, clientSessionSource string, reqTokenID, reqUserID int) bool {
-	if strings.TrimSpace(previousResponseID) == "" {
-		return true
-	}
-	owner, ok := responsesSessionOwnerWithContext(ctx, previousResponseID)
-	if !ok {
-		return canTrustSessionSourceForUnknownResponsesCursor(clientSessionSource) &&
-			iter != nil &&
-			iter.IsStickyChannelKey(channelID, channelKeyID)
-	}
-	// A cursor owned by another tenant or a retired credential generation is never
-	// forwarded upstream (fail-closed), and never downgraded to an unknown cursor.
-	if !responsesSessionOwnerMatches(owner, reqTokenID, reqUserID) || responsesSessionEntryRetired(owner) {
-		return false
-	}
-	return owner.channelID == channelID && owner.channelKeyID == channelKeyID
+	stickyMatches := iter != nil && iter.IsStickyChannelKey(channelID, channelKeyID)
+	decision := evaluateRawResponsesOwnership(rawResponsesOwnershipInput{
+		ctx:                 ctx,
+		previousResponseID:  previousResponseID,
+		channelID:           channelID,
+		channelKeyID:        channelKeyID,
+		clientSessionSource: clientSessionSource,
+		stickyMatches:       stickyMatches,
+		reqTokenID:          reqTokenID,
+		reqUserID:           reqUserID,
+		compact:             true,
+	})
+	return decision.ForwardCompactCursor
 }
 
 func rawProtocolStringMap(value any) map[string]string {

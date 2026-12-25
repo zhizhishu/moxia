@@ -21,6 +21,7 @@ type ResponsesRequest struct {
 	Input                ResponsesInput        `json:"input"`
 	Instructions         string                `json:"instructions,omitempty"` // 位置待真 raw 确认
 	Tools                []ResponsesTool       `json:"tools,omitempty"`        // 位置待真 raw 确认
+	ToolsPresent         bool                  `json:"-"`                      // explicit empty tools [] must serialize
 	ToolChoice           *ResponsesToolChoice  `json:"tool_choice,omitempty"`
 	ParallelToolCalls    *bool                 `json:"parallel_tool_calls,omitempty"`
 	Reasoning            *ResponsesReasoning   `json:"reasoning,omitempty"`
@@ -55,7 +56,31 @@ func (r ResponsesRequest) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.ToolsPresent && len(r.Tools) == 0 {
+		data = injectJSONObjectField(data, "tools", []byte("[]"))
+	}
 	return reorderTopLevelMembers(data, r.KeyOrder), nil
+}
+
+func injectJSONObjectField(data []byte, key string, value []byte) []byte {
+	data = bytes.TrimSpace(data)
+	if len(data) < 2 || data[0] != '{' || data[len(data)-1] != '}' {
+		return data
+	}
+	field, err := json.Marshal(key)
+	if err != nil {
+		return data
+	}
+	out := make([]byte, 0, len(data)+len(field)+len(value)+2)
+	out = append(out, data[:len(data)-1]...)
+	if len(bytes.TrimSpace(data[1:len(data)-1])) > 0 {
+		out = append(out, ',')
+	}
+	out = append(out, field...)
+	out = append(out, ':')
+	out = append(out, value...)
+	out = append(out, '}')
+	return out
 }
 
 type ResponsesInput struct {
@@ -361,7 +386,9 @@ func (t ResponsesTextOptions) MarshalJSON() ([]byte, error) {
 }
 
 type ResponsesTextFormat struct {
-	Type   string          `json:"type,omitempty"`
-	Name   string          `json:"name,omitempty"`
-	Schema json.RawMessage `json:"schema,omitempty"`
+	Type        string          `json:"type,omitempty"`
+	Name        string          `json:"name,omitempty"`
+	Description string          `json:"description,omitempty"`
+	Strict      *bool           `json:"strict,omitempty"`
+	Schema      json.RawMessage `json:"schema,omitempty"`
 }

@@ -326,6 +326,9 @@ func (i *ResponseInbound) handleToolCalls(toolCalls []model.ToolCall) [][]byte {
 
 		// Initialize tool call tracking if needed
 		if _, ok := i.toolCalls[toolCallIndex]; !ok {
+			if i.finalizedToolIndexes[toolCallIndex] && tc.Function.Name == "" && tc.Function.Arguments == "" {
+				continue
+			}
 			// item id (Responses lifecycle handle) and call_id (semantic tool-result
 			// pairing key) are separate wire fields. A function_call output item should
 			// carry an fc_* item id, while call_id keeps the upstream call_* id (or a

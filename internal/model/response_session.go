@@ -2,6 +2,18 @@ package model
 
 import "time"
 
+// ResponseSessionOwnerMatches is the single pure ownership predicate shared by
+// the in-memory/DB session lookups (relay) and persistent transcript reads (op).
+// A record with no owner identity (legacy 0/0 rows) is never unrestricted:
+// ownership is fail-closed, and every owned record must match BOTH the API key
+// and user ids. Legacy rows are not claimed or upgraded implicitly.
+func ResponseSessionOwnerMatches(ownerTokenID, ownerUserID, reqTokenID, reqUserID int) bool {
+	if ownerTokenID == 0 && ownerUserID == 0 {
+		return false
+	}
+	return ownerTokenID == reqTokenID && ownerUserID == reqUserID
+}
+
 // ResponseSession stores the owner of an OpenAI Responses response id.
 // The raw response id is never persisted; ResponseIDHash is sha256(response_id).
 //
@@ -9,8 +21,7 @@ import "time"
 // cross-tenant request that presents someone else's previous_response_id can be
 // rejected (fail-closed) instead of being routed to the owner's channel and
 // replaying the owner's history. Legacy rows written before this column existed
-// carry 0/0 and are treated as unrestricted for backward compatibility; they
-// expire within the session TTL, after which every live row is identity-bound.
+// carry 0/0 and are NOT unrestricted: they fail closed and are never claimed.
 //
 // RootHash is sha256 of the conversation root response id (stable across every
 // turn of the same responses conversation) so an upstream prompt cache can be

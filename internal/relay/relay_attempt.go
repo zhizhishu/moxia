@@ -238,6 +238,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 		// 纯观测: 流式分支若已记下输出不完整, 带到审计 span 上; 状态/消息/返回值一律不变。
 		span.SetOutputIncompleteReason(ra.outputIncompleteReason)
 		ra.endAttemptSpan(span, dbmodel.AttemptSuccess, statusCode, "")
+		ra.commitCodexTurnState()
 		ra.collectResponse()
 		// 失败/取消/被跳过的尝试不走这条分支，所以不计入 RPM。无论渠道有没有配
 		// RPMLimit 都记：渠道页要显示「本分钟 N」实时值，口径与 sub2api 的

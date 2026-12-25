@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -107,6 +108,9 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 	reasoningBuf := make(map[int]*strings.Builder)
 	// Tool-call argument fragments, buffered as choice index -> tool call index.
 	toolArgsBuf := make(map[int]map[int]*strings.Builder)
+	// Compaction output_item.done dedup by original output_index presence per
+	// choice. Different slots with identical content stay separate items.
+	compactionSeen := make(map[int]map[string]bool)
 
 	for _, chunk := range i.streamChunks {
 		// Update ID and Model if they appear in later chunks
@@ -138,7 +142,41 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 				msg := existingChoice.Message
 				msg.ResponsesAnnotations = append(msg.ResponsesAnnotations, delta.ResponsesAnnotations...)
 				msg.ResponsesWebSearchItems = append(msg.ResponsesWebSearchItems, delta.ResponsesWebSearchItems...)
-				msg.ResponsesCompactionItems = append(msg.ResponsesCompactionItems, delta.ResponsesCompactionItems...)
+				if len(delta.ResponsesCompactionItems) > 0 {
+					seen := compactionSeen[choice.Index]
+					if seen == nil {
+						seen = make(map[string]bool)
+						compactionSeen[choice.Index] = seen
+					}
+					for itemIndex, raw := range delta.ResponsesCompactionItems {
+						key := ""
+						var slot model.ResponsesCompactionSlot
+						if itemIndex < len(delta.ResponsesCompactionItemSlots) {
+							slot = delta.ResponsesCompactionItemSlots[itemIndex]
+						}
+						if slot.HasOutputIndex {
+							key = fmt.Sprintf("idx:%d", slot.OutputIndex)
+						} else {
+							_, identity, ok := rawToCompactionItem(raw)
+							if ok && identity != "" {
+								key = "item:" + identity
+							} else if len(raw) > 0 {
+								key = "raw:" + string(raw)
+							}
+						}
+						if key != "" {
+							if seen[key] {
+								continue
+							}
+							seen[key] = true
+						}
+						msg.ResponsesCompactionItems = append(msg.ResponsesCompactionItems, raw)
+						if slot.ItemRaw == nil && len(raw) > 0 {
+							slot.ItemRaw = append(json.RawMessage(nil), raw...)
+						}
+						msg.ResponsesCompactionItemSlots = append(msg.ResponsesCompactionItemSlots, slot)
+					}
+				}
 
 				// Set role if present
 				if delta.Role != "" {

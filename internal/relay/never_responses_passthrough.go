@@ -164,70 +164,28 @@ func (ra *relayAttempt) rawPassthroughOwnershipFallbackReason() (string, bool) {
 	if ra == nil || ra.internalRequest == nil || ra.channel == nil {
 		return "", false
 	}
-	previous, storeDisabled, hasEncrypted := rawPassthroughSessionProbe(ra.internalRequest.RawRequest)
-	if previous == "" && !hasEncrypted {
-		return "", false
-	}
-	var (
-		owner responsesSessionEntry
-		ok    bool
-	)
-	if previous != "" {
-		owner, ok = responsesSessionOwnerWithContext(ra.context(), previous)
-	}
-	tenantMatches := ok && responsesSessionOwnerMatches(owner, ra.apiKeyID, ra.userID)
-	attemptMatches := tenantMatches && ra.channel.ID == owner.channelID && ra.usedKey.ID == owner.channelKeyID
-	if previous != "" {
-		switch {
-		case ok && responsesSessionEntryRetired(owner):
-			return "retired_session_cursor", hasEncrypted
-		case ok && !tenantMatches:
-			return "foreign_session_cursor_owner", hasEncrypted
-		case tenantMatches:
-			source := strings.TrimSpace(owner.source)
-			if strings.EqualFold(source, responseSessionSourceChat) ||
-				(source == "" && looksLikeChatCompletionID(previous)) {
-				return "chat_sourced_session_cursor", false
-			}
-			if !attemptMatches {
-				return "session_cursor_channel_key_mismatch", hasEncrypted
-			}
-		case storeDisabled || !ra.canTrustStickyForUnknownResponsesCursor():
-			return "unknown_session_cursor", false
-		}
-	}
-	return "", false
+	decision := ra.rawResponsesOwnership()
+	return decision.PassthroughFallbackReason, decision.PassthroughStripEncrypted
 }
 
-// rawCompactSessionOwnershipFallbackReason is the read-only ownership check for
-// the /responses/compact raw passthrough. Only a recorded owner that belongs to a
-// different tenant or another channel/key triggers the conversion fallback; an
-// unknown cursor is left on the raw path (round-6 compact contract).
+// rawCompactSessionOwnershipFallbackReason is the read-only compatibility view
+// over the unified ownership decision for /responses/compact. Production raw
+// attempts consume the decision computed once in the candidate loop instead of
+// calling this again.
 func rawCompactSessionOwnershipFallbackReason(ctx context.Context, payload map[string]any, channel *dbmodel.Channel, channelKeyID, reqTokenID, reqUserID int) string {
 	if channel == nil {
 		return ""
 	}
-	previous := rawProtocolPreviousResponseID(payload)
-	if previous == "" {
-		return ""
-	}
-	owner, ok := responsesSessionOwnerWithContext(ctx, previous)
-	if !ok {
-		return ""
-	}
-	if !responsesSessionOwnerMatches(owner, reqTokenID, reqUserID) {
-		return "foreign_session_cursor_owner"
-	}
-	if responsesSessionEntryRetired(owner) {
-		return "retired_session_cursor"
-	}
-	if channel.ID != owner.channelID {
-		return "session_cursor_channel_mismatch"
-	}
-	if channelKeyID != 0 && channelKeyID != owner.channelKeyID {
-		return "session_cursor_key_mismatch"
-	}
-	return ""
+	decision := evaluateRawResponsesOwnership(rawResponsesOwnershipInput{
+		ctx:                ctx,
+		previousResponseID: rawProtocolPreviousResponseID(payload),
+		channelID:          channel.ID,
+		channelKeyID:       channelKeyID,
+		reqTokenID:         reqTokenID,
+		reqUserID:          reqUserID,
+		compact:            true,
+	})
+	return decision.CompactFallbackReason
 }
 
 // keepNeverResponsesResponseIdentity reports whether the client projection must
@@ -274,7 +232,7 @@ func rawPassthroughHeaderSkip(lower string) bool {
 	if strings.HasPrefix(lower, "proxy-") {
 		return true
 	}
-	if sensitiveClientHeader(lower) {
+	if lower == codexTurnStateHeader || sensitiveClientHeader(lower) {
 		return true
 	}
 	return rawPassthroughIngressProxyHeader(lower)

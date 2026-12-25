@@ -68,7 +68,9 @@ func (ra *relayAttempt) applyResolvedModelOutboundShaping(updateInboundSetter bo
 		}
 	}
 	ra.prepareCodexRequestFingerprint()
-	ra.prepareCodexRequestShape()
+	if err := ra.prepareCodexRequestShape(); err != nil {
+		return err
+	}
 	ra.ensureClaudeMetadataUserID()
 
 	// Plain responses clients targeting a CHAT channel rely on previous_response_id,

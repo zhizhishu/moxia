@@ -298,9 +298,10 @@ runIterator:
 			span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
 			recordAttemptProxy(span, channel)
 			metrics.targetUpstream(channel, usedKey.ID, usedKey.ChannelKey)
-			forwardCompactCursor := true
-			if isResponsesCompactRawProtocol(options) && strings.TrimSpace(compactPreviousResponseID) != "" {
-				forwardCompactCursor = shouldForwardRawProtocolResponsesCursor(ctx, iter, compactPreviousResponseID, channel.ID, usedKey.ID, clientSession.Source, apiKeyID, userID)
+			var rawDecision *rawResponsesOwnershipDecision
+			if isResponsesCompactRawProtocol(options) {
+				d := rawCompactOwnershipDecision(ctx, options, jsonPayload, channel.ID, usedKey.ID, clientSession.Source, iter.IsStickyChannelKey(channel.ID, usedKey.ID), apiKeyID, userID, channel)
+				rawDecision = &d
 			}
 			statusCode, written, usage, upstreamCT, upstreamResponseID, fwdErr := func() (int, bool, *imagesUsage, string, string, error) {
 				ctx := standaloneAttemptContext(ctx, c, scope, usedKey, group.PlanRoute, triedReturnGroup, iter.Index() != 0 || keyIndex != 0 || gateRequeued)
@@ -308,7 +309,7 @@ runIterator:
 				if releaseGate != nil {
 					defer releaseGate.Release()
 				}
-				return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, clientSessionKey, forwardCompactCursor, usedKey.ID, releaseGate)
+				return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, clientSessionKey, rawDecision, usedKey.ID, releaseGate)
 			}()
 			if errors.Is(fwdErr, errRescuePlanRevoked) {
 				span.End(model.AttemptSkipped, 0, errRescuePlanRevoked.strategy)

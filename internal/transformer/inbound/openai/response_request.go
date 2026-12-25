@@ -48,6 +48,7 @@ func convertToInternalRequest(req *ResponsesRequest) (*model.InternalLLMRequest,
 	if len(req.Tools) > 0 {
 		chatReq.ResponsesToolsRaw = cloneResponsesToolsRaw(req.Tools)
 	}
+	chatReq.ResponsesCompactionTriggerOnly = isPureResponsesCompactionTriggerInput(&req.Input)
 
 	if req.Input.Text == nil && len(req.Input.Items) > 0 {
 		chatReq.TransformOptions.ArrayInputs = lo.ToPtr(true)
@@ -107,15 +108,79 @@ func convertToInternalRequest(req *ResponsesRequest) (*model.InternalLLMRequest,
 		chatReq.Tools = tools
 	}
 
-	// Convert text format
+	// Convert text format. A Responses typed json_schema carries name/
+	// description/strict/schema; wrap it back into the Chat json_schema envelope
+	// so the reverse conversion can faithfully unwrap every field.
 	if req.Text != nil && req.Text.Format != nil && req.Text.Format.Type != "" {
-		chatReq.ResponseFormat = &model.ResponseFormat{
-			Type:       req.Text.Format.Type,
-			JSONSchema: req.Text.Format.Schema,
-		}
+		chatReq.ResponseFormat = responsesTextFormatToInternal(req.Text.Format)
 	}
 
 	return chatReq, nil
+}
+
+// isPureResponsesCompactionTriggerInput recognizes the narrow pure V2
+// compaction trigger contract: input is exactly one legal compaction_trigger
+// object (only its type field) and no text/ordinary input item. Recognition is
+// deliberately done once here and recorded on the internal request; callers
+// must not fabricate a user message for it.
+func responsesTextFormatToInternal(format *ResponsesTextFormat) *model.ResponseFormat {
+	if format == nil {
+		return nil
+	}
+	rf := &model.ResponseFormat{Type: format.Type}
+	if format.Type == "json_schema" {
+		wrapper := struct {
+			Name        string          `json:"name,omitempty"`
+			Description string          `json:"description,omitempty"`
+			Strict      *bool           `json:"strict,omitempty"`
+			Schema      json.RawMessage `json:"schema,omitempty"`
+		}{
+			Name:        format.Name,
+			Description: format.Description,
+			Strict:      format.Strict,
+			Schema:      format.Schema,
+		}
+		if raw, err := json.Marshal(wrapper); err == nil {
+			rf.JSONSchema = raw
+		}
+	} else {
+		rf.JSONSchema = format.Schema
+	}
+	return rf
+}
+
+func isPureResponsesCompactionTriggerInput(input *ResponsesInput) bool {
+	if input == nil || input.Text != nil {
+		return false
+	}
+	if len(input.Raw) > 0 {
+		var items []map[string]json.RawMessage
+		if err := json.Unmarshal(input.Raw, &items); err != nil || len(items) != 1 {
+			return false
+		}
+		if len(items[0]) != 1 {
+			return false
+		}
+		rawType, ok := items[0]["type"]
+		if !ok {
+			return false
+		}
+		var typ string
+		if err := json.Unmarshal(rawType, &typ); err != nil {
+			return false
+		}
+		return strings.TrimSpace(typ) == "compaction_trigger"
+	}
+	if len(input.Items) != 1 {
+		return false
+	}
+	item := input.Items[0]
+	return strings.TrimSpace(item.Type) == "compaction_trigger" &&
+		item.Role == "" && item.Content == nil && item.Text == nil &&
+		item.ImageURL == nil && item.Output == nil && item.CallID == "" &&
+		item.Name == "" && item.Arguments == nil && item.Input == nil &&
+		len(item.Summary) == 0 && item.EncryptedContent == nil &&
+		item.FileID == nil && item.Filename == nil && item.FileData == nil && item.FileURL == nil
 }
 
 func cloneRawMessage(raw json.RawMessage) json.RawMessage {

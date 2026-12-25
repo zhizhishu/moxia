@@ -134,9 +134,37 @@ type ResponsesWebSearchEvent struct {
 // ResponsesCompactionEvent carries an opaque Responses compaction output item
 // (V2 remote compaction) across the internal model without translating it.
 type ResponsesCompactionEvent struct {
-	Type        string          `json:"-"` // output_item.added/done
-	OutputIndex int             `json:"-"`
-	ItemRaw     json.RawMessage `json:"-"` // raw compaction item JSON
+	Type        string `json:"-"` // output_item.added/done
+	OutputIndex int    `json:"-"`
+	// OutputIndexPresent distinguishes a real output_index:0 from an omitted
+	// field. Missing index must never be treated as slot 0.
+	OutputIndexPresent bool            `json:"-"`
+	ItemRaw            json.RawMessage `json:"-"` // raw compaction item JSON
+}
+
+// ResponsesCompactionSlot carries the original output_index identity of one
+// opaque compaction item through streaming aggregation. HasOutputIndex mirrors
+// the upstream event presence so an absent index is not confused with slot 0.
+type ResponsesCompactionSlot struct {
+	OutputIndex    int             `json:"-"`
+	HasOutputIndex bool            `json:"-"`
+	ItemRaw        json.RawMessage `json:"-"`
+}
+
+// ResponsesOutputSlot preserves one upstream Responses non-stream output item's
+// position (and for message items its text segment) across the internal model.
+// Same-protocol non-stream relays rebuild output from these slots so
+// [message, compaction, message] keeps its real order and messages split around
+// opaque compaction items instead of being flattened and re-appended at the end.
+type ResponsesOutputSlot struct {
+	Kind        string            `json:"-"` // reasoning, message, web_search, tool_call, image, compaction
+	Index       int               `json:"-"` // tool_call index or image output index
+	Text        string            `json:"-"` // message/reasoning text segment
+	Signature   string            `json:"-"` // tagged reasoning signature
+	ItemID      *string           `json:"-"`
+	Phase       *string           `json:"-"`
+	Annotations []json.RawMessage `json:"-"`
+	Raw         json.RawMessage   `json:"-"` // opaque web_search/compaction item JSON
 }
 
 // Message represents a message in the conversation.
@@ -223,8 +251,17 @@ type Message struct {
 	// ResponsesCompactionItems preserves opaque V2 compaction output items.
 	ResponsesCompactionItems []json.RawMessage `json:"-"`
 
+	// ResponsesCompactionItemSlots carries the output_index identity for each
+	// ResponsesCompactionItems entry so aggregation can dedup by slot while
+	// keeping identical content on different slots as separate items.
+	ResponsesCompactionItemSlots []ResponsesCompactionSlot `json:"-"`
+
 	// ResponsesCompactionEvents carries their streaming lifecycle.
 	ResponsesCompactionEvents []ResponsesCompactionEvent `json:"-"`
+
+	// ResponsesOutputSlots preserves non-stream upstream Responses output item
+	// order (including message segments split around compaction items).
+	ResponsesOutputSlots []ResponsesOutputSlot `json:"-"`
 
 	// CacheControl is used for provider-specific cache control (e.g., Anthropic).
 	// This field is not serialized in JSON.

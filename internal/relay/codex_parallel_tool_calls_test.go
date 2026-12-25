@@ -59,20 +59,20 @@ func TestEnsureCodexParallelToolCallsSkipsLiteDeniedModels(t *testing.T) {
 	}
 }
 
-// A request that explicitly sent parallel_tool_calls=true MUST be coerced to false,
-// mirroring normalizeCodexReasoningEffort's override of unsupported effort values.
-// The upstream demands a single hard value; an explicit client true is incoherent under
-// the Lite header oct synthesizes, exactly like an explicit store=true is overridden
-// elsewhere in this shaper.
-func TestEnsureCodexParallelToolCallsOverridesExplicitTrue(t *testing.T) {
+// A request that explicitly sent parallel_tool_calls=true is incompatible with the
+// Lite header oct synthesizes; the tri-state contract returns an explicit client error
+// instead of silently rewriting the caller's value.
+func TestEnsureCodexParallelToolCallsRejectsExplicitTrue(t *testing.T) {
 	trueVal := true
 	req := &transformerModel.InternalLLMRequest{
 		Model:             "gpt-5.6-sol",
 		ParallelToolCalls: &trueVal,
 	}
-	ensureCodexParallelToolCalls(req)
-	if req.ParallelToolCalls == nil || *req.ParallelToolCalls != false {
-		t.Fatalf("expected explicit true to be coerced to false, got %#v", req.ParallelToolCalls)
+	if err := ensureCodexParallelToolCalls(req); err == nil {
+		t.Fatal("expected explicit true to be rejected")
+	}
+	if req.ParallelToolCalls == nil || !*req.ParallelToolCalls {
+		t.Fatalf("rejected explicit true must not be silently rewritten, got %#v", req.ParallelToolCalls)
 	}
 }
 
@@ -175,10 +175,9 @@ func TestPrepareCodexRequestShapePreservesExplicitFalseParallelToolCalls(t *test
 	}
 }
 
-// A client that sent an incoherent parallel_tool_calls=true under the Lite header MUST
-// come out of the full shaper with parallel_tool_calls=false — the shaper overrides the
-// client's value to keep header and body consistent, exactly like store=true is overridden.
-func TestPrepareCodexRequestShapeOverridesExplicitTrueParallelToolCalls(t *testing.T) {
+// A client that sent parallel_tool_calls=true under the Lite header is rejected by the
+// full shaper with an explicit client error instead of a silent rewrite.
+func TestPrepareCodexRequestShapeRejectsExplicitTrueParallelToolCalls(t *testing.T) {
 	content := "Say OK only"
 	trueVal := true
 	req := &model.InternalLLMRequest{
@@ -197,8 +196,10 @@ func TestPrepareCodexRequestShapeOverridesExplicitTrueParallelToolCalls(t *testi
 		},
 		channel: &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIResponse},
 	}
-	ra.prepareCodexRequestShape()
-	if req.ParallelToolCalls == nil || *req.ParallelToolCalls != false {
-		t.Fatalf("expected explicit true to be overridden to false, got %#v", req.ParallelToolCalls)
+	if err := ra.prepareCodexRequestShape(); err == nil {
+		t.Fatal("expected explicit parallel_tool_calls=true to be rejected")
+	}
+	if req.ParallelToolCalls == nil || !*req.ParallelToolCalls {
+		t.Fatalf("rejected explicit true must not be silently rewritten, got %#v", req.ParallelToolCalls)
 	}
 }

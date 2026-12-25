@@ -254,6 +254,12 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 				}
 				o.toolCallArgsByOutputIndex[streamEvent.OutputIndex] = fullValue
 			}
+			namespace := strings.TrimSpace(streamEvent.Item.Namespace)
+			emittedNamespace := ""
+			if namespace != "" && o.toolCallNamespaceByOutputIndex[streamEvent.OutputIndex] != namespace {
+				emittedNamespace = namespace
+				o.toolCallNamespaceByOutputIndex[streamEvent.OutputIndex] = namespace
+			}
 			resp.Choices = []model.Choice{
 				{
 					Index: 0,
@@ -266,7 +272,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 								Type:  o.toolCallType(streamEvent.OutputIndex),
 								Function: model.FunctionCall{
 									Name:      o.emitToolCallName(streamEvent.OutputIndex, o.toolCallNameByOutputIndex[streamEvent.OutputIndex]),
-									Namespace: streamEvent.Item.Namespace,
+									Namespace: emittedNamespace,
 									Arguments: argsDelta,
 								},
 							},

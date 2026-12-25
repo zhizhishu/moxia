@@ -51,7 +51,7 @@ func adminSafeUpstreamText(msg string, exactSecrets ...string) string {
 func debugCredentialHeader(name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
 	switch name {
-	case "authorization", "proxy-authorization", "cookie", "set-cookie", "api-key", "apikey", "key":
+	case "authorization", "proxy-authorization", "cookie", "set-cookie", "api-key", "apikey", "key", codexTurnStateHeader:
 		return true
 	}
 	for _, suffix := range []string{"-authorization", "-api-key", "-apikey", "-auth", "-token", "-secret", "-password", "-credential", "-credentials"} {

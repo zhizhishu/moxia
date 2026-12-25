@@ -209,8 +209,8 @@ func TestResponsesSessionPersistentTranscriptRequiresKeyAndUserMatch(t *testing.
 		{Role: "user", Content: textMessageContent("legacy transcript")},
 	}, nil, 0, 0)
 	clearResponsesSessionCacheForTest()
-	if _, ok, err := op.ResponseSessionTranscriptOwned(context.Background(), legacyID, 123, 456); err != nil || !ok {
-		t.Fatalf("legacy 0/0 transcript must stay unrestricted, ok=%v err=%v", ok, err)
+	if _, ok, err := op.ResponseSessionTranscriptOwned(context.Background(), legacyID, 123, 456); err != nil || ok {
+		t.Fatalf("legacy 0/0 transcript must be rejected (fail-closed), ok=%v err=%v", ok, err)
 	}
 }
 

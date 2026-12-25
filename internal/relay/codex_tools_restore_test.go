@@ -29,6 +29,8 @@ func newCodexAnthropicAttempt(t *testing.T, req *model.InternalLLMRequest, codex
 			c:               c,
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{Type: outbound.OutboundTypeAnthropic},
 	}
@@ -40,7 +42,7 @@ func strPtrRT(s string) *string { return &s }
 // matching the test relayAttempt's default apiKeyID/userID (readable by anyone).
 func storeSessionTools(responseID string, tools []model.Tool) {
 	msgs := []model.Message{{Role: "user", Content: model.MessageContent{Content: strPtrRT("hi")}}}
-	recordResponsesSessionTranscriptOwned(responseID, msgs, tools, 0, 0)
+	recordResponsesSessionTranscriptOwned(responseID, msgs, tools, 1, 1)
 }
 
 // A codex continuation (previous_response_id set, tools omitted) mapped to Anthropic
@@ -145,6 +147,8 @@ func TestRestoreCodexToolsForStatelessChatOutbounds(t *testing.T) {
 					c:               c,
 					inboundType:     inbound.InboundTypeOpenAIResponse,
 					internalRequest: req,
+					apiKeyID:        1,
+					userID:          1,
 				},
 				channel: &dbmodel.Channel{Type: tt.channelType},
 			}

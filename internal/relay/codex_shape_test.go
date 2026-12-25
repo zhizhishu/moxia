@@ -17,10 +17,9 @@ import (
 )
 
 // A client that explicitly set store=true on a codex-shaped responses channel is incompatible
-// with the reasoning.encrypted_content include the shape adds (store=true + that include makes
-// the genuine upstream 500 once real reasoning is produced). prepareCodexRequestShape must
-// coerce store back to false, not honor the incoherent store=true.
-func TestPrepareCodexRequestShapeForcesStoreFalseOverExplicitTrue(t *testing.T) {
+// with the reasoning.encrypted_content include the shape adds. The tri-state contract rejects
+// that combination with an explicit client error instead of silently rewriting it.
+func TestPrepareCodexRequestShapeRejectsExplicitStoreTrue(t *testing.T) {
 	content := "Say OK only"
 	storeTrue := true
 	req := &model.InternalLLMRequest{
@@ -40,10 +39,13 @@ func TestPrepareCodexRequestShapeForcesStoreFalseOverExplicitTrue(t *testing.T) 
 		channel: &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIResponse},
 	}
 
-	ra.prepareCodexRequestShape()
+	err := ra.prepareCodexRequestShape()
+	if err == nil {
+		t.Fatal("explicit store=true must be rejected on the codex Responses shape")
+	}
 
-	if req.Store == nil || *req.Store {
-		t.Fatalf("codex shape must coerce an explicit store=true back to false (encrypted_content include requires store=false), got %#v", req.Store)
+	if req.Store == nil || !*req.Store {
+		t.Fatalf("rejected explicit store=true must not be silently rewritten, got %#v", req.Store)
 	}
 	if !containsString(req.Include, "reasoning.encrypted_content") {
 		t.Fatalf("expected reasoning encrypted content include, got %#v", req.Include)
@@ -249,7 +251,7 @@ func TestPrepareCodexRequestShapeRebuildsToolOutputContinuation(t *testing.T) {
 	callID := "call_1"
 	// The stored transcript retains the assistant turn that ISSUED the matching tool_call, so the
 	// rebuild can pair it with the incoming function_call_output (the real sticky flow).
-	recordResponsesSessionTranscript(previous, []model.Message{{
+	recordResponsesSessionTranscriptOwned(previous, []model.Message{{
 		Role: "assistant",
 		ToolCalls: []model.ToolCall{{
 			ID:   callID,
@@ -259,7 +261,7 @@ func TestPrepareCodexRequestShapeRebuildsToolOutputContinuation(t *testing.T) {
 				Arguments: `{"command":"ls"}`,
 			},
 		}},
-	}})
+	}}, nil, 1, 1)
 	output := "tool result text"
 	req := &model.InternalLLMRequest{
 		Model:              "gpt-5.5",
@@ -276,6 +278,8 @@ func TestPrepareCodexRequestShapeRebuildsToolOutputContinuation(t *testing.T) {
 		relayRequest: &relayRequest{
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIResponse},
 	}
@@ -319,7 +323,7 @@ func TestBridgeRebuildsReasoningPrefixedToolOutputIncrement(t *testing.T) {
 	clearResponsesSessionCacheForTest()
 	previous := "resp_reasoning_tool_parent"
 	callID := "call_reasoning_1"
-	recordResponsesSessionTranscript(previous, []model.Message{{
+	recordResponsesSessionTranscriptOwned(previous, []model.Message{{
 		Role: "assistant",
 		ToolCalls: []model.ToolCall{{
 			ID:   callID,
@@ -329,7 +333,7 @@ func TestBridgeRebuildsReasoningPrefixedToolOutputIncrement(t *testing.T) {
 				Arguments: "{}",
 			},
 		}},
-	}})
+	}}, nil, 1, 1)
 	reasoning := "prior encrypted reasoning"
 	output := "tool result"
 	req := &model.InternalLLMRequest{
@@ -347,6 +351,8 @@ func TestBridgeRebuildsReasoningPrefixedToolOutputIncrement(t *testing.T) {
 		relayRequest: &relayRequest{
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIResponse},
 	}
@@ -382,7 +388,7 @@ func TestSynthesizedCodexToolOutputCursorCanRecoverWithTranscript(t *testing.T) 
 	clearResponsesSessionCacheForTest()
 	previous := "resp_tool_parent"
 	callID := "call_1"
-	recordResponsesSessionTranscript(previous, []model.Message{{
+	recordResponsesSessionTranscriptOwned(previous, []model.Message{{
 		Role: "assistant",
 		ToolCalls: []model.ToolCall{{
 			ID:   callID,
@@ -392,10 +398,12 @@ func TestSynthesizedCodexToolOutputCursorCanRecoverWithTranscript(t *testing.T) 
 				Arguments: `{"code":"TOOL"}`,
 			},
 		}},
-	}})
+	}}, nil, 1, 1)
 	ra := &relayAttempt{
 		relayRequest: &relayRequest{
 			inboundType: inbound.InboundTypeOpenAIResponse,
+			apiKeyID:    1,
+			userID:      1,
 			internalRequest: &model.InternalLLMRequest{
 				Model:              "gpt-5.5",
 				RawAPIFormat:       model.APIFormatOpenAIResponse,
@@ -811,7 +819,7 @@ func TestOpenAIChatCanRouteThroughCodexResponsesShape(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	c.Request = req
 	c.Set("api_key_id", 0)
-	c.Set("user_id", 0)
+	c.Set("user_id", 1)
 	c.Set("request_ip", "127.0.0.1")
 
 	Handler(inbound.InboundTypeOpenAIChat, c)
@@ -942,7 +950,8 @@ func TestPlainResponsesCodexShapeRetriesWithoutCursorOnGeneric400(t *testing.T) 
 	if len(channel.Keys) == 0 || channel.Keys[0].ID == 0 {
 		t.Fatalf("expected channel key id to be populated, got %#v", channel.Keys)
 	}
-	recordResponsesSessionWithContext(ctx, "resp_plain_prev", channel.ID, channel.Keys[0].ID)
+	key, user := seedRelayTestPrincipal(t)
+	recordResponsesSessionOwned(ctx, "resp_plain_prev", channel.ID, channel.Keys[0].ID, key.ID, user.ID, "", responseSessionSourceResponses)
 
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -954,8 +963,8 @@ func TestPlainResponsesCodexShapeRetriesWithoutCursorOnGeneric400(t *testing.T) 
 	}`))
 	req.Header.Set("Content-Type", "application/json")
 	c.Request = req
-	c.Set("api_key_id", 0)
-	c.Set("user_id", 0)
+	c.Set("api_key_id", key.ID)
+	c.Set("user_id", user.ID)
 	c.Set("request_ip", "127.0.0.1")
 
 	Handler(inbound.InboundTypeOpenAIResponse, c)
@@ -1021,6 +1030,7 @@ func TestPlainResponsesCodexShapeReplaysTranscriptForPreviousResponseID(t *testi
 	if err := op.ChannelCreate(&channel, ctx); err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
+	key, user := seedRelayTestPrincipal(t)
 
 	first := httptest.NewRecorder()
 	c1, _ := gin.CreateTestContext(first)
@@ -1031,8 +1041,8 @@ func TestPlainResponsesCodexShapeReplaysTranscriptForPreviousResponseID(t *testi
 	}`))
 	req1.Header.Set("Content-Type", "application/json")
 	c1.Request = req1
-	c1.Set("api_key_id", 0)
-	c1.Set("user_id", 0)
+	c1.Set("api_key_id", key.ID)
+	c1.Set("user_id", user.ID)
 	c1.Set("request_ip", "127.0.0.1")
 	Handler(inbound.InboundTypeOpenAIResponse, c1)
 	if first.Code != http.StatusOK {
@@ -1049,8 +1059,8 @@ func TestPlainResponsesCodexShapeReplaysTranscriptForPreviousResponseID(t *testi
 	}`))
 	req2.Header.Set("Content-Type", "application/json")
 	c2.Request = req2
-	c2.Set("api_key_id", 0)
-	c2.Set("user_id", 0)
+	c2.Set("api_key_id", key.ID)
+	c2.Set("user_id", user.ID)
 	c2.Set("request_ip", "127.0.0.1")
 	Handler(inbound.InboundTypeOpenAIResponse, c2)
 	if second.Code != http.StatusOK {

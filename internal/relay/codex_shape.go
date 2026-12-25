@@ -14,16 +14,22 @@ import (
 const codexReasoningEncryptedContentInclude = "reasoning.encrypted_content"
 const codexDefaultInstructions = "You are Codex, a coding agent based on GPT-5. You and the user share one workspace. Answer directly and do not call tools unless the user asks for workspace inspection or file changes."
 
-func (ra *relayAttempt) prepareCodexRequestShape() {
+func (ra *relayAttempt) prepareCodexRequestShape() error {
 	if ra == nil || ra.internalRequest == nil || ra.channel == nil || !ra.shouldUseCodexFingerprint() {
-		return
+		return nil
 	}
 	if ra.channel.Type != outbound.OutboundTypeOpenAIResponse {
-		return
+		return nil
 	}
 	req := ra.internalRequest
 	addCodexResponsesInclude(req)
 	ensureCodexTextVerbosity(req)
+	if req.IsPureResponsesCompactionTrigger() {
+		if err := applyCodexStoreTriState(req); err != nil {
+			return err
+		}
+		return ensureCodexParallelToolCalls(req)
+	}
 	ra.bridgePlainResponsesCodexHistory()
 	// A genuine codex client sends a Responses-shaped `input` that already carries its own
 	// developer/system instructions and tool declarations inline (SELF-CONTAINED). Detect that
@@ -39,15 +45,9 @@ func (ra *relayAttempt) prepareCodexRequestShape() {
 	if !codexSelfContained {
 		ensureCodexAgentContext(req)
 	}
-	// Codex shape requires store=false: the reasoning.encrypted_content include added above is
-	// the store=false stateless-reasoning channel, and combining it with store=true makes the
-	// genuine upstream 500 once real reasoning is produced (empirically confirmed; a trivial
-	// no-reasoning turn slips through, a substantive one does not). Force store=false even when
-	// the client explicitly set store=true — mirrors sub2api's applyCodexOAuthTransform, which
-	// overwrites an incoherent store=true rather than forwarding it. Real codex clients already
-	// run store=false, so this only coerces the incoherent store=true case.
-	store := false
-	req.Store = &store
+	if err := applyCodexStoreTriState(req); err != nil {
+		return err
+	}
 	applyChannelCodexFastMode(req, ra.channel)
 	if !ra.inboundLooksLikeCodexClient() {
 		applyCodexDefaultReasoningEffort(req, settingString(dbmodel.SettingKeyCodexDefaultReasoningEffort, "none"))
@@ -61,7 +61,9 @@ func (ra *relayAttempt) prepareCodexRequestShape() {
 	// Downstream clients that want progress events during long reasoning turns should
 	// set reasoning.summary explicitly — Octopus no longer injects a default.
 	ensureCodexReasoningContext(req)
-	ensureCodexParallelToolCalls(req)
+	if err := ensureCodexParallelToolCalls(req); err != nil {
+		return err
+	}
 	if codexSelfContained {
 		// The raw codex input already carries its developer/system instructions and tools; stop
 		// the outbound transformer from also hoisting a Messages-derived top-level `instructions`
@@ -80,6 +82,27 @@ func (ra *relayAttempt) prepareCodexRequestShape() {
 			req.ResponsesInputRaw = raw
 		}
 	}
+	return nil
+}
+
+func applyCodexStoreTriState(req *transformerModel.InternalLLMRequest) error {
+	if req == nil {
+		return nil
+	}
+	if req.Store == nil {
+		store := false
+		req.Store = &store
+		return nil
+	}
+	if *req.Store {
+		return &transformerModel.ClientRequestError{
+			StatusCode: 400,
+			Type:       "invalid_request_error",
+			Code:       "codex_incompatible_store",
+			Message:    "store=true is not compatible with reasoning.encrypted_content on the Codex Responses shape",
+		}
+	}
+	return nil
 }
 
 // suppressCodexHoistedContext stops the outbound Responses transformer from emitting a top-level
@@ -255,7 +278,7 @@ func ensureCodexReasoningContext(req *transformerModel.InternalLLMRequest) {
 // 只在**缺席**时补(调用方自己发的 text 不覆盖), 由 relay_codex_text_verbosity 开关控制(默认开),
 // 补了就打日志 —— 与补齐 Claude 三键 / safeguards 同一族做法。
 func ensureCodexTextVerbosity(req *transformerModel.InternalLLMRequest) {
-	if req == nil || len(req.ResponsesTextRaw) > 0 {
+	if req == nil || len(req.ResponsesTextRaw) > 0 || req.ResponseFormat != nil {
 		return
 	}
 	if settingString(dbmodel.SettingKeyRelayCodexTextVerbosity, "true") != "true" {
@@ -266,23 +289,30 @@ func ensureCodexTextVerbosity(req *transformerModel.InternalLLMRequest) {
 		"(the caller sent none); key %s=false disables", dbmodel.SettingKeyRelayCodexTextVerbosity)
 }
 
-func ensureCodexParallelToolCalls(req *transformerModel.InternalLLMRequest) {
+func ensureCodexParallelToolCalls(req *transformerModel.InternalLLMRequest) error {
 	if req == nil {
-		return
+		return nil
 	}
 	// Ghost-pairing guard, mirroring ensureCodexReasoningContext: without the Lite
 	// header there is no pairing rule, so an unset field stays unset and a client's
 	// explicit true stays true instead of being coerced by a rule that does not apply.
 	if !codexResponsesLiteApplies(req.Model) {
-		return
+		return nil
 	}
-	// An explicit false is what we want — keep it (no-op).
-	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls {
-		return
+	if req.ParallelToolCalls == nil {
+		falseVal := false
+		req.ParallelToolCalls = &falseVal
+		return nil
 	}
-	// nil (omitempty would drop it -> 400) OR explicit true (upstream rejects it) -> force false.
-	falseVal := false
-	req.ParallelToolCalls = &falseVal
+	if *req.ParallelToolCalls {
+		return &transformerModel.ClientRequestError{
+			StatusCode: 400,
+			Type:       "invalid_request_error",
+			Code:       "codex_incompatible_parallel_tool_calls",
+			Message:    "parallel_tool_calls=true is not compatible with the Codex Responses Lite contract",
+		}
+	}
+	return nil
 }
 
 // codexEffortAllowSet is the exact set of reasoning.effort values the codex upstream
@@ -674,7 +704,7 @@ func ensureCodexAgentContext(req *transformerModel.InternalLLMRequest) {
 	if responsesMessagesContainToolOutput(req.Messages) {
 		return
 	}
-	if len(req.Tools) == 0 && len(req.ResponsesToolsRaw) == 0 {
+	if len(req.Tools) == 0 && len(req.ResponsesToolsRaw) == 0 && !req.ResponsesToolsPresent {
 		req.Tools = defaultCodexTools()
 	}
 	if req.ToolChoice == nil && len(req.ResponsesToolChoiceRaw) == 0 && len(req.Tools) > 0 {

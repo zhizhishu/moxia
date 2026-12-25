@@ -615,6 +615,7 @@ func runRaceContenders(
 		recordLoserResults(parentReq, endpoint, loserResults, &bestFailStatus)
 
 		if handleErr == nil {
+			winnerRA.commitCodexTurnState()
 			winnerRA.collectResponse()
 			winnerRA.metrics.ChannelKeyRemark = winnerRA.usedKey.Remark
 			// 胜出 racer 花的是渠道真实名额，与 relay.go 成功分支同一计数点。

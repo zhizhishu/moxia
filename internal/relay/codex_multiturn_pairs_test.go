@@ -89,7 +89,7 @@ func TestCodexMultiturnCustomToolOutputWirePairing(t *testing.T) {
 				Function: model.FunctionCall{Name: "exec", Arguments: freeform},
 			}},
 		},
-	}, []model.Tool{{Type: "function", Function: model.Function{Name: "exec"}}}, 0, 0)
+	}, []model.Tool{{Type: "function", Function: model.Function{Name: "exec"}}}, 1, 1)
 
 	req := mtTransformResponses(t, `{
 		"model":"gpt-5.6-sol",
@@ -181,7 +181,7 @@ func TestCodexMultiturnMixedToolOutputsWirePairByCallID(t *testing.T) {
 				{ID: callCustom, Type: model.ToolCallTypeCustom, Function: model.FunctionCall{Name: "exec", Arguments: freeform}},
 			},
 		},
-	}, []model.Tool{{Type: "function", Function: model.Function{Name: "exec"}}}, 0, 0)
+	}, []model.Tool{{Type: "function", Function: model.Function{Name: "exec"}}}, 1, 1)
 
 	req := mtTransformResponses(t, `{
 		"model":"gpt-5.6-sol",
@@ -276,7 +276,7 @@ func TestCodexMultiturnCompletedCallIDDoesNotPolluteLaterOutput(t *testing.T) {
 				ID: callID, Type: "function",
 				Function: model.FunctionCall{Name: "read_file", Arguments: fnArgs},
 			}}},
-		}, []model.Tool{{Type: "function", Function: model.Function{Name: "read_file"}}}, 0, 0)
+		}, []model.Tool{{Type: "function", Function: model.Function{Name: "read_file"}}}, 1, 1)
 
 		req := mtTransformResponses(t, `{
 			"model":"gpt-5.6-sol",
@@ -326,7 +326,7 @@ func TestCodexMultiturnCompletedCallIDDoesNotPolluteLaterOutput(t *testing.T) {
 				Function: model.FunctionCall{Name: "exec", Arguments: freeform},
 			}}},
 			{Role: "tool", ToolCallID: mtStrPtr(callID), Content: model.MessageContent{Content: mtStrPtr("first-custom-out")}},
-		}, []model.Tool{{Type: "function", Function: model.Function{Name: "exec"}}}, 0, 0)
+		}, []model.Tool{{Type: "function", Function: model.Function{Name: "exec"}}}, 1, 1)
 
 		req := mtTransformResponses(t, `{
 			"model":"gpt-5.6-sol",
@@ -376,7 +376,7 @@ func TestCodexMultiturnCustomToolMediaWirePairing(t *testing.T) {
 			ID: callID, Type: model.ToolCallTypeCustom,
 			Function: model.FunctionCall{Name: "capture", Arguments: freeform},
 		}}},
-	}, []model.Tool{{Type: "function", Function: model.Function{Name: "capture"}}}, 0, 0)
+	}, []model.Tool{{Type: "function", Function: model.Function{Name: "capture"}}}, 1, 1)
 
 	req := mtTransformResponses(t, `{
 		"model":"gpt-5.6-sol",

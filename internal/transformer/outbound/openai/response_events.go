@@ -132,14 +132,17 @@ type ResponsesStreamEvent struct {
 	Response       *ResponsesResponse `json:"response,omitempty"`
 	Usage          *ResponsesUsage    `json:"usage,omitempty"`
 	OutputIndex    int                `json:"output_index"`
-	Item           *ResponsesItem     `json:"item,omitempty"`
-	ItemID         *string            `json:"item_id,omitempty"`
-	ContentIndex   *int               `json:"content_index,omitempty"`
-	Delta          string             `json:"delta,omitempty"`
-	Text           string             `json:"text,omitempty"`
-	Name           string             `json:"name,omitempty"`
-	CallID         string             `json:"call_id,omitempty"`
-	Arguments      string             `json:"arguments,omitempty"`
+	// OutputIndexPresent distinguishes a real output_index:0 from an omitted
+	// field. Missing index must never be treated as slot 0.
+	OutputIndexPresent bool           `json:"-"`
+	Item               *ResponsesItem `json:"item,omitempty"`
+	ItemID             *string        `json:"item_id,omitempty"`
+	ContentIndex       *int           `json:"content_index,omitempty"`
+	Delta              string         `json:"delta,omitempty"`
+	Text               string         `json:"text,omitempty"`
+	Name               string         `json:"name,omitempty"`
+	CallID             string         `json:"call_id,omitempty"`
+	Arguments          string         `json:"arguments,omitempty"`
 	// Input carries the top-level `input` of a
 	// response.custom_tool_call_input.done event (the full freeform tool input).
 	// It is a plain JSON string, so unlike Arguments/Delta it needs no
@@ -160,13 +163,24 @@ func (e *ResponsesStreamEvent) UnmarshalJSON(data []byte) error {
 	type responsesStreamEventAlias ResponsesStreamEvent
 	var aux struct {
 		responsesStreamEventAlias
-		Arguments json.RawMessage `json:"arguments,omitempty"`
-		Delta     json.RawMessage `json:"delta,omitempty"`
+		Arguments   json.RawMessage `json:"arguments,omitempty"`
+		Delta       json.RawMessage `json:"delta,omitempty"`
+		OutputIndex json.RawMessage `json:"output_index"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 	*e = ResponsesStreamEvent(aux.responsesStreamEventAlias)
+	e.OutputIndex = 0
+	e.OutputIndexPresent = false
+	if raw := bytes.TrimSpace(aux.OutputIndex); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		var idx int
+		if err := json.Unmarshal(raw, &idx); err != nil {
+			return err
+		}
+		e.OutputIndex = idx
+		e.OutputIndexPresent = true
+	}
 	args, err := decodeFlexibleJSONString(aux.Arguments)
 	if err != nil {
 		return err

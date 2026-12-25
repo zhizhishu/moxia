@@ -263,6 +263,9 @@ func groupRaceChannelCompatible(req *model.InternalLLMRequest, channel *dbmodel.
 	if req.IsChatRequest() && !outbound.IsChatChannelType(channel.Type) {
 		return false
 	}
+	if req.IsPureResponsesCompactionTrigger() && channel.Type != outbound.OutboundTypeOpenAIResponse {
+		return false
+	}
 	return true
 }
 

@@ -174,11 +174,12 @@ func TestRelayRedactCodexHistoryRedactedWhenNoticeOff(t *testing.T) {
 		t.Fatalf("disable notice: %v", err)
 	}
 
+	key, user := seedRelayTestPrincipal(t)
 	previous := "resp_redact_history_parent"
-	recordResponsesSessionTranscript(previous, []model.Message{
+	recordResponsesSessionTranscriptOwned(previous, []model.Message{
 		{Role: "user", Content: model.MessageContent{Content: strPtr("old contact is old@example.com")}},
 		{Role: "assistant", Content: model.MessageContent{Content: strPtr("remembered")}},
-	})
+	}, nil, key.ID, user.ID)
 
 	var mu sync.Mutex
 	var sent string
@@ -196,8 +197,8 @@ func TestRelayRedactCodexHistoryRedactedWhenNoticeOff(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"request-model","previous_response_id":"`+previous+`","input":"continue"}`))
-	c.Set("api_key_id", 0)
-	c.Set("user_id", 0)
+	c.Set("api_key_id", key.ID)
+	c.Set("user_id", user.ID)
 	c.Set("request_ip", "127.0.0.1")
 
 	Handler(inbound.InboundTypeOpenAIResponse, c)
@@ -228,11 +229,11 @@ func TestRelayRedactChatCursorHistoryBridgedRedacted(t *testing.T) {
 	clearResponsesSessionCacheForTest()
 
 	previous := "chatcmpl_redact_late_history"
-	recordResponsesSessionOwned(context.Background(), previous, 101, 102, 0, 0, "audit-root", responseSessionSourceChat)
-	recordResponsesSessionTranscript(previous, []model.Message{
+	recordResponsesSessionOwned(context.Background(), previous, 101, 102, 1, 1, "audit-root", responseSessionSourceChat)
+	recordResponsesSessionTranscriptOwned(previous, []model.Message{
 		{Role: "user", Content: model.MessageContent{Content: strPtr("old@example.com")}},
 		{Role: "assistant", Content: model.MessageContent{Content: strPtr("remembered")}},
-	})
+	}, nil, 1, 1)
 
 	body := []byte(`{"model":"test-model","previous_response_id":"` + previous + `","input":"new@example.com"}`)
 	adapter := inbound.Get(inbound.InboundTypeOpenAIResponse)
@@ -242,7 +243,7 @@ func TestRelayRedactChatCursorHistoryBridgedRedacted(t *testing.T) {
 	}
 	ir.RawRequest = body
 
-	req := &relayRequest{inboundType: inbound.InboundTypeOpenAIResponse, internalRequest: ir}
+	req := &relayRequest{inboundType: inbound.InboundTypeOpenAIResponse, internalRequest: ir, apiKeyID: 1, userID: 1}
 	rec := httptest.NewRecorder()
 	req.c, _ = gin.CreateTestContext(rec)
 	req.c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
@@ -477,6 +478,7 @@ func TestRelayRedactStoredAssistantRestored(t *testing.T) {
 	setupRedactDB(t)
 	clearResponsesSessionCacheForTest()
 
+	key, user := seedRelayTestPrincipal(t)
 	const responseID = "resp_redact_stored_reply"
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -490,8 +492,8 @@ func TestRelayRedactStoredAssistantRestored(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"request-model","input":"a@example.com"}`))
-	c.Set("api_key_id", 0)
-	c.Set("user_id", 0)
+	c.Set("api_key_id", key.ID)
+	c.Set("user_id", user.ID)
 	c.Set("request_ip", "127.0.0.1")
 
 	Handler(inbound.InboundTypeOpenAIResponse, c)
@@ -506,7 +508,7 @@ func TestRelayRedactStoredAssistantRestored(t *testing.T) {
 		t.Fatalf("placeholder leaked to the client: %s", rec.Body.String())
 	}
 
-	history, ok := responsesSessionTranscript(responseID, 0, 0)
+	history, ok := responsesSessionTranscript(responseID, key.ID, user.ID)
 	if !ok {
 		t.Fatalf("expected the response transcript to be stored")
 	}

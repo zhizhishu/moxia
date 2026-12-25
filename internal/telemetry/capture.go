@@ -44,6 +44,7 @@ var secretHeaderNames = map[string]bool{
 	"authorization": true, "proxy-authorization": true, "cookie": true, "set-cookie": true,
 	"x-api-key": true, "api-key": true, "x-goog-api-key": true, "mj-api-secret": true,
 	"sec-websocket-protocol": true, "sec-websocket-key": true, "x-auth-token": true,
+	"x-codex-turn-state": true,
 }
 
 // StrippedPlanHeaderNames 是「点名方案（access plan）」的头全名单：新名 + 旧名，

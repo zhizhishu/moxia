@@ -41,6 +41,7 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 		annotations        []json.RawMessage
 		webSearchItems     []json.RawMessage
 		compactionItems    []json.RawMessage
+		outputSlots        []model.ResponsesOutputSlot
 		// messagePhase carries the phase of the (last) assistant message output
 		// item, so it survives the upstream->internal hop and the inbound rebuild
 		// can re-emit it on the client-facing message item.
@@ -57,29 +58,50 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 		case "web_search_call":
 			if raw := extractResponsesWebSearchItemRaw(outputItem); len(raw) != 0 {
 				webSearchItems = append(webSearchItems, raw)
+				outputSlots = append(outputSlots, model.ResponsesOutputSlot{Kind: "web_search", Raw: cloneRawMessage(raw)})
 			}
 		case "compaction", "compaction_summary":
 			if raw := extractResponsesCompactionItemRaw(outputItem); len(raw) != 0 {
 				compactionItems = append(compactionItems, raw)
+				outputSlots = append(outputSlots, model.ResponsesOutputSlot{Kind: "compaction", Raw: cloneRawMessage(raw)})
 			}
 		case "message":
-			annotations = append(annotations, extractResponsesOutputAnnotations(outputItem)...)
+			itemAnnotations := extractResponsesOutputAnnotations(outputItem)
+			annotations = append(annotations, itemAnnotations...)
+			var slotText strings.Builder
 			if outputItem.Content != nil {
 				for _, item := range outputItem.Content.Items {
 					if item.Type == "output_text" && item.Text != nil {
 						textContent.WriteString(*item.Text)
+						slotText.WriteString(*item.Text)
 					}
 				}
 			}
 			if outputItem.Phase != nil {
 				messagePhase = outputItem.Phase
 			}
-			if id := strings.TrimSpace(outputItem.ID); id != "" && messageItemID == nil {
-				messageItemID = lo.ToPtr(id)
+			var slotID *string
+			if id := strings.TrimSpace(outputItem.ID); id != "" {
+				slotID = lo.ToPtr(id)
+				if messageItemID == nil {
+					messageItemID = lo.ToPtr(id)
+				}
+			}
+			if slotText.Len() > 0 {
+				outputSlots = append(outputSlots, model.ResponsesOutputSlot{
+					Kind:        "message",
+					Text:        slotText.String(),
+					ItemID:      slotID,
+					Phase:       outputItem.Phase,
+					Annotations: append([]json.RawMessage(nil), itemAnnotations...),
+				})
 			}
 		case "output_text":
 			if outputItem.Text != nil {
 				textContent.WriteString(*outputItem.Text)
+				if *outputItem.Text != "" {
+					outputSlots = append(outputSlots, model.ResponsesOutputSlot{Kind: "message", Text: *outputItem.Text})
+				}
 			}
 		case "function_call":
 			toolCalls = append(toolCalls, model.ToolCall{
@@ -92,6 +114,7 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 					Arguments: outputItem.Arguments,
 				},
 			})
+			outputSlots = append(outputSlots, model.ResponsesOutputSlot{Kind: "tool_call", Index: len(toolCalls) - 1})
 		case "custom_tool_call":
 			// A custom (freeform) tool call keeps its input in `input`, and must be
 			// re-emitted downstream as a custom_tool_call, so mark it as custom and
@@ -106,12 +129,14 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 					Arguments: outputItem.Input,
 				},
 			})
+			outputSlots = append(outputSlots, model.ResponsesOutputSlot{Kind: "tool_call", Index: len(toolCalls) - 1})
 		case "reasoning":
 			// Terminal reasoning snapshot: prefer the visible summary, and only fall
 			// back to content[].reasoning_text when the summary carries no text.
 			// Concatenating both would duplicate the same reasoning for an upstream
 			// that reports it in both places (see responsesReasoningItemText).
-			if text := responsesReasoningItemText(outputItem); text != "" {
+			text := responsesReasoningItemText(outputItem)
+			if text != "" {
 				reasoningContent.WriteString(text)
 			}
 			// Capture reasoning.encrypted_content (tagged as OpenAI-sourced) so a
@@ -121,19 +146,25 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 			// is kept as-is: tagging it again would bury the inner tag and make the blob
 			// undecodable for every consumer (the inbound Responses writer hands our own
 			// tags back verbatim, so this is reachable).
+			sig := ""
 			if outputItem.EncryptedContent != nil {
-				if sig := strings.TrimSpace(*outputItem.EncryptedContent); sig != "" {
-					if model.HasProviderReasoningTag(&sig) {
-						reasoningSignature = sig
+				if rawSig := strings.TrimSpace(*outputItem.EncryptedContent); rawSig != "" {
+					if model.HasProviderReasoningTag(&rawSig) {
+						sig = rawSig
 					} else {
-						reasoningSignature = model.TagOpenAIEncryptedContent(sig)
+						sig = model.TagOpenAIEncryptedContent(rawSig)
 					}
+					reasoningSignature = sig
 				}
+			}
+			if text != "" || sig != "" {
+				outputSlots = append(outputSlots, model.ResponsesOutputSlot{Kind: "reasoning", Text: text, Signature: sig})
 			}
 		case "image_generation_call":
 			part := responsesImagePart(outputItem, index, len(nativeImages) != 0 && nativeImages[0])
 			if part.ImageURL != nil || part.ResponsesImage != nil {
 				contentParts = append(contentParts, part)
+				outputSlots = append(outputSlots, model.ResponsesOutputSlot{Kind: "image", Index: index})
 			}
 		}
 	}
@@ -148,6 +179,7 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...
 			ResponsesAnnotations:     annotations,
 			ResponsesWebSearchItems:  webSearchItems,
 			ResponsesCompactionItems: compactionItems,
+			ResponsesOutputSlots:     outputSlots,
 		},
 	}
 

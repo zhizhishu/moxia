@@ -239,6 +239,9 @@ func shouldForwardClientHeader(key string) bool {
 	if clientIdentityHeaders[lower] {
 		return false
 	}
+	if lower == codexTurnStateHeader {
+		return false
+	}
 	if reverseProxyHeaders[lower] {
 		return false
 	}
@@ -438,6 +441,15 @@ type relayAttempt struct {
 	// injected heartbeat writes and the main response writes never race.
 	prewarmMu      sync.Mutex
 	prewarmStopped bool
+
+	// rawOwnershipOnce caches the single immutable raw-ownership verdict for
+	// this attempt (raw body + channel/key are fixed for the attempt).
+	rawOwnershipOnce sync.Once
+	rawOwnership     rawResponsesOwnershipDecision
+
+	// codexTurnStateStaged is the opaque x-codex-turn-state minted by the last
+	// upstream response header. It is committed only when this attempt wins.
+	codexTurnStateStaged string
 
 	// wroteMeaningfulDownstream flips true the moment the first chunk carrying real
 	// content (text / reasoning / tool_calls / images / completion usage) is flushed

@@ -20,13 +20,15 @@ import (
 func TestPrepareResponsesSessionCursorKeepsKnownOwner(t *testing.T) {
 	clearResponsesSessionCacheForTest()
 	previous := "resp_owner"
-	recordResponsesSession(previous, 6, 7)
+	recordResponsesSessionOwned(context.Background(), previous, 6, 7, 1, 1, "", responseSessionSourceResponses)
 
 	req := &transformerModel.InternalLLMRequest{PreviousResponseID: &previous}
 	ra := &relayAttempt{
 		relayRequest: &relayRequest{
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{ID: 6, Type: outbound.OutboundTypeOpenAIResponse},
 		usedKey: dbmodel.ChannelKey{ID: 7},
@@ -42,13 +44,13 @@ func TestPrepareResponsesSessionCursorKeepsKnownOwner(t *testing.T) {
 func TestPreviousResponsesOwnerKeyForChannel(t *testing.T) {
 	clearResponsesSessionCacheForTest()
 	previous := "resp_owner_key"
-	recordResponsesSession(previous, 6, 7)
+	recordResponsesSessionOwned(context.Background(), previous, 6, 7, 1, 1, "", responseSessionSourceResponses)
 	req := &transformerModel.InternalLLMRequest{PreviousResponseID: &previous}
 
-	if got := previousResponsesOwnerKeyForChannel(context.Background(), req, 6); got != 7 {
+	if got := previousResponsesOwnerKeyForChannelOwned(context.Background(), req, 6, 1, 1); got != 7 {
 		t.Fatalf("owner key for channel 6 = %d, want 7", got)
 	}
-	if got := previousResponsesOwnerKeyForChannel(context.Background(), req, 8); got != 0 {
+	if got := previousResponsesOwnerKeyForChannelOwned(context.Background(), req, 8, 1, 1); got != 0 {
 		t.Fatalf("owner key for wrong channel = %d, want 0", got)
 	}
 }
@@ -135,12 +137,13 @@ func TestResponsesOwnerKeyForChannelEnforcesIdentity(t *testing.T) {
 	}
 }
 
-// P1: legacy rows written before the owner columns existed (owner 0/0) stay
-// usable for backward compatibility until they expire within the session TTL.
+// P1: legacy rows written before the owner columns existed (owner 0/0) are
+// fail-closed: an owner-less record must never be treated as unrestricted or
+// claimed by a requester.
 func TestResponsesSessionOwnerMatchesLegacyUnrestricted(t *testing.T) {
 	legacy := responsesSessionEntry{ownerTokenID: 0, ownerUserID: 0}
-	if !responsesSessionOwnerMatches(legacy, 123, 456) {
-		t.Fatalf("legacy owner-less record must be unrestricted")
+	if responsesSessionOwnerMatches(legacy, 123, 456) {
+		t.Fatalf("legacy owner-less record must be rejected")
 	}
 	owned := responsesSessionEntry{ownerTokenID: 100}
 	if responsesSessionOwnerMatches(owned, 999, 0) {
@@ -154,13 +157,15 @@ func TestResponsesSessionOwnerMatchesLegacyUnrestricted(t *testing.T) {
 func TestPrepareResponsesSessionCursorDropsCrossChannelOwner(t *testing.T) {
 	clearResponsesSessionCacheForTest()
 	previous := "resp_cross_channel"
-	recordResponsesSession(previous, 6, 7)
+	recordResponsesSessionOwned(context.Background(), previous, 6, 7, 1, 1, "", responseSessionSourceResponses)
 
 	req := &transformerModel.InternalLLMRequest{PreviousResponseID: &previous}
 	ra := &relayAttempt{
 		relayRequest: &relayRequest{
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{ID: 8, Type: outbound.OutboundTypeOpenAIResponse},
 		usedKey: dbmodel.ChannelKey{ID: 9},
@@ -546,7 +551,7 @@ func TestPrepareResponsesEncryptedContentKeepsKnownOwner(t *testing.T) {
 	clearResponsesSessionCacheForTest()
 	previous := "resp_owner_encrypted"
 	encrypted := "gAAAAABowner"
-	recordResponsesSession(previous, 6, 7)
+	recordResponsesSessionOwned(context.Background(), previous, 6, 7, 1, 1, "", responseSessionSourceResponses)
 
 	req := &transformerModel.InternalLLMRequest{
 		PreviousResponseID: &previous,
@@ -559,6 +564,8 @@ func TestPrepareResponsesEncryptedContentKeepsKnownOwner(t *testing.T) {
 		relayRequest: &relayRequest{
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{ID: 6, Type: outbound.OutboundTypeOpenAIResponse},
 		usedKey: dbmodel.ChannelKey{ID: 7},
@@ -575,7 +582,7 @@ func TestPrepareResponsesEncryptedContentStripsCrossChannel(t *testing.T) {
 	clearResponsesSessionCacheForTest()
 	previous := "resp_cross_encrypted"
 	encrypted := "gAAAAABcross"
-	recordResponsesSession(previous, 6, 7)
+	recordResponsesSessionOwned(context.Background(), previous, 6, 7, 1, 1, "", responseSessionSourceResponses)
 
 	req := &transformerModel.InternalLLMRequest{
 		PreviousResponseID: &previous,
@@ -588,6 +595,8 @@ func TestPrepareResponsesEncryptedContentStripsCrossChannel(t *testing.T) {
 		relayRequest: &relayRequest{
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{ID: 8, Type: outbound.OutboundTypeOpenAIResponse},
 		usedKey: dbmodel.ChannelKey{ID: 9},
@@ -747,7 +756,7 @@ func TestPrepareResponsesEncryptedContentStripsForeignOwnerRawInput(t *testing.T
 	clearResponsesSessionCacheForTest()
 	encrypted := "gAAAAABraw"
 	previous := "resp_foreign_raw"
-	recordResponsesSession(previous, 6, 7) // owner = channel 6 / key 7
+	recordResponsesSessionOwned(context.Background(), previous, 6, 7, 1, 1, "", responseSessionSourceResponses) // owner = channel 6 / key 7
 	req := &transformerModel.InternalLLMRequest{
 		PreviousResponseID: &previous,
 		ResponsesInputRaw:  []byte(`[{"type":"reasoning","encrypted_content":"gAAAAABraw"},{"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}],"encrypted_content":"leave-message-alone"}]`),
@@ -760,6 +769,8 @@ func TestPrepareResponsesEncryptedContentStripsForeignOwnerRawInput(t *testing.T
 		relayRequest: &relayRequest{
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{ID: 8, Type: outbound.OutboundTypeOpenAIResponse}, // different channel → foreign owner
 		usedKey: dbmodel.ChannelKey{ID: 9},
@@ -811,7 +822,7 @@ func TestBridgeResponsesHistoryForAnthropicRebuildsToolOutputContinuation(t *tes
 	clearResponsesSessionCacheForTest()
 	previous := "resp_anthropic_tool_parent"
 	callID := "call_anthropic_1"
-	recordResponsesSessionTranscript(previous, []transformerModel.Message{{
+	recordResponsesSessionTranscriptOwned(previous, []transformerModel.Message{{
 		Role: "assistant",
 		ToolCalls: []transformerModel.ToolCall{{
 			ID:   callID,
@@ -821,7 +832,7 @@ func TestBridgeResponsesHistoryForAnthropicRebuildsToolOutputContinuation(t *tes
 				Arguments: `{"city":"SF"}`,
 			},
 		}},
-	}})
+	}}, nil, 1, 1)
 	output := "sunny"
 	req := &transformerModel.InternalLLMRequest{
 		Model:              "claude-sonnet-4",
@@ -837,6 +848,8 @@ func TestBridgeResponsesHistoryForAnthropicRebuildsToolOutputContinuation(t *tes
 		relayRequest: &relayRequest{
 			inboundType:     inbound.InboundTypeOpenAIResponse,
 			internalRequest: req,
+			apiKeyID:        1,
+			userID:          1,
 		},
 		channel: &dbmodel.Channel{Type: outbound.OutboundTypeAnthropic},
 	}

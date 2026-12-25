@@ -41,164 +41,12 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 			continue
 		}
 
-		// Handle reasoning content
-		if message.ReasoningContent != nil && *message.ReasoningContent != "" {
-			reasoningItem := ResponsesItem{
-				ID:     generateReasoningItemID(),
-				Type:   "reasoning",
-				Status: lo.ToPtr("completed"),
-				Summary: []ResponsesReasoningSummary{
-					{
-						Type: "summary_text",
-						Text: *message.ReasoningContent,
-					},
-				},
-			}
-			// Round-trip claude's thinking.signature as reasoning.encrypted_content so codex can
-			// replay it next turn (prevents the unsigned-thinking-block 400 on the following turn).
-			if message.ReasoningSignature != nil && *message.ReasoningSignature != "" {
-				reasoningItem.EncryptedContent = message.ReasoningSignature
-			}
-			result.Output = append(result.Output, reasoningItem)
-		}
-
-		for _, raw := range message.ResponsesWebSearchItems {
-			if item, ok := rawToWebSearchItem(raw); ok {
-				result.Output = append(result.Output, item)
-			}
-		}
-
-		// Handle tool calls
-		if len(message.ToolCalls) > 0 {
-			for _, toolCall := range message.ToolCalls {
-				// Synthesize a stable call_id when the upstream tool call carries none.
-				// The Responses output item gets its own fc_* lifecycle id; call_id is
-				// the key the client pairs with function_call_output on the next turn.
-				callID := strings.TrimSpace(toolCall.ID)
-				if strings.TrimSpace(callID) == "" {
-					callID = generateToolCallID()
-				}
-				itemID := generateFunctionCallItemID()
-				if toolCall.Type == model.ToolCallTypeCustom {
-					itemID = generateCustomToolCallItemID()
-				}
-				if toolCall.Type == model.ToolCallTypeCustom {
-					// Custom (freeform) tool call: re-emit as a custom_tool_call
-					// carrying `input`, so a codex client that registered a custom
-					// tool receives the shape it expects (a function_call with the
-					// freeform text as JSON arguments would be rejected).
-					input := toolCall.Function.Arguments
-					result.Output = append(result.Output, ResponsesItem{
-						ID:        itemID,
-						Type:      "custom_tool_call",
-						CallID:    callID,
-						Name:      toolCall.Function.Name,
-						Namespace: toolCall.Function.Namespace,
-						Input:     &input,
-						Status:    lo.ToPtr("completed"),
-					})
-					continue
-				}
-				if toolCall.Type == model.ToolCallTypeMCP {
-					// MCP tool call: same JSON-arguments shape as a function_call (CallID / Name /
-					// Arguments) but item.type MUST be "mcp_tool_call" so the codex / cursor client
-					// routes the call to its MCP handler instead of treating it as a generic function_call.
-					result.Output = append(result.Output, ResponsesItem{
-						ID:        itemID,
-						Type:      "mcp_tool_call",
-						CallID:    callID,
-						Name:      toolCall.Function.Name,
-						Arguments: lo.ToPtr(normalizeToolArguments(toolCall.Function.Arguments)),
-						Status:    lo.ToPtr("completed"),
-					})
-					continue
-				}
-				result.Output = append(result.Output, ResponsesItem{
-					ID:        itemID,
-					Type:      "function_call",
-					CallID:    callID,
-					Name:      toolCall.Function.Name,
-					Namespace: toolCall.Function.Namespace,
-					Arguments: lo.ToPtr(normalizeToolArguments(toolCall.Function.Arguments)),
-					Status:    lo.ToPtr("completed"),
-				})
-			}
-		}
-
-		// Handle text content
-		annotations := &[]ResponsesAnnotation{}
-		if len(message.ResponsesAnnotations) > 0 {
-			annotations = lo.ToPtr(rawToResponsesAnnotations(message.ResponsesAnnotations))
-		}
-		if message.Content.Content != nil && *message.Content.Content != "" {
-			text := *message.Content.Content
-			result.Output = append(result.Output, ResponsesItem{
-				ID:   responsesMessageItemID(message),
-				Type: "message",
-				Role: "assistant",
-				Content: &ResponsesInput{
-					Items: []ResponsesItem{
-						{
-							Type:        "output_text",
-							Text:        &text,
-							Annotations: annotations,
-						},
-					},
-				},
-				Status: lo.ToPtr("completed"),
-				Phase:  message.ResponsesPhase,
-			})
-		} else if len(message.Content.MultipleContent) > 0 {
-			contentItems := make([]ResponsesItem, 0)
-
-			for _, part := range message.Content.MultipleContent {
-				if meta := part.ResponsesImage; meta != nil {
-					if item, ok := nativeImageItem(meta); ok {
-						images = append(images, indexedResponseImage{meta.Index, item})
-					}
-					continue
-				}
-				switch part.Type {
-				case "text":
-					if part.Text != nil {
-						text := *part.Text
-						contentItems = append(contentItems, ResponsesItem{
-							Type:        "output_text",
-							Text:        &text,
-							Annotations: &[]ResponsesAnnotation{},
-						})
-					}
-				case "image_url":
-					if part.ImageURL != nil {
-						result.Output = append(result.Output, ResponsesItem{
-							ID:     generateImageGenerationItemID(),
-							Type:   "image_generation_call",
-							Role:   "assistant",
-							Result: lo.ToPtr(xurl.ExtractBase64FromDataURL(part.ImageURL.URL)),
-							Status: lo.ToPtr("completed"),
-						})
-					}
-				}
-			}
-
-			if len(contentItems) > 0 {
-				// The internal message has a single annotation list, not one per part.
-				contentItems[0].Annotations = annotations
-				result.Output = append(result.Output, ResponsesItem{
-					ID:      responsesMessageItemID(message),
-					Type:    "message",
-					Role:    "assistant",
-					Content: &ResponsesInput{Items: contentItems},
-					Status:  lo.ToPtr("completed"),
-					Phase:   message.ResponsesPhase,
-				})
-			}
-		}
-
-		for _, raw := range message.ResponsesCompactionItems {
-			if item, _, ok := rawToCompactionItem(raw); ok {
-				result.Output = append(result.Output, item)
-			}
+		if len(message.ResponsesOutputSlots) > 0 {
+			result.Output = append(result.Output, responsesOutputItemsFromSlots(message)...)
+		} else {
+			legacyItems, legacyImages := legacyResponsesOutputItems(message)
+			result.Output = append(result.Output, legacyItems...)
+			images = append(images, legacyImages...)
 		}
 
 		// Set status based on finish reason
@@ -251,6 +99,251 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 	}
 
 	return result
+}
+
+func responsesOutputItemsFromSlots(message *model.Message) []ResponsesItem {
+	if message == nil {
+		return nil
+	}
+	out := make([]ResponsesItem, 0, len(message.ResponsesOutputSlots))
+	for _, slot := range message.ResponsesOutputSlots {
+		switch slot.Kind {
+		case "reasoning":
+			if item := responsesReasoningOutputItem(slot.Text, slot.Signature); item != nil {
+				out = append(out, *item)
+			}
+		case "message":
+			if slot.Text == "" {
+				continue
+			}
+			annotations := &[]ResponsesAnnotation{}
+			if len(slot.Annotations) > 0 {
+				annotations = lo.ToPtr(rawToResponsesAnnotations(slot.Annotations))
+			}
+			phase := slot.Phase
+			if phase == nil {
+				phase = message.ResponsesPhase
+			}
+			itemID := slot.ItemID
+			if itemID == nil {
+				itemID = message.ResponsesItemID
+			}
+			out = append(out, responsesMessageOutputItem(slot.Text, annotations, phase, itemID))
+		case "web_search":
+			if item, ok := rawToWebSearchItem(slot.Raw); ok {
+				out = append(out, item)
+			}
+		case "tool_call":
+			if slot.Index < 0 || slot.Index >= len(message.ToolCalls) {
+				continue
+			}
+			out = append(out, responsesToolCallOutputItem(message.ToolCalls[slot.Index]))
+		case "image":
+			if item, ok := responsesImageSlotItem(message, slot.Index); ok {
+				out = append(out, item)
+			}
+		case "compaction":
+			if item, _, ok := rawToCompactionItem(slot.Raw); ok {
+				out = append(out, item)
+			}
+		}
+	}
+	return out
+}
+
+func responsesReasoningOutputItem(text, signature string) *ResponsesItem {
+	if text == "" && signature == "" {
+		return nil
+	}
+	item := ResponsesItem{
+		ID:     generateReasoningItemID(),
+		Type:   "reasoning",
+		Status: lo.ToPtr("completed"),
+	}
+	if text != "" {
+		item.Summary = []ResponsesReasoningSummary{{Type: "summary_text", Text: text}}
+	}
+	if signature != "" {
+		sig := signature
+		item.EncryptedContent = &sig
+	}
+	return &item
+}
+
+func responsesMessageOutputItem(text string, annotations *[]ResponsesAnnotation, phase *string, itemID *string) ResponsesItem {
+	return ResponsesItem{
+		ID:   responsesMessageItemIDFrom(itemID),
+		Type: "message",
+		Role: "assistant",
+		Content: &ResponsesInput{
+			Items: []ResponsesItem{
+				{
+					Type:        "output_text",
+					Text:        &text,
+					Annotations: annotations,
+				},
+			},
+		},
+		Status: lo.ToPtr("completed"),
+		Phase:  phase,
+	}
+}
+
+func responsesMessageItemIDFrom(itemID *string) string {
+	if itemID != nil {
+		if id := strings.TrimSpace(*itemID); id != "" {
+			return id
+		}
+	}
+	return generateMessageItemID()
+}
+
+func responsesToolCallOutputItem(toolCall model.ToolCall) ResponsesItem {
+	callID := strings.TrimSpace(toolCall.ID)
+	if callID == "" {
+		callID = generateToolCallID()
+	}
+	itemID := generateFunctionCallItemID()
+	if toolCall.Type == model.ToolCallTypeCustom {
+		itemID = generateCustomToolCallItemID()
+	}
+	if toolCall.Type == model.ToolCallTypeCustom {
+		input := toolCall.Function.Arguments
+		return ResponsesItem{
+			ID:        itemID,
+			Type:      "custom_tool_call",
+			CallID:    callID,
+			Name:      toolCall.Function.Name,
+			Namespace: toolCall.Function.Namespace,
+			Input:     &input,
+			Status:    lo.ToPtr("completed"),
+		}
+	}
+	if toolCall.Type == model.ToolCallTypeMCP {
+		return ResponsesItem{
+			ID:        itemID,
+			Type:      "mcp_tool_call",
+			CallID:    callID,
+			Name:      toolCall.Function.Name,
+			Arguments: lo.ToPtr(normalizeToolArguments(toolCall.Function.Arguments)),
+			Status:    lo.ToPtr("completed"),
+		}
+	}
+	return ResponsesItem{
+		ID:        itemID,
+		Type:      "function_call",
+		CallID:    callID,
+		Name:      toolCall.Function.Name,
+		Namespace: toolCall.Function.Namespace,
+		Arguments: lo.ToPtr(normalizeToolArguments(toolCall.Function.Arguments)),
+		Status:    lo.ToPtr("completed"),
+	}
+}
+
+func responsesImageSlotItem(message *model.Message, outputIndex int) (ResponsesItem, bool) {
+	if message == nil {
+		return ResponsesItem{}, false
+	}
+	for _, part := range message.Content.MultipleContent {
+		meta := part.ResponsesImage
+		if meta == nil || meta.Index != outputIndex {
+			continue
+		}
+		return nativeImageItem(meta)
+	}
+	return ResponsesItem{}, false
+}
+
+func legacyResponsesOutputItems(message *model.Message) ([]ResponsesItem, []indexedResponseImage) {
+	var out []ResponsesItem
+	var images []indexedResponseImage
+
+	if message.ReasoningContent != nil && *message.ReasoningContent != "" {
+		reasoningItem := ResponsesItem{
+			ID:     generateReasoningItemID(),
+			Type:   "reasoning",
+			Status: lo.ToPtr("completed"),
+			Summary: []ResponsesReasoningSummary{
+				{
+					Type: "summary_text",
+					Text: *message.ReasoningContent,
+				},
+			},
+		}
+		if message.ReasoningSignature != nil && *message.ReasoningSignature != "" {
+			reasoningItem.EncryptedContent = message.ReasoningSignature
+		}
+		out = append(out, reasoningItem)
+	}
+
+	for _, raw := range message.ResponsesWebSearchItems {
+		if item, ok := rawToWebSearchItem(raw); ok {
+			out = append(out, item)
+		}
+	}
+
+	for _, toolCall := range message.ToolCalls {
+		out = append(out, responsesToolCallOutputItem(toolCall))
+	}
+
+	annotations := &[]ResponsesAnnotation{}
+	if len(message.ResponsesAnnotations) > 0 {
+		annotations = lo.ToPtr(rawToResponsesAnnotations(message.ResponsesAnnotations))
+	}
+	if message.Content.Content != nil && *message.Content.Content != "" {
+		text := *message.Content.Content
+		out = append(out, responsesMessageOutputItem(text, annotations, message.ResponsesPhase, message.ResponsesItemID))
+	} else if len(message.Content.MultipleContent) > 0 {
+		contentItems := make([]ResponsesItem, 0)
+		for _, part := range message.Content.MultipleContent {
+			if meta := part.ResponsesImage; meta != nil {
+				if item, ok := nativeImageItem(meta); ok {
+					images = append(images, indexedResponseImage{meta.Index, item})
+				}
+				continue
+			}
+			switch part.Type {
+			case "text":
+				if part.Text != nil {
+					text := *part.Text
+					contentItems = append(contentItems, ResponsesItem{
+						Type:        "output_text",
+						Text:        &text,
+						Annotations: &[]ResponsesAnnotation{},
+					})
+				}
+			case "image_url":
+				if part.ImageURL != nil {
+					out = append(out, ResponsesItem{
+						ID:     generateImageGenerationItemID(),
+						Type:   "image_generation_call",
+						Role:   "assistant",
+						Result: lo.ToPtr(xurl.ExtractBase64FromDataURL(part.ImageURL.URL)),
+						Status: lo.ToPtr("completed"),
+					})
+				}
+			}
+		}
+		if len(contentItems) > 0 {
+			contentItems[0].Annotations = annotations
+			out = append(out, ResponsesItem{
+				ID:      responsesMessageItemID(message),
+				Type:    "message",
+				Role:    "assistant",
+				Content: &ResponsesInput{Items: contentItems},
+				Status:  lo.ToPtr("completed"),
+				Phase:   message.ResponsesPhase,
+			})
+		}
+	}
+
+	for _, raw := range message.ResponsesCompactionItems {
+		if item, _, ok := rawToCompactionItem(raw); ok {
+			out = append(out, item)
+		}
+	}
+
+	return out, images
 }
 
 func convertUsageToResponses(usage *model.Usage) *ResponsesUsage {

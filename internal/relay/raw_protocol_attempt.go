@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/client"
@@ -44,7 +45,26 @@ func rawProtocolAttempt(
 	clientSessionKey string,
 	forwardCompactCursor bool,
 ) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, upstreamResponseID string, err error) {
-	return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, channelKey, firstTokenTimeOutSec, metrics, actualModel, clientSessionKey, forwardCompactCursor, 0, nil)
+	var decision *rawResponsesOwnershipDecision
+	if isResponsesCompactRawProtocol(options) {
+		reqTokenID, reqUserID := 0, 0
+		if metrics != nil {
+			reqTokenID, reqUserID = metrics.APIKeyID, metrics.UserID
+		} else if c != nil {
+			reqTokenID, reqUserID = c.GetInt("api_key_id"), c.GetInt("user_id")
+		}
+		d := rawCompactOwnershipDecision(ctx, options, jsonPayload, channelIDOf(channel), 0, "", false, reqTokenID, reqUserID, channel)
+		d.ForwardCompactCursor = forwardCompactCursor
+		decision = &d
+	}
+	return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, channelKey, firstTokenTimeOutSec, metrics, actualModel, clientSessionKey, decision, 0, nil)
+}
+
+func channelIDOf(channel *model.Channel) int {
+	if channel == nil {
+		return 0
+	}
+	return channel.ID
 }
 
 // rawProtocolAttemptWithGate 转发一次 raw 协议请求。gateTicket 是选路循环为本次尝试
@@ -65,7 +85,7 @@ func rawProtocolAttemptWithGate(
 	metrics *rawProtocolRelayMetrics,
 	actualModel string,
 	clientSessionKey string,
-	forwardCompactCursor bool,
+	rawDecision *rawResponsesOwnershipDecision,
 	channelKeyID int,
 	gateTicket *balancer.GateAdmission,
 ) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, upstreamResponseID string, err error) {
@@ -82,20 +102,26 @@ func rawProtocolAttemptWithGate(
 	var bodyReader io.Reader
 	var contentType string
 	var outBoundary string
-	rawCompact := rawCompactPassthroughActive(options, channel)
+	rawCompact := false
 	compactForeignOwner := false
-	if rawCompact {
-		reqTokenID, reqUserID := 0, 0
-		if metrics != nil {
-			reqTokenID, reqUserID = metrics.APIKeyID, metrics.UserID
-		} else if c != nil {
-			reqTokenID, reqUserID = c.GetInt("api_key_id"), c.GetInt("user_id")
+	forwardCompactCursor := false
+	if isResponsesCompactRawProtocol(options) {
+		decision := rawDecision
+		if decision == nil {
+			reqTokenID, reqUserID := 0, 0
+			if metrics != nil {
+				reqTokenID, reqUserID = metrics.APIKeyID, metrics.UserID
+			} else if c != nil {
+				reqTokenID, reqUserID = c.GetInt("api_key_id"), c.GetInt("user_id")
+			}
+			d := rawCompactOwnershipDecision(ctx, options, jsonPayload, channelIDOf(channel), channelKeyID, "", false, reqTokenID, reqUserID, channel)
+			decision = &d
 		}
-		if reason := rawCompactSessionOwnershipFallbackReason(ctx, jsonPayload, channel, channelKeyID, reqTokenID, reqUserID); reason != "" {
-			log.Infof("raw responses compact passthrough falls back to conversion on channel %s: %s", channel.Name, reason)
-			rawCompact = false
-			compactForeignOwner = true
-			forwardCompactCursor = false
+		rawCompact = decision.RawCompactAllowed
+		compactForeignOwner = decision.CompactStripEncrypted
+		forwardCompactCursor = decision.ForwardCompactCursor
+		if decision.CompactFallbackReason != "" {
+			log.Infof("raw responses compact passthrough falls back to conversion on channel %s: %s", channel.Name, decision.CompactFallbackReason)
 		}
 	}
 
@@ -140,8 +166,13 @@ func rawProtocolAttemptWithGate(
 			return 0, false, nil, "", "", errors.New("nil json payload")
 		}
 		attemptPayload := make(map[string]any, len(jsonPayload)+1)
+		deepCopy := isResponsesCompactRawProtocol(options) || compactForeignOwner
 		for k, v := range jsonPayload {
-			attemptPayload[k] = v
+			if deepCopy {
+				attemptPayload[k] = cloneRawJSONValue(v)
+			} else {
+				attemptPayload[k] = v
+			}
 		}
 		if _, hadModel := jsonPayload["model"]; hadModel || !options.OmitAbsentModel {
 			attemptPayload["model"] = actualModel
@@ -248,6 +279,8 @@ func rawProtocolAttemptWithGate(
 	if stream && !options.BinaryResponse && isResponsesInboundPath(c.Request.URL.Path) {
 		stopFirstByteKeepalive = startDownstreamFirstByteKeepalive(ctx, c)
 	}
+	rawTurnScope, rawTurnScopeOK := rawCodexTurnStateScope(c, jsonPayload, channel, channelKeyID, channelKey, metrics, clientSessionKey)
+	applyRawCodexTurnStateHeader(req, rawTurnScope, rawTurnScopeOK)
 	debugCall := debugBegin(req)
 	// 字节出门口：URL/body/头与 HTTP client 都已构造成功（包括上面的 TLS 面容与首字节
 	// keepalive），下面只会走到真实 Do。封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径：
@@ -255,6 +288,17 @@ func rawProtocolAttemptWithGate(
 	// 响应体由下面的 defer respUp.Body.Close() 关闭，并发位在本次尝试返回（流已读完）后归还。
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	debugCall.end(req, respUp, err)
+	stagedTurnState := ""
+	if respUp != nil {
+		stagedTurnState = strings.TrimSpace(respUp.Header.Get(codexTurnStateHeader))
+	}
+	if rawTurnScopeOK && stagedTurnState != "" {
+		defer func() {
+			if err == nil {
+				codexTurnStateCommit(rawTurnScope, stagedTurnState)
+			}
+		}()
+	}
 	if stopFirstByteKeepalive != nil {
 		stopFirstByteKeepalive()
 	}

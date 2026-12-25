@@ -350,6 +350,17 @@ type InternalLLMRequest struct {
 	ResponsesToolChoiceRaw json.RawMessage   `json:"-"`
 	ResponsesTextRaw       json.RawMessage   `json:"-"`
 
+	// ResponsesCompactionTriggerOnly marks a Responses request whose input is
+	// exactly one legal compaction_trigger item and nothing else. It is a narrow
+	// capability marker: callers must not fabricate a user message for it, and
+	// routing only dispatches it to channels that speak the Responses protocol.
+	ResponsesCompactionTriggerOnly bool `json:"-"`
+
+	// ResponsesToolsPresent records that the inbound Responses request contained
+	// a top-level tools field even when it was an explicit empty array. Presence
+	// must survive clone/serialization and suppress default/history tool restore.
+	ResponsesToolsPresent bool `json:"-"`
+
 	// ResponsesKeyOrder preserves the inbound Responses request's top-level key sequence.
 	// A same-protocol codex relay emits its body with the client's member order: the same
 	// members in a different order are a different byte sequence on the wire.

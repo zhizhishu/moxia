@@ -158,10 +158,18 @@ func (ra *relayAttempt) dispatchUpstream(httpClient *http.Client, req *http.Requ
 			ra.metrics.commitOutboundCacheSummary()
 		}
 	}
+	ra.applyCodexTurnStateHeader(req)
+	var (
+		resp *http.Response
+		err  error
+	)
 	if sc := creativeScope(relayAttemptGin(ra)); sc != nil {
-		return sc.do(httpClient, req)
+		resp, err = sc.do(httpClient, req)
+	} else {
+		resp, err = helper.DoPreserveMethodRedirect(httpClient, req)
 	}
-	return helper.DoPreserveMethodRedirect(httpClient, req)
+	ra.stageCodexTurnStateFromResponse(resp)
+	return resp, err
 }
 
 // sealGateTicket 在**实际发送层**封口本次尝试的渠道闸门票（字节即将出门）。

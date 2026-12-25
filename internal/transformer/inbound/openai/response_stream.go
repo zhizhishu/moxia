@@ -158,7 +158,7 @@ func (i *ResponseInbound) TransformStream(ctx context.Context, stream *model.Int
 
 			if delta := choice.Delta; delta != nil && contentIsStillInsideRun &&
 				(len(delta.ResponsesCompactionEvents) > 0 || len(delta.ResponsesCompactionItems) > 0) {
-				events = append(events, i.handleCompactionEvents(delta.ResponsesCompactionEvents, delta.ResponsesCompactionItems)...)
+				events = append(events, i.handleCompactionEventsWithSlots(delta.ResponsesCompactionEvents, delta.ResponsesCompactionItems, delta.ResponsesCompactionItemSlots)...)
 			}
 
 			// Handle tool calls: only while the run is still open. A stray fragment

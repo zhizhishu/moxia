@@ -45,6 +45,7 @@ func ConvertToResponsesRequest(req *model.InternalLLMRequest) *ResponsesRequest 
 		// Responses tools (including raw overrides) retain the caller's choice.
 		defaultNonStrict := req.RawAPIFormat == model.APIFormatOpenAIChatCompletion && len(req.ResponsesToolsRaw) == 0
 		result.Tools = convertToolsToResponses(req.Tools, defaultNonStrict)
+		result.ToolsPresent = true
 	}
 
 	// Convert tool choice
@@ -52,13 +53,11 @@ func ConvertToResponsesRequest(req *model.InternalLLMRequest) *ResponsesRequest 
 		result.ToolChoice = convertToolChoiceToResponses(req.ToolChoice)
 	}
 
-	// Convert text options
+	// Convert text options. Chat's json_schema wrapper (name/description/strict/
+	// schema) is unwrapped into the native Responses text.format fields.
 	if req.ResponseFormat != nil {
 		result.Text = &ResponsesTextOptions{
-			Format: &ResponsesTextFormat{
-				Type:   req.ResponseFormat.Type,
-				Schema: req.ResponseFormat.JSONSchema,
-			},
+			Format: responsesTextFormatFromResponseFormat(req.ResponseFormat),
 		}
 	}
 
@@ -107,6 +106,10 @@ func applyRawResponsesRequestFields(req *model.InternalLLMRequest, result *Respo
 			}
 			result.Tools = append(result.Tools, ResponsesTool{Raw: cloneRawMessage(raw)})
 		}
+		result.ToolsPresent = true
+	} else if req.ResponsesToolsPresent && len(req.Tools) == 0 {
+		result.Tools = make([]ResponsesTool, 0)
+		result.ToolsPresent = true
 	}
 	if len(req.ResponsesToolChoiceRaw) > 0 {
 		result.ToolChoice = &ResponsesToolChoice{Raw: cloneRawMessage(req.ResponsesToolChoiceRaw)}
@@ -124,6 +127,7 @@ func hasRawResponsesRequestFields(req *model.InternalLLMRequest) bool {
 		req.ResponsesInstructions != nil ||
 		len(req.ResponsesInputRaw) > 0 ||
 		len(req.ResponsesToolsRaw) > 0 ||
+		req.ResponsesToolsPresent ||
 		len(req.ResponsesToolChoiceRaw) > 0 ||
 		len(req.ResponsesTextRaw) > 0
 }
@@ -135,6 +139,33 @@ func cloneRawMessage(raw json.RawMessage) json.RawMessage {
 	out := make([]byte, len(raw))
 	copy(out, raw)
 	return out
+}
+
+func responsesTextFormatFromResponseFormat(rf *model.ResponseFormat) *ResponsesTextFormat {
+	if rf == nil {
+		return nil
+	}
+	format := &ResponsesTextFormat{Type: rf.Type}
+	if rf.Type == "json_schema" && len(rf.JSONSchema) > 0 {
+		var wrapper struct {
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			Strict      *bool           `json:"strict"`
+			Schema      json.RawMessage `json:"schema"`
+		}
+		if err := json.Unmarshal(rf.JSONSchema, &wrapper); err == nil &&
+			(len(wrapper.Schema) > 0 || wrapper.Name != "" || wrapper.Description != "" || wrapper.Strict != nil) {
+			format.Name = wrapper.Name
+			format.Description = wrapper.Description
+			format.Strict = wrapper.Strict
+			format.Schema = wrapper.Schema
+			return format
+		}
+		format.Schema = rf.JSONSchema
+		return format
+	}
+	format.Schema = rf.JSONSchema
+	return format
 }
 
 func convertInstructionsFromMessages(msgs []model.Message) string {
