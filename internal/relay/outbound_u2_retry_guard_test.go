@@ -75,12 +75,15 @@ func TestU2GuardRestoresTemporaryFieldsAcrossSameKeyRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := channel.Keys[0]
-	recordResponsesSession(cursor, channel.ID, key.ID)
+	ownerKey, ownerUser := seedRelayTestPrincipal(t)
+	recordResponsesSessionOwned(t.Context(), cursor, channel.ID, key.ID, ownerKey.ID, ownerUser.ID, "", responseSessionSourceResponses)
 
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(requestBody))
 	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("api_key_id", ownerKey.ID)
+	c.Set("user_id", ownerUser.ID)
 	req, inAdapter, err := parseRequest(inbound.InboundTypeOpenAIResponse, c)
 	if err != nil {
 		t.Fatal(err)
@@ -89,10 +92,11 @@ func TestU2GuardRestoresTemporaryFieldsAcrossSameKeyRecovery(t *testing.T) {
 	req.Stop = &model.Stop{Stop: &stop}
 	req.TransformOptions.VerbatimUpstreamURL = true
 	original := cloneInternalRequestForRetry(req)
-	metrics := NewRelayMetrics(0, 0, "127.0.0.1", modelName, req)
+	metrics := NewRelayMetrics(ownerKey.ID, ownerUser.ID, "127.0.0.1", modelName, req)
 	parent := &relayRequest{
 		c: c, inboundType: inbound.InboundTypeOpenAIResponse, inAdapter: inAdapter,
 		requestModel: modelName, internalRequest: req, metrics: metrics,
+		apiKeyID: ownerKey.ID, userID: ownerUser.ID,
 	}
 	outAdapter := outbound.Get(channel.Type)
 	attempt := &relayAttempt{relayRequest: parent, channel: &channel, usedKey: key, outAdapter: outAdapter}
