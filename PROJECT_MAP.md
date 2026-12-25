@@ -353,7 +353,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
-- [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
+- [internal/client](internal/client) (18 Go files, including tests): outbound transport; snapshot reads instead of op imports.
 - [internal/db](internal/db) (99 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
@@ -363,9 +363,9 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/op](internal/op) (344 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (602 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (604 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
-- [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
+- [internal/requestctx](internal/requestctx) (5 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (12 Go files, including tests): shared cache snapshots and narrow runtime ports.
   Subtrees: `auditconfig/`, `channeltype/`, `decisionbase/`
 - [internal/transformer](internal/transformer) (246 Go files, including tests): inbound/unified model/outbound protocol conversion.

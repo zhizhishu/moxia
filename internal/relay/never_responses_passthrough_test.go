@@ -86,7 +86,7 @@ func equalStringSlices(a, b []string) bool {
 
 func TestNeverResponsesPassthroughPreservesOfficialClientWire(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	ctx := setupRelayChannelGateDB(t)
+	setupRelayChannelGateDB(t)
 	upstream := newProdWireUpstream(t, prodWireResponsesSSEReply)
 	createNeverPassthroughChannel(t, upstream.baseURL(), "gpt-5.6-sol", nil)
 
@@ -172,7 +172,7 @@ func TestNeverResponsesPassthroughPreservesOfficialClientWire(t *testing.T) {
 
 func TestNeverResponsesPassthroughFiltersHopSensitiveAndProxyHeaders(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	ctx := setupRelayChannelGateDB(t)
+	setupRelayChannelGateDB(t)
 	upstream := newProdWireUpstream(t, prodWireResponsesSSEReply)
 	createNeverPassthroughChannel(t, upstream.baseURL(), "gpt-5.6-sol", nil)
 
@@ -243,7 +243,7 @@ func TestNeverResponsesPassthroughFiltersHopSensitiveAndProxyHeaders(t *testing.
 func TestNeverResponsesPassthroughFallsBackWhenMappingOrRedactConfigured(t *testing.T) {
 	t.Run("model_mapping_keeps_existing_conversion", func(t *testing.T) {
 		gin.SetMode(gin.TestMode)
-		ctx := setupRelayChannelGateDB(t)
+		setupRelayChannelGateDB(t)
 		upstream := newProdWireUpstream(t, prodWireResponsesSSEReply)
 		createNeverPassthroughChannel(t, upstream.baseURL(), "upstream-model", func(ch *dbmodel.Channel) {
 			ch.ModelMapping = map[string]string{"client-model": "upstream-model"}
@@ -288,7 +288,7 @@ func TestNeverResponsesPassthroughFallsBackWhenMappingOrRedactConfigured(t *test
 
 	t.Run("redact_keeps_existing_conversion", func(t *testing.T) {
 		gin.SetMode(gin.TestMode)
-		ctx := setupRelayChannelGateDB(t)
+		setupRelayChannelGateDB(t)
 		if err := op.SettingSetString(dbmodel.SettingKeyRedactEnabled, "true"); err != nil {
 			t.Fatalf("enable redaction: %v", err)
 		}
@@ -324,13 +324,12 @@ func TestNeverResponsesPassthroughFallsBackWhenMappingOrRedactConfigured(t *test
 		if got := shot.header.Get("User-Agent"); got != dbmodel.DefaultGenericUA {
 			t.Fatalf("fallback must keep existing generic UA, got %q", got)
 		}
-		_ = ctx
-	})
+		})
 }
 
 func TestNeverResponsesPassthroughNonStreamKeepsStreamFalseAndIdentityFields(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	ctx := setupRelayChannelGateDB(t)
+	setupRelayChannelGateDB(t)
 	const upstreamReply = `{"id":"resp_nonstream","object":"response","created_at":123,"model":"gpt-5.6-sol","status":"completed","service_tier":"priority","system_fingerprint":"fp_up","output":[{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK","annotations":[]}]}],"usage":{"input_tokens":2,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":3}}`
 	upstream := newProdWireUpstream(t, func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
@@ -367,12 +366,11 @@ func TestNeverResponsesPassthroughNonStreamKeepsStreamFalseAndIdentityFields(t *
 	if downstream["model"] != "gpt-5.6-sol" {
 		t.Fatalf("downstream model=%v", downstream["model"])
 	}
-	_ = ctx
 }
 
 func TestNeverResponsesPassthroughNativeSSEPreservesIdentityFields(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	ctx := setupRelayChannelGateDB(t)
+	setupRelayChannelGateDB(t)
 	upstreamBody := sseDataLines(
 		`{"type":"response.created","sequence_number":0,"response":{"id":"resp_sse","object":"response","created_at":123,"model":"gpt-5.6-sol","status":"in_progress","output":[],"service_tier":"priority","system_fingerprint":"fp_up"}}`,
 		`{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_sse","output_index":0,"content_index":0,"delta":"Hi"}`,
@@ -406,12 +404,11 @@ func TestNeverResponsesPassthroughNativeSSEPreservesIdentityFields(t *testing.T)
 	if body != upstreamBody {
 		t.Fatalf("native SSE body changed:\n got=%q\nwant=%q", body, upstreamBody)
 	}
-	_ = ctx
 }
 
 func TestNeverResponsesCompactPassthroughPreservesRawRequestAndResponse(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	ctx := setupRelayChannelGateDB(t)
+	setupRelayChannelGateDB(t)
 	const upstreamReply = `{"id":"resp_compact_raw","object":"response","created_at":123,"model":"gpt-5.6-sol","status":"completed","service_tier":"priority","system_fingerprint":"fp_up","output":[],"usage":{"input_tokens":5,"output_tokens":1,"total_tokens":6}}`
 	upstream := newProdWireUpstream(t, func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
@@ -460,5 +457,4 @@ func TestNeverResponsesCompactPassthroughPreservesRawRequestAndResponse(t *testi
 	if rec.Body.String() != upstreamReply {
 		t.Fatalf("compact raw response changed:\n got=%q\nwant=%q", rec.Body.String(), upstreamReply)
 	}
-	_ = ctx
 }
