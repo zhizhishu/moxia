@@ -155,7 +155,7 @@ func syntheticClientContext(cliShaped bool) *gin.Context {
 func OutboundShapingSettingsSnapshot() map[string]string {
 	out := map[string]string{}
 	for key, fallback := range map[dbmodel.SettingKey]string{
-		dbmodel.SettingKeyClaudeCLIReasoningEffort:   dbmodel.ClaudeDefaultEffortDefault,
+		dbmodel.SettingKeyClaudeCLIReasoningEffort:    dbmodel.ClaudeDefaultEffortDefault,
 		dbmodel.SettingKeyCodexDefaultReasoningEffort: "none",
 		dbmodel.SettingKeyRelayCodexTextVerbosity:     "true",
 		dbmodel.SettingKeyClaudeHeaderOS:              dbmodel.DefaultClaudeHeaderOS,
@@ -163,10 +163,10 @@ func OutboundShapingSettingsSnapshot() map[string]string {
 		out[string(key)] = settingString(key, fallback)
 	}
 	for key, fallback := range map[dbmodel.SettingKey]bool{
-		dbmodel.SettingKeyRelayClaudeCLIShapeKeys:    true,
-		dbmodel.SettingKeyAnthropicAutoCacheControl:  false,
-		dbmodel.SettingKeyOpenAIAutoPromptCacheKey:   false,
-		dbmodel.SettingKeyCodexFastMode:              false,
+		dbmodel.SettingKeyRelayClaudeCLIShapeKeys:   true,
+		dbmodel.SettingKeyAnthropicAutoCacheControl: false,
+		dbmodel.SettingKeyOpenAIAutoPromptCacheKey:  false,
+		dbmodel.SettingKeyCodexFastMode:             false,
 	} {
 		out[string(key)] = strconv.FormatBool(settingBool(key, fallback))
 	}
