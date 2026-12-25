@@ -158,6 +158,88 @@ func TestScopedDebugCaptureRejectsPrefixHeadersAndMalformedShapes(t *testing.T) 
 	}
 }
 
+func TestScopedDebugCaptureTightensProtocolHeaderShapes(t *testing.T) {
+	valid := map[string]string{
+		"Accept":                                "application/json, */*;q=0.8",
+		"Accept-Encoding":                       "gzip, deflate, br, zstd",
+		"Accept-Language":                       "zh-CN,zh;q=0.9,en;q=0.8",
+		"Cache-Control":                         "max-age=0, no-cache",
+		"Connection":                            "keep-alive",
+		"Content-Encoding":                      "gzip",
+		"Transfer-Encoding":                     "chunked",
+		"Server":                                "nginx/1.25.3 (Ubuntu)",
+		"User-Agent":                            "codex_cli_rs/0.42.0 (Ubuntu; x86_64)",
+		"Anthropic-Beta":                        "remote_compaction_v2, delta.sequence_number",
+		"X-Codex-Turn-Metadata":                 `{"turn_id":"turn-1","session_id":"sess-1","timestamp":1700000000000}`,
+		"X-Openai-Internal-Codex-Responses-Lite": "true",
+	}
+	invalid := map[string]string{
+		"Accept":                                "secret sentence with spaces",
+		"Accept-Encoding":                       "gzip;q=abc",
+		"Accept-Language":                       "not a language!",
+		"Cache-Control":                         "max-age=0, echo secret",
+		"Connection":                            "keep-alive, bad text",
+		"Content-Encoding":                      "gzip, evil text",
+		"Transfer-Encoding":                     "chunked, bad text",
+		"Server":                                "secret@text",
+		"User-Agent":                            strings.Repeat("a", 300),
+		"Anthropic-Beta":                        "beta with spaces",
+		"X-Codex-Turn-Metadata":                 `{"note":"private user text"}`,
+		"X-Openai-Internal-Codex-Responses-Lite": "yes",
+	}
+	inbound := http.Header{}
+	for name, value := range valid {
+		inbound.Set(name, value)
+	}
+	projected := scopedHeaderProjection(inbound, nil, true)
+	got := map[string]string{}
+	for _, h := range projected {
+		got[h.Name] = h.Value
+	}
+	for name, value := range valid {
+		if got[name] != value {
+			t.Fatalf("valid %s = %q, want %q", name, got[name], value)
+		}
+	}
+
+	inbound = http.Header{}
+	for name, value := range invalid {
+		inbound.Set(name, value)
+	}
+	projected = scopedHeaderProjection(inbound, nil, true)
+	got = map[string]string{}
+	for _, h := range projected {
+		got[h.Name] = h.Value
+	}
+	for name := range invalid {
+		if got[name] != dbmodel.RelayLogDebugHeaderHiddenTag {
+			t.Fatalf("malformed/oversized %s must be hidden, got %q", name, got[name])
+		}
+	}
+
+	for name, value := range map[string]string{
+		"X-Codex-Turn-Metadata": `{"turn_id":"bad value"}`,
+		"User-Agent":            `bad"quote`,
+		"Accept":                strings.Repeat("a/", 200) + "b",
+	} {
+		if got := scopedHeaderValue(name, []string{value}, nil); got != dbmodel.RelayLogDebugHeaderHiddenTag {
+			t.Fatalf("malformed %s must be hidden, got %q", name, got)
+		}
+	}
+	for _, value := range []string{
+		`{"turn_id":{"nested":"x"}}`,
+		`{"turn_id":"turn-1","timestamp":1234567890123456789012345}`,
+		`{"turn_id":"turn-1","extra":"secret"}`,
+	} {
+		if got := scopedHeaderValue("X-Codex-Turn-Metadata", []string{value}, nil); got != dbmodel.RelayLogDebugHeaderHiddenTag {
+			t.Fatalf("malformed turn metadata must be hidden: %s -> %q", value, got)
+		}
+	}
+	if got := scopedHeaderValue("X-Codex-Turn-Metadata", []string{`{"originator":"codex_app_server"}`}, nil); got != `{"originator":"codex_app_server"}` {
+		t.Fatalf("valid compact turn metadata lost: %q", got)
+	}
+}
+
 func TestScopedDebugCaptureProjectsSafeProtocolAndTiming(t *testing.T) {
 	const (
 		inboundAuth     = "Bearer sk-moxia-inbound-secret-abcdef0123456789"
