@@ -26,8 +26,14 @@ func (ra *relayAttempt) copyHeaders(outboundRequest *http.Request) {
 		if strings.EqualFold(key, "Accept") && strings.TrimSpace(outboundRequest.Header.Get("Accept")) != "" {
 			continue
 		}
+		if len(values) == 0 {
+			continue
+		}
+		// Replace any adapter-set value for this name, but keep every allowed
+		// client value in wire order instead of Set-in-a-loop dropping all but the last.
+		outboundRequest.Header.Del(key)
 		for _, value := range values {
-			outboundRequest.Header.Set(key, value)
+			outboundRequest.Header.Add(key, value)
 		}
 	}
 	ra.applyHeaderDefaults(outboundRequest)

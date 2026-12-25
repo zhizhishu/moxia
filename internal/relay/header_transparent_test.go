@@ -3,6 +3,7 @@ package relay
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -483,5 +484,46 @@ func assertSensitiveHeadersStripped(t *testing.T, path string, h http.Header) {
 		if _, ok := h[http.CanonicalHeaderKey(name)]; ok {
 			t.Fatalf("%s must not forward sensitive header %s", path, name)
 		}
+	}
+}
+
+func TestAllowedMultiValueClientHeadersKeepAllValuesAndOrder(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Request.Header.Add("X-Custom-Business", "first")
+	c.Request.Header.Add("X-Custom-Business", "second")
+	c.Request.Header.Add("X-Custom-Business", "third")
+	c.Request.Header.Add("Accept-Encoding", "gzip")
+	c.Request.Header.Add("Accept-Encoding", "br")
+
+	channel := &dbmodel.Channel{
+		Type:  outbound.OutboundTypeOpenAIResponse,
+		Cloak: dbmodel.ChannelCloak{Mode: "transparent"},
+	}
+	upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses", nil)
+	upstreamReq.Header.Add("X-Custom-Business", "adapter-old")
+	upstreamReq.Header.Add("X-Custom-Business", "adapter-old-2")
+	ra := &relayAttempt{
+		relayRequest: &relayRequest{
+			c:               c,
+			inboundType:     inbound.InboundTypeOpenAIResponse,
+			internalRequest: &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"},
+		},
+		channel: channel,
+	}
+	ra.copyHeaders(upstreamReq)
+
+	if got, want := upstreamReq.Header.Values("X-Custom-Business"), []string{"first", "second", "third"}; !slices.Equal(got, want) {
+		t.Fatalf("relay multi-value X-Custom-Business = %v, want %v", got, want)
+	}
+	if got, want := upstreamReq.Header.Values("Accept-Encoding"), []string{"gzip", "br"}; !slices.Equal(got, want) {
+		t.Fatalf("relay multi-value Accept-Encoding = %v, want %v", got, want)
+	}
+
+	rawReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/v1/responses/compact", nil)
+	copyHeadersToUpstream(rawReq, c, channel, "channel-key", "application/json", false)
+	if got, want := rawReq.Header.Values("X-Custom-Business"), []string{"first", "second", "third"}; !slices.Equal(got, want) {
+		t.Fatalf("raw multi-value X-Custom-Business = %v, want %v", got, want)
 	}
 }
