@@ -75,22 +75,13 @@ func importAccessPlanTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImport
 	}
 	// Read old ownership before any upsert can move a relationship from channel A
 	// to channel B, then lock plans -> profiles -> channels in the shared order.
-	preScope, err := collectImportedAccessScopeQ2(tx, dump)
+	// If the scope expands while locking, the attempt is rolled back and retried
+	// from scratch rather than locking new plans after already-held channels.
+	scope, err := lockImportedAccessPlanScopeStableQ3(tx, dump)
 	if err != nil {
 		return err
 	}
-	if err := lockImportedAccessScopeQ2(tx, preScope); err != nil {
-		return err
-	}
-	lockedScope, err := collectImportedAccessScopeQ2(tx, dump)
-	if err != nil {
-		return err
-	}
-	// Lock any channel discovered under the plan/profile locks before mutating.
-	if err := lockImportedAccessScopeQ2(tx, lockedScope); err != nil {
-		return err
-	}
-	oldOwnershipChannels := lockedScope.channelList()
+	oldOwnershipChannels := scope.channelList()
 	if err := upsertImportedAccessRows(tx, res, &model.AccessRouteProfile{}, "access_route_profiles",
 		dump.AccessRouteProfiles, nil, nil); err != nil {
 		return err
@@ -109,6 +100,9 @@ func importAccessPlanTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImport
 	}
 	if err := upsertImportedAccessRows(tx, res, &model.AccessPlan{}, "access_plans",
 		dump.AccessPlans, normalizeImportedPlanPrompt, disabledAccessPlanIDs); err != nil {
+		return err
+	}
+	if err := validateImportedAccessPlanParentsQ3(tx, dump); err != nil {
 		return err
 	}
 	if err := upsertImportedAccessRows(tx, res, &model.AccessRouteTarget{}, "access_route_targets",
@@ -143,17 +137,36 @@ func bumpImportedAccessPlanChannelRevisions(tx *gorm.DB, dump *model.DBDump, pre
 }
 
 func bumpImportedAccessPlanChannelRevisionsQ2(tx *gorm.DB, dump *model.DBDump, preExistingChannels map[int]struct{}, oldOwnershipChannels []int) error {
-	if len(preExistingChannels) == 0 || !tx.Migrator().HasTable(&model.Channel{}) {
+	if !tx.Migrator().HasTable(&model.Channel{}) {
 		return nil
+	}
+	// Channels newly created by this import keep their fresh local 1/1 version.
+	// Every other touched channel pre-existed locally (including ownership rows
+	// discovered only after the locks were acquired) and must advance revision.
+	newlyImported := make(map[int]struct{})
+	for _, row := range dump.Channels {
+		if row.ID > 0 {
+			if _, existed := preExistingChannels[row.ID]; !existed {
+				newlyImported[row.ID] = struct{}{}
+			}
+		}
+	}
+	for _, row := range dump.ChannelKeys {
+		if row.ChannelID > 0 {
+			if _, existed := preExistingChannels[row.ChannelID]; !existed {
+				newlyImported[row.ChannelID] = struct{}{}
+			}
+		}
 	}
 	affected := make(map[int]struct{})
 	add := func(id int) {
 		if id <= 0 {
 			return
 		}
-		if _, ok := preExistingChannels[id]; ok {
-			affected[id] = struct{}{}
+		if _, isNew := newlyImported[id]; isNew {
+			return
 		}
+		affected[id] = struct{}{}
 	}
 	for _, id := range oldOwnershipChannels {
 		add(id)

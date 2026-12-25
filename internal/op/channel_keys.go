@@ -155,6 +155,15 @@ func currentChannelKeyForFlush(id int) (model.ChannelKey, bool) {
 	return model.ChannelKey{}, false
 }
 
+// channelKeyForFlushSnapshot reads the channel/key index under the same lock that
+// publishes both snapshots, so a flush can never observe the transient empty key
+// index between Del/Set or between two ReplaceAll publications.
+func channelKeyForFlushSnapshot(id int) (model.ChannelKey, bool) {
+	channelCachePublishMu.Lock()
+	defer channelCachePublishMu.Unlock()
+	return currentChannelKeyForFlush(id)
+}
+
 func markChannelKeyDirty(id int) {
 	if id <= 0 {
 		return
@@ -162,7 +171,11 @@ func markChannelKeyDirty(id int) {
 	channelKeyCacheNeedUpdateLock.Lock()
 	channelKeyMutationSeq++
 	channelKeyCacheNeedUpdate[id] = channelKeyMutationSeq
-	channelKeyLastMutation[id] = channelKeyMutationSeq
+	if len(channelKeyActiveRefreshStarts) > 0 {
+		channelKeyLastMutation[id] = channelKeyMutationSeq
+	} else {
+		clear(channelKeyLastMutation)
+	}
 	channelKeyCacheNeedUpdateLock.Unlock()
 }
 
@@ -199,6 +212,8 @@ func snapshotChannelKeyDirty() map[int]struct{} {
 // the currently dirty keys before a cache refresh starts its SELECT. Anything
 // dirty now, or mutated after this point, must be merged into the refreshed
 // snapshot even if a concurrent flush clears the dirty marker before publish.
+var channelKeyActiveRefreshStarts = make(map[uint64]int)
+
 func captureChannelKeyRefreshBaseline() (uint64, map[int]struct{}) {
 	channelKeyCacheNeedUpdateLock.Lock()
 	defer channelKeyCacheNeedUpdateLock.Unlock()
@@ -206,7 +221,34 @@ func captureChannelKeyRefreshBaseline() (uint64, map[int]struct{}) {
 	for id := range channelKeyCacheNeedUpdate {
 		dirty[id] = struct{}{}
 	}
+	channelKeyActiveRefreshStarts[channelKeyMutationSeq]++
 	return channelKeyMutationSeq, dirty
+}
+
+// releaseChannelKeyRefreshBaseline drops the in-flight refresh marker and prunes
+// historical mutation entries that no active refresh can still need.
+func releaseChannelKeyRefreshBaseline(startSeq uint64) {
+	channelKeyCacheNeedUpdateLock.Lock()
+	defer channelKeyCacheNeedUpdateLock.Unlock()
+	if count := channelKeyActiveRefreshStarts[startSeq]; count > 1 {
+		channelKeyActiveRefreshStarts[startSeq] = count - 1
+	} else {
+		delete(channelKeyActiveRefreshStarts, startSeq)
+	}
+	minStart := channelKeyMutationSeq
+	if len(channelKeyActiveRefreshStarts) > 0 {
+		minStart = ^uint64(0)
+		for seq := range channelKeyActiveRefreshStarts {
+			if seq < minStart {
+				minStart = seq
+			}
+		}
+	}
+	for id, seq := range channelKeyLastMutation {
+		if seq <= minStart {
+			delete(channelKeyLastMutation, id)
+		}
+	}
 }
 
 func snapshotChannelKeyMergeSet(startSeq uint64, startDirty map[int]struct{}) map[int]struct{} {
@@ -264,11 +306,17 @@ func ChannelKeySaveDB(ctx context.Context) error {
 	// pre-flush DB row.
 	for _, id := range keyIDs {
 		version := versions[id]
+		k, ok := channelKeyForFlushSnapshot(id)
+		if !ok {
+			// The key is no longer present in the published cache: its identity was
+			// retired (deleted or rotated). Clearing the marker is safe only now.
+			clearChannelKeyDirtyIfUnchanged(id, version)
+			continue
+		}
 		err := db.WriteTx(ctx, func(tx *gorm.DB) error {
-			k, ok := currentChannelKeyForFlush(id)
-			if !ok {
-				return nil
-			}
+			// Identity-scoped update: a row rotated/deleted concurrently matches 0 rows
+			// and stays untouched (confirmed retired), while a real DB failure returns
+			// an error and keeps the dirty marker for retry.
 			return tx.Model(&model.ChannelKey{}).Where("id = ? AND channel_id = ? AND channel_key = ? AND credential_generation = ?", id, k.ChannelID, k.ChannelKey, k.CredentialGeneration).
 				UpdateColumns(map[string]any{
 					"status_code": k.StatusCode, "last_use_time_stamp": k.LastUseTimeStamp,

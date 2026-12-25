@@ -266,21 +266,21 @@ func (ra *relayAttempt) attempt() attemptResult {
 		// 真实转发链路、花的是渠道真实名额，「层层约束」口径下与正常请求同一计数点。
 		costDelta := ra.metrics.Stats.InputCost + ra.metrics.Stats.OutputCost
 		op.ChannelKeyRecordUse(ra.usedKey, statusCode, usedAt, costDelta)
-		// TPM 第一档：观测到的输出 tokens 进滑动窗口（feat/rpm-tpm）。
-		balancer.RecordChannelTPMOutput(ra.channel.ID, ra.metrics.Stats.OutputToken)
-
-		balancer.RecordRuntimeSuccess(ra.channel.ID, ra.usedKey.ID, runtimeModel, balancer.AttemptRuntimeMetrics{
+		// 熔断/健康成功必须与观察到的 Key 代际在同一提交边界内：旧代迟到的 2xx
+		// 不能清掉新代刚建立的合法保护，也不能覆盖新代的粘性记录。
+		successApplied := balancer.RecordObservedSuccess(ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), balancer.AttemptRuntimeMetrics{
 			Duration:     span.Duration(),
 			FirstToken:   firstTokenDurationSince(ra.metrics.FirstTokenTime, span.StartedAt()),
 			OutputTokens: ra.metrics.Stats.OutputToken,
 			Stream:       internalRequestPrefersStream(ra.internalRequest),
-		})
-
-		// 熔断器：记录成功
-		balancer.RecordProtectedSuccess(ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.apiKeyID, ra.clientSessionKey)
-		// 会话保持：更新粘性记录（仅当该请求参与 sticky；轮询模式纯优化型会话不写，保证轮转）
-		if ra.stickyEnabled {
-			balancer.SetStickyWithSessionKeyGeneration(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey), ra.channel.ID, ra.usedKey.ID, channelKeyCredentialGeneration(ra.channel, ra.usedKey))
+		}, ra.apiKeyID, ra.clientSessionKey, ra.usedKey)
+		if successApplied {
+			// TPM 第一档：观测到的输出 tokens 进滑动窗口（feat/rpm-tpm）。
+			balancer.RecordChannelTPMOutput(ra.channel.ID, ra.metrics.Stats.OutputToken)
+			// 会话保持：更新粘性记录（仅当该请求参与 sticky；轮询模式纯优化型会话不写，保证轮转）
+			if ra.stickyEnabled {
+				balancer.SetStickyWithSessionKeyGeneration(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey), ra.channel.ID, ra.usedKey.ID, channelKeyCredentialGeneration(ra.channel, ra.usedKey))
+			}
 		}
 
 		ra.metrics.ParamOverride = paramOverrideValue(ra.channel.ParamOverride)
@@ -324,7 +324,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// provider-specific 400) to record_failure; the unified judge owns that override.
 	breakerCounted := !localNoDispatch && decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
 	if breakerCounted && ra.channel.ResolveCircuitMode() != dbmodel.CircuitModeDirect {
-		recordProtection(ra.channel, ra.usedKey.ID, ra.apiKeyID, ra.clientSessionKey, runtimeModel,
+		recordObservedProtection(ra.channel, ra.usedKey.ID, ra.apiKeyID, ra.clientSessionKey, runtimeModel,
 			ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), recordStatusCode, fwdErr, span.Duration(), ra.usedKey)
 		if keyCurrent && ra.iter != nil && ra.iter.IsStickyChannel(ra.channel.ID) {
 			balancer.ClearStickyWithSessionKey(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey))

@@ -624,14 +624,13 @@ func runRaceContenders(
 			// 纯观测: 赢家自己那条 attempt 的输出完整性标记; 输家的标记不可能写到这里。
 			span.SetOutputIncompleteReason(winnerRA.outputIncompleteReason)
 			endRaceAttempt(parentReq.iter, span, dbmodel.AttemptSuccess, winner.statusCode, "", winnerDuration)
-			balancer.RecordRuntimeSuccess(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, balancer.AttemptRuntimeMetrics{
+			successApplied := balancer.RecordObservedSuccess(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey, balancer.AttemptRuntimeMetrics{
 				Duration:     winnerDuration,
 				FirstToken:   firstTokenDurationSince(winnerRA.metrics.FirstTokenTime, winner.startTime),
 				OutputTokens: winnerRA.metrics.Stats.OutputToken,
 				Stream:       internalRequestPrefersStream(winnerRA.internalRequest),
-			})
-			balancer.RecordProtectedSuccess(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey, parentReq.apiKeyID, parentReq.clientSessionKey)
-			if winnerRA.stickyEnabled {
+			}, parentReq.apiKeyID, parentReq.clientSessionKey, winnerRA.usedKey)
+			if successApplied && winnerRA.stickyEnabled {
 				balancer.SetStickyWithSessionKeyGeneration(winnerRA.apiKeyID, winnerRA.requestModel, winnerRA.iter.StickySessionKey(winnerRA.clientSessionKey), winner.channel.ID, winnerRA.usedKey.ID, channelKeyCredentialGeneration(winner.channel, winnerRA.usedKey))
 			}
 			winnerRA.metrics.ParamOverride = paramOverrideValue(winner.channel.ParamOverride)
@@ -658,7 +657,7 @@ func runRaceContenders(
 
 		breakerCounted := !localNoDispatch && shouldRecordBreakerFailure(recStatus, handleErr)
 		if breakerCounted {
-			recordProtection(winner.channel, winnerRA.usedKey.ID, parentReq.apiKeyID, parentReq.clientSessionKey, winner.runtimeModel, endpoint, winner.capabilityKey, recStatus, handleErr, winnerDuration, winnerRA.usedKey)
+			recordObservedProtection(winner.channel, winnerRA.usedKey.ID, parentReq.apiKeyID, parentReq.clientSessionKey, winner.runtimeModel, endpoint, winner.capabilityKey, recStatus, handleErr, winnerDuration, winnerRA.usedKey)
 		}
 		if breakerCounted && !winner.channel.DisableCircuitBreaker {
 			applyCircuitErrorRulesForObservedKey(winner.channel.ID, winnerRA.usedKey, winner.runtimeModel, recStatus, handleErr, endpoint, winner.capabilityKey)

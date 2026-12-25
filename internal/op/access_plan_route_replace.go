@@ -64,6 +64,7 @@ func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteT
 		if preErr != nil {
 			return preErr
 		}
+		oldProfileTargetChs := preTargetChs
 		for id := range preMembers {
 			preLockIDs = append(preLockIDs, id)
 		}
@@ -213,16 +214,15 @@ func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteT
 		if err != nil {
 			return err
 		}
-		existingTargetChs, err := accessPlanProfileTargetChannelIDsTx(tx, plan.RouteProfileID)
-		if err != nil {
-			return err
-		}
 		memberChannels := make([]int, 0, len(existingMembers)+len(targets))
 		for channelID := range existingMembers {
 			memberChannels = append(memberChannels, channelID)
 			affectedChannels = append(affectedChannels, channelID)
 		}
-		for channelID := range existingTargetChs {
+		// Old profile targets were deleted above (shared profile full replace):
+		// they must stay in the revision bump set even though they no longer exist
+		// in the post-mutation target query.
+		for channelID := range oldProfileTargetChs {
 			affectedChannels = append(affectedChannels, channelID)
 		}
 		for _, key := range order {

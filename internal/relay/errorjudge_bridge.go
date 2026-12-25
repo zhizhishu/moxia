@@ -212,7 +212,7 @@ func applyErrorDecisionEffects(decision errorjudge.Decision, channelID, keyID in
 	// runtime telemetry paths. Only operator rules create holds here; otherwise a
 	// built-in 429 would double-cool the key and, because hold keys are channel-ID
 	// scoped process memory, poison later unrelated traffic in tests and runtime.
-	if customRule && decision.Cooldown > 0 && !noHold && keyObservedCurrent {
+	if customRule && decision.Cooldown > 0 && !noHold && key.ID != 0 {
 		scope := ""
 		switch {
 		case decision.KeyEffect == errorjudge.EffectCooldownKey:
@@ -223,10 +223,7 @@ func applyErrorDecisionEffects(decision errorjudge.Decision, channelID, keyID in
 			scope = model.CircuitRuleScopeChannel
 		}
 		if scope != "" {
-			balancer.ApplyHoldScoped(channelID, keyID, modelName, scope, decision.Cooldown, decision.RuleID, endpoint, capability)
-			if !op.ChannelKeyObservationCurrent(key) {
-				rollbackObservedHold(channelID, keyID, modelName, scope)
-			}
+			balancer.ApplyHoldScopedObserved(channelID, key, keyID, modelName, scope, decision.Cooldown, decision.RuleID, endpoint, capability)
 		}
 	}
 	if decision.KeyEffect == errorjudge.EffectDisableKey {

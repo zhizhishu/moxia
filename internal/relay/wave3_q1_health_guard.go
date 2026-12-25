@@ -21,41 +21,42 @@ func observedChannelKeyCurrent(key dbmodel.ChannelKey) bool {
 
 // recordObservedFailureHealth applies the bypass-path health side effects
 // (runtime cooldown, breaker failure, operator error rules) only while the
-// observed key generation is still current.
+// observed key generation is still current. The check and every write happen in
+// one balancer commit boundary; no post-check broad reset is used as undo.
 func recordObservedFailureHealth(channelID int, key dbmodel.ChannelKey, modelName string, statusCode int, duration time.Duration, err error) {
-	if channelID <= 0 || !observedChannelKeyCurrent(key) {
+	if channelID <= 0 {
 		return
 	}
 	retryAfter, _ := retryAfterFromError(err)
-	balancer.RecordRuntimeFailure(channelID, key.ID, modelName, statusCode, duration, retryAfter)
-	balancer.RecordFailureWithStatus(channelID, key.ID, modelName, statusCode)
-	applyCircuitErrorRules(channelID, key.ID, modelName, statusCode, err)
-	if !observedChannelKeyCurrent(key) {
-		balancer.ResetScoped(channelID, key.ID, modelName)
-	}
+	balancer.RecordObservedFailureHealth(channelID, key, modelName, statusCode, duration, retryAfter, circuitRuleEvidence(err))
 }
 
 func applyCircuitErrorRulesForObservedKey(channelID int, key dbmodel.ChannelKey, modelName string, statusCode int, err error, endpoint, capability string) {
-	if channelID <= 0 || !observedChannelKeyCurrent(key) {
+	if channelID <= 0 {
 		return
 	}
-	applyCircuitErrorRulesScoped(channelID, key.ID, modelName, statusCode, err, endpoint, capability)
-	if !observedChannelKeyCurrent(key) {
-		balancer.ResetScoped(channelID, key.ID, modelName)
-	}
+	balancer.ApplyCircuitErrorRulesObserved(channelID, key, modelName, statusCode, circuitRuleEvidence(err), endpoint, capability)
 }
 
-// rollbackObservedHold removes a hold that landed after its observed key
-// generation was retired (the rotation hook may have already run).
-func rollbackObservedHold(channelID, keyID int, modelName, scope string) {
-	switch scope {
-	case dbmodel.CircuitRuleScopeModel:
-		balancer.ResetScoped(channelID, keyID, modelName)
-	case dbmodel.CircuitRuleScopeKey:
-		balancer.ResetScoped(channelID, keyID, "")
-	case dbmodel.CircuitRuleScopeChannel:
-		balancer.ResetScoped(channelID, 0, "")
+// recordObservedProtection is the generation-fenced protection write used by
+// sequential and race-winner paths. It mirrors recordProtection's policy but
+// delegates the key-generation check and side effects to one commit boundary.
+func recordObservedProtection(ch *dbmodel.Channel, keyID, apiKeyID int, session, name, endpoint, capability string, status int, err error, duration time.Duration, observedKey dbmodel.ChannelKey) {
+	if ch == nil {
+		return
 	}
+	mode := ch.ResolveCircuitMode()
+	if mode == dbmodel.CircuitModeDirect {
+		return
+	}
+	retryAfter, _ := retryAfterFromError(err)
+	outage := classifyProtection(status, err, retryAfter) == protectionOutage
+	target := balancer.CircuitProbeTarget{ChannelID: ch.ID, KeyID: keyID, Model: name, Endpoint: endpoint, Capability: capability}
+	if mode == dbmodel.CircuitModeGentle && gentleBusyWithoutProviderStop(status, err) {
+		balancer.RecordGentleBusyFailureObserved(target, apiKeyID, session, duration, ch.MaxRestSeconds, observedKey)
+		return
+	}
+	balancer.RecordProtectedFailureObserved(target, apiKeyID, session, status, retryAfter, duration, mode == dbmodel.CircuitModeGentle, outage, ch.MaxRestSeconds, observedKey)
 }
 
 // upstreamCompletionEligibleForCommit separates a real upstream terminal from a

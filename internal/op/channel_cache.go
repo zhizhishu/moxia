@@ -135,17 +135,30 @@ func publishChannelSnapshotLockedWithDirty(channel model.Channel, dirty map[int]
 	}
 	if exists {
 		channel = mergeChannelUnpersistedKeyRuntime(channel, old, dirty)
+	}
+	unlock := LockChannelCredentialCommit()
+	defer unlock()
+	channelCache.Set(channel.ID, channel)
+	callChannelCachePublishStageHook("key_index_cleared")
+	keepKeyIDs := make(map[int]struct{}, len(channel.Keys))
+	for _, k := range channel.Keys {
+		if k.ID != 0 {
+			keepKeyIDs[k.ID] = struct{}{}
+			channelKeyCache.Set(k.ID, k)
+		}
+	}
+	if exists {
+		// Publish new/rotated key rows first, then remove retired IDs: readers
+		// outside the publish lock never observe a persisted key ID missing.
 		for _, k := range old.Keys {
-			if k.ID != 0 {
+			if k.ID == 0 {
+				continue
+			}
+			if _, keep := keepKeyIDs[k.ID]; !keep {
 				channelKeyCache.Del(k.ID)
 			}
 		}
-	}
-	channelCache.Set(channel.ID, channel)
-	for _, k := range channel.Keys {
-		if k.ID != 0 {
-			channelKeyCache.Set(k.ID, k)
-		}
+		notifyChannelCredentialTransition(old, channel)
 	}
 	return true
 }
@@ -153,6 +166,7 @@ func publishChannelSnapshotLockedWithDirty(channel model.Channel, dirty map[int]
 func channelRefreshCache(ctx context.Context) error {
 	startSeq := captureChannelDeleteSeq()
 	startKeySeq, startDirtyKeys := captureChannelKeyRefreshBaseline()
+	defer releaseChannelKeyRefreshBaseline(startKeySeq)
 	channels := []model.Channel{}
 	if err := db.GetDB().WithContext(ctx).
 		Preload("Keys").
@@ -240,8 +254,7 @@ func channelRefreshCache(ctx context.Context) error {
 			}
 		}
 	}
-	channelCache.ReplaceAll(merged)
-	channelKeyCache.ReplaceAll(keySnapshot)
+	publishChannelSetLocked(merged, keySnapshot, current)
 	// Keep only still-dirty same-identity keys; entries added/cleared by a
 	// concurrent flush are already reflected in the live cache and DB.
 	channelKeyCacheNeedUpdateLock.Lock()
@@ -265,6 +278,7 @@ func channelRefreshCache(ctx context.Context) error {
 func channelRefreshCacheByID(id int, ctx context.Context) error {
 	startTombstone := captureChannelDeleteTombstone(id)
 	startKeySeq, startDirtyKeys := captureChannelKeyRefreshBaseline()
+	defer releaseChannelKeyRefreshBaseline(startKeySeq)
 	var channel model.Channel
 	if err := db.GetDB().WithContext(ctx).
 		Preload("Keys").
