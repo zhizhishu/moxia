@@ -501,13 +501,13 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				}
 				return fmt.Errorf("failed to read stream event: %w", r.err)
 			}
-			resetDataTimeout()
-			// Classify the event once: the terminal / tool-call-done / completed /
-			// [DONE] / keepalive checks below all used to JSON-decode this same
-			// payload again just to read its "type", so every event was parsed three
-			// to four times. transformStreamChunk still does the one full decode that
-			// actually builds the forwarded chunk.
+			// Classify once; after a native terminal only [DONE] is accepted (late
+			// business events are ignored without resetting timers or progress).
 			eventClass := classifyStreamEvent(r.data)
+			if nativeState != nil && nativeState.terminalSeen && !eventClass.isDone {
+				continue
+			}
+			resetDataTimeout()
 			eventType := eventClass.eventType
 			if eventType == "response.completed" {
 				upstreamResponsesCompletedSeen = true
