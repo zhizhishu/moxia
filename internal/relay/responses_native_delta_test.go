@@ -29,11 +29,19 @@ func TestNativeResponsesSSEForwardsIdenticalConsecutiveDeltas(t *testing.T) {
 	body := runNativeResponsesSSE(t, ctx, "dup-model", "dup-model", nil, upstreamBody)
 	events := parseNativeSSE(t, body)
 	var deltas []string
+	doneCount := 0
 	for _, ev := range events {
+		if strings.TrimSpace(ev.data) == "[DONE]" {
+			doneCount++
+			continue
+		}
 		payload := decodeNativeEvent(t, ev.data)
 		if payload["type"] == "response.output_text.delta" {
 			deltas = append(deltas, payload["delta"].(string))
 		}
+	}
+	if doneCount != 1 {
+		t.Fatalf("protected fallback must close with one [DONE] sentinel, got %d body=%s", doneCount, body)
 	}
 	if len(deltas) != 3 || strings.Join(deltas, "") != "samesamesame" {
 		t.Fatalf("identical deltas lost or duplicated: %v body=%s", deltas, body)

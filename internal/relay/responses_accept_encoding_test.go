@@ -184,8 +184,10 @@ func TestResponsesCompressedSSEDecodesEventsUsageAndHeaders(t *testing.T) {
 			events := parseNativeSSE(t, body)
 			var deltas []string
 			completed := 0
+			doneCount := 0
 			for _, ev := range events {
 				if strings.TrimSpace(ev.data) == "[DONE]" {
+					doneCount++
 					continue
 				}
 				payload := decodeNativeEvent(t, ev.data)
@@ -199,6 +201,9 @@ func TestResponsesCompressedSSEDecodesEventsUsageAndHeaders(t *testing.T) {
 						t.Fatalf("completed usage lost: %#v", usage)
 					}
 				}
+			}
+			if doneCount != 1 {
+				t.Fatalf("upstream [DONE] sentinel must pass through once, got %d body=%s", doneCount, body)
 			}
 			if strings.Join(deltas, "") != "Hello" {
 				t.Fatalf("decoded deltas = %v, want Hello; body=%s", deltas, body)

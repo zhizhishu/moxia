@@ -283,7 +283,12 @@ func TestNativeResponsesSSEFallbackFromDisallowedEventContinuesProtectedStream(t
 		var deltas []string
 		completed := 0
 		webSearch := 0
+		doneCount := 0
 		for _, ev := range events {
+			if strings.TrimSpace(ev.data) == "[DONE]" {
+				doneCount++
+				continue
+			}
 			payload := decodeNativeEvent(t, ev.data)
 			switch payload["type"] {
 			case "response.output_text.delta":
@@ -297,6 +302,9 @@ func TestNativeResponsesSSEFallbackFromDisallowedEventContinuesProtectedStream(t
 			case "response.web_search_call.in_progress":
 				webSearch++
 			}
+		}
+		if doneCount != 1 {
+			t.Fatalf("protected fallback must close with one [DONE] sentinel, got %d body=%s", doneCount, body)
 		}
 		if strings.Join(deltas, "") != "AB" {
 			t.Fatalf("fallback after disallowed event lost content: deltas=%v body=%s", deltas, body)
@@ -327,8 +335,28 @@ func TestNativeResponsesSSEFallbackFromDisallowedEventContinuesProtectedStream(t
 		if strings.Count(body, `"type":"response.failed"`) != 1 || !strings.Contains(body, "upstream_error") {
 			t.Fatalf("expected one unified failure frame: %s", body)
 		}
-		if strings.Contains(body, `"type":"response.completed"`) || strings.Count(body, "partial") != 1 {
-			t.Fatalf("fallback lost partial content or faked completion: %s", body)
+		events := parseNativeSSE(t, body)
+		var deltas []string
+		completed := 0
+		doneCount := 0
+		for _, ev := range events {
+			if strings.TrimSpace(ev.data) == "[DONE]" {
+				doneCount++
+				continue
+			}
+			payload := decodeNativeEvent(t, ev.data)
+			switch payload["type"] {
+			case "response.output_text.delta":
+				deltas = append(deltas, payload["delta"].(string))
+			case "response.completed":
+				completed++
+			}
+		}
+		if len(deltas) != 1 || strings.Join(deltas, "") != "partial" || completed != 0 {
+			t.Fatalf("fallback lost partial content or faked completion: deltas=%v completed=%d body=%s", deltas, completed, body)
+		}
+		if doneCount != 1 {
+			t.Fatalf("protected failure frame must close with one [DONE] sentinel, got %d body=%s", doneCount, body)
 		}
 	})
 }
@@ -352,12 +380,20 @@ func TestNativeResponsesSSEFallbackAfterDeltaKeepsLaterDeltas(t *testing.T) {
 	body := runNativeResponsesSSE(t, ctx, "native-fb", "native-fb", nil, upstreamBody)
 	events := parseNativeSSE(t, body)
 	var deltas []string
+	doneCount := 0
 	for _, ev := range events {
+		if strings.TrimSpace(ev.data) == "[DONE]" {
+			doneCount++
+			continue
+		}
 		payload := decodeNativeEvent(t, ev.data)
 		if payload["type"] == "response.output_text.delta" {
 			delta, _ := payload["delta"].(string)
 			deltas = append(deltas, delta)
 		}
+	}
+	if doneCount != 1 {
+		t.Fatalf("protected fallback must close with one [DONE] sentinel, got %d body=%s", doneCount, body)
 	}
 	if strings.Join(deltas, "") != "AB" {
 		t.Fatalf("fallback after native delta lost tokens: deltas=%v body=%s", deltas, body)
