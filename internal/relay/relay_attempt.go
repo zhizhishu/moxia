@@ -318,6 +318,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	}
 	span.SetOutputIncompleteReason(ra.outputIncompleteReason)
 	ra.endAttemptSpan(span, dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr, attemptAuditSecrets(ra.channel, ra.usedKey.ChannelKey)...))
+	ra.rememberArchiveAttemptIfDispatched(dispatched || (ra.metrics != nil && ra.metrics.attemptDispatchUnobserved))
 
 	// Built-in channel-health counting keeps the existing status whitelist. Operator
 	// rules may explicitly upgrade a normally non-channel failure (for example a

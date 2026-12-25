@@ -654,6 +654,7 @@ func runRaceContenders(
 		}
 		span.SetOutputIncompleteReason(winnerRA.outputIncompleteReason)
 		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(handleErr, attemptAuditSecrets(winner.channel, winner.key.ChannelKey)...), winnerDuration)
+		parentReq.metrics.rememberLastArchiveAttempt(parentReq.iter.Attempts())
 
 		breakerCounted := !localNoDispatch && shouldRecordBreakerFailure(recStatus, handleErr)
 		if breakerCounted {
@@ -686,7 +687,9 @@ func runRaceContenders(
 	// 2xx 输家补计渠道 RPM 后再做失败记账；赢家不在此处重复计（见
 	// recordLoserRPMSuccess 注释）。
 	recordLoserRPMSuccess(loserResults)
+	attemptStart := len(parentReq.iter.Attempts())
 	lastErr = recordLoserResults(parentReq, endpoint, loserResults, &bestFailStatus)
+	parentReq.metrics.rememberDispatchedLoserArchiveAttempts(parentReq.iter.Attempts(), attemptStart, loserResults)
 
 	// 整波都被渠道级硬限流闸门拒了（每个 contender 一个字节都没发出去）：
 	// 把「没发」如实传回上层，让它记 skipped 而不是当失败——否则一个正常排队中的

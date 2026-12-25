@@ -23,6 +23,7 @@ import (
 
 func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 	options = normalizeRawProtocolOptions(options)
+	archivePolicyAtEntry := snapshotArchivePolicyAtEntry()
 	ctx := c.Request.Context()
 
 	apiKeyID := c.GetInt("api_key_id")
@@ -130,6 +131,7 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 	}
 
 	metrics := newRawProtocolRelayMetrics(apiKeyID, userID, c.GetString("request_ip"), requestModel, options.Name, c.Request.URL.Path)
+	metrics.beginArchiveCaptureWithPolicy(archivePolicyAtEntry)
 	c.Set(requestLogIDContextKey, metrics.LogID)
 	metrics.quota, err = admitRelayUserQuota(c, requestModel)
 	if err != nil {
@@ -319,14 +321,13 @@ runIterator:
 				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, costDelta)
 
 				span.End(model.AttemptSuccess, statusCode, "")
-				balancer.RecordRuntimeSuccess(channel.ID, usedKey.ID, item.ModelName, balancer.AttemptRuntimeMetrics{
+				successApplied := balancer.RecordObservedSuccess(channel.ID, usedKey.ID, item.ModelName, "", "", balancer.AttemptRuntimeMetrics{
 					Duration:     span.Duration(),
 					FirstToken:   firstTokenDurationSince(metrics.FirstToken, span.StartedAt()),
 					OutputTokens: metrics.Stats.OutputToken,
 					Stream:       stream,
-				})
-				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
-				if stickyEnabled {
+				}, apiKeyID, clientSessionKey, usedKey)
+				if successApplied && stickyEnabled {
 					balancer.SetStickyWithSessionKeyGeneration(apiKeyID, requestModel, iter.StickySessionKey(clientSessionKey), channel.ID, usedKey.ID, channelKeyCredentialGeneration(channel, usedKey))
 				}
 

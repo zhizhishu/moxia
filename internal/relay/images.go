@@ -24,6 +24,7 @@ import (
 // ImagesHandler 是 OpenAI Images API 的统一 relay 入口。
 // endpoint 形如：/images/generations、/images/edits、/images/variations（不含 /v1 前缀）。
 func ImagesHandler(endpoint string, c *gin.Context) {
+	archivePolicyAtEntry := snapshotArchivePolicyAtEntry()
 	ctx := c.Request.Context()
 
 	apiKeyID := c.GetInt("api_key_id")
@@ -127,6 +128,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 
 	// 初始化 Metrics（Images 独立，避免 b64_json 内存膨胀）
 	metrics := newImagesRelayMetrics(apiKeyID, userID, c.GetString("request_ip"), requestModel, imageEndpointName(endpoint), c.Request.URL.Path)
+	metrics.beginArchiveCaptureWithPolicy(archivePolicyAtEntry)
 	metrics.RequestSource = requestsource.FromContext(ctx)
 	metrics.quota, err = admitRelayUserQuota(c, requestModel)
 	if err != nil {
@@ -333,17 +335,15 @@ runIterator:
 				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, costDelta)
 
 				span.End(model.AttemptSuccess, statusCode, "")
-				balancer.RecordRuntimeSuccess(channel.ID, usedKey.ID, item.ModelName, balancer.AttemptRuntimeMetrics{
+				successApplied := balancer.RecordObservedSuccess(channel.ID, usedKey.ID, item.ModelName, "", "", balancer.AttemptRuntimeMetrics{
 					Duration:     span.Duration(),
 					FirstToken:   firstTokenDurationSince(metrics.FirstToken, span.StartedAt()),
 					OutputTokens: metrics.Stats.OutputToken,
 					Stream:       stream,
-				})
+				}, apiKeyID, clientSessionKey, usedKey)
 
-				// 熔断器：记录成功
-				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
-				// 会话保持：更新粘性记录
-				if stickyEnabled {
+				// 熔断器/健康成功与粘性写入都只在观察到的凭据世代仍是当前世代时生效
+				if successApplied && stickyEnabled {
 					balancer.SetStickyWithSessionKeyGeneration(apiKeyID, requestModel, iter.StickySessionKey(clientSessionKey), channel.ID, usedKey.ID, channelKeyCredentialGeneration(channel, usedKey))
 				}
 

@@ -119,6 +119,9 @@ func (ra *relayAttempt) settleCommittedFailure(committed bool, err error, localN
 	if !committed {
 		return
 	}
+	// Align the race-winner committed-failure path with the serial R2 path:
+	// capture metrics/billing only, never publish a half transcript or session.
+	ra.finishCommittedFailureMetricsOnly(err)
 	writeCommittedStreamFailure(ra, err)
 	ra.collectResponse()
 	failureCost := 0.0
