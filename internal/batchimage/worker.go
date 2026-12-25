@@ -699,6 +699,10 @@ func channelContextOf(channel *model.Channel, channelKey *model.ChannelKey) Chan
 	out := ChannelContext{ChannelID: channel.ID}
 	if channelKey != nil {
 		out.ChannelKeyID = channelKey.ID
+		out.CredentialGeneration = channelKey.CredentialGeneration
+		if out.CredentialGeneration == 0 && channel != nil {
+			out.CredentialGeneration = channel.CredentialGeneration
+		}
 		// ChannelKey 在本仓里就是一个字符串密钥。对 gemini_api 它是 API key，
 		// 对 Vertex 它是服务账号 JSON 原文——这个差别由渠道配置的 provider 决定，
 		// 不由密钥栏的形状决定（密钥栏只有一列）。

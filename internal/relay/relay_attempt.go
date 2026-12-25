@@ -260,7 +260,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 		balancer.RecordProtectedSuccess(ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.apiKeyID, ra.clientSessionKey)
 		// 会话保持：更新粘性记录（仅当该请求参与 sticky；轮询模式纯优化型会话不写，保证轮转）
 		if ra.stickyEnabled {
-			balancer.SetStickyWithSessionKey(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey), ra.channel.ID, ra.usedKey.ID)
+			balancer.SetStickyWithSessionKeyGeneration(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey), ra.channel.ID, ra.usedKey.ID, channelKeyCredentialGeneration(ra.channel, ra.usedKey))
 		}
 
 		ra.metrics.ParamOverride = paramOverrideValue(ra.channel.ParamOverride)

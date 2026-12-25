@@ -83,19 +83,22 @@ func ChannelKeyHardDisable(key model.ChannelKey, reason string, at int64) error 
 	defer cancel()
 	return db.WriteExec(ctx, func(conn *gorm.DB) error {
 		return conn.Model(&model.ChannelKey{}).
-			Where("id = ? AND channel_id = ? AND channel_key = ? AND enabled = ?", key.ID, key.ChannelID, key.ChannelKey, true).
+			Where("id = ? AND channel_id = ? AND channel_key = ? AND credential_generation = ? AND enabled = ?", key.ID, key.ChannelID, key.ChannelKey, key.CredentialGeneration, true).
 			UpdateColumn("enabled", false).Error
 	})
 }
 
 func sameChannelKeyIdentity(a, b model.ChannelKey) bool {
-	return a.ID == b.ID && a.ChannelID == b.ChannelID && a.ChannelKey == b.ChannelKey
+	return a.ID == b.ID && a.ChannelID == b.ChannelID && a.ChannelKey == b.ChannelKey &&
+		a.CredentialGeneration == b.CredentialGeneration
 }
 
 // Complete against a currently published member, never a request's obsolete
 // copy. Serialize both caches under the channel shard and never insert a key.
 func updateLiveChannelKey(key model.ChannelKey, change func(*model.ChannelKey)) bool {
 	changed := false
+	channelCachePublishMu.Lock()
+	defer channelCachePublishMu.Unlock()
 	channelCache.Update(key.ChannelID, func(ch model.Channel, exists bool) (model.Channel, bool) {
 		if !exists {
 			return ch, false
@@ -179,7 +182,7 @@ func ChannelKeySaveDB(ctx context.Context) error {
 			if !ok {
 				return nil
 			}
-			return tx.Model(&model.ChannelKey{}).Where("id = ? AND channel_id = ? AND channel_key = ?", id, k.ChannelID, k.ChannelKey).
+			return tx.Model(&model.ChannelKey{}).Where("id = ? AND channel_id = ? AND channel_key = ? AND credential_generation = ?", id, k.ChannelID, k.ChannelKey, k.CredentialGeneration).
 				UpdateColumns(map[string]any{
 					"status_code": k.StatusCode, "last_use_time_stamp": k.LastUseTimeStamp,
 					"total_cost": k.TotalCost, "disabled_reason": k.DisabledReason,

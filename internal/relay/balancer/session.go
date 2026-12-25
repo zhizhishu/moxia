@@ -8,9 +8,10 @@ import (
 
 // SessionEntry 会话保持条目
 type SessionEntry struct {
-	ChannelID    int
-	ChannelKeyID int
-	Timestamp    time.Time
+	ChannelID            int
+	ChannelKeyID         int
+	CredentialGeneration int
+	Timestamp            time.Time
 }
 
 // 全局会话存储
@@ -49,11 +50,18 @@ func SetSticky(apiKeyID int, requestModel string, channelID, keyID int) {
 
 // SetStickyWithSessionKey 写入/更新客户端会话级粘性记录。clientSessionKey 为空时保持旧行为。
 func SetStickyWithSessionKey(apiKeyID int, requestModel, clientSessionKey string, channelID, keyID int) {
+	SetStickyWithSessionKeyGeneration(apiKeyID, requestModel, clientSessionKey, channelID, keyID, 0)
+}
+
+// SetStickyWithSessionKeyGeneration binds the sticky entry to the selected
+// credential generation so a rotated key cannot be revived by ABA (A->B->A).
+func SetStickyWithSessionKeyGeneration(apiKeyID int, requestModel, clientSessionKey string, channelID, keyID, generation int) {
 	key := sessionKey(apiKeyID, requestModel, clientSessionKey)
 	globalSession.Store(key, &SessionEntry{
-		ChannelID:    channelID,
-		ChannelKeyID: keyID,
-		Timestamp:    time.Now(),
+		ChannelID:            channelID,
+		ChannelKeyID:         keyID,
+		CredentialGeneration: generation,
+		Timestamp:            time.Now(),
 	})
 }
 

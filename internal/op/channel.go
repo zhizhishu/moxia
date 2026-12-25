@@ -50,6 +50,12 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 		return err
 	}
 	normalizeChannelCreateModels(channel)
+	// New channels start at revision/generation 1. Legacy rows pre-migration 050 stay 0.
+	channel.ConfigRevision = 1
+	channel.CredentialGeneration = 1
+	for i := range channel.Keys {
+		channel.Keys[i].CredentialGeneration = 1
+	}
 	if !model.ValidPromptOverrideMode(channel.PromptOverrideMode) {
 		return fmt.Errorf("invalid prompt override mode")
 	}
@@ -67,7 +73,7 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 			disabledKeys = append(disabledKeys, i)
 		}
 	}
-	if err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := db.WriteTx(ctx, func(tx *gorm.DB) error {
 		if err := tx.Create(channel).Error; err != nil {
 			return err
 		}
@@ -93,17 +99,19 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 	channel.AccessPlanIDs = make([]int, 0, len(wantPlanIDs))
 	cached := *channel
 	cached.ModelMappingAliasOnly = slices.Clone(channel.ModelMappingAliasOnly)
+	channelCachePublishMu.Lock()
 	channelCache.Set(channel.ID, cached)
 	for _, k := range channel.Keys {
 		if k.ID != 0 {
 			channelKeyCache.Set(k.ID, k)
 		}
 	}
+	channelCachePublishMu.Unlock()
 	// 绑定写在这里：渠道行已经落库、channelCache 也已经是新行。顺序不能反——
 	// AccessPlanSyncEnabledChannels 靠 channelCache 判断渠道存不存在 / 启没启用，
 	// 先同步后 Set 缓存会让这条新渠道在这一次同步里被当成不存在。
 	if len(wantPlanIDs) > 0 {
-		bound, err := ChannelUpdateAccessPlans(channel.ID, wantPlanIDs, ctx)
+		bound, err := channelUpdateAccessPlansWithRevision(channel.ID, wantPlanIDs, ctx, false)
 		if err != nil {
 			return err
 		}
@@ -159,14 +167,43 @@ func channelSelectionAfterLegacyUpdate(oldChannel model.Channel, req *model.Chan
 	return model.SplitChannelModelCSV(nextModel, nextCustomModel)
 }
 
+// ChannelBaseUrlUpdate merges measured delays into the currently published base
+// URLs. It never replaces the URL list: URLs added/removed by a newer commit are
+// left untouched, and only still-present URLs receive their delay update.
 func ChannelBaseUrlUpdate(channelID int, baseUrl []model.BaseUrl) error {
-	// Copy to decouple callers from internal cache storage.
-	next := slices.Clone(baseUrl)
-	_, ok := channelCache.Update(channelID, func(ch model.Channel, exists bool) (model.Channel, bool) {
-		if exists {
-			ch.BaseUrls = next
+	return channelBaseUrlUpdateAtGeneration(channelID, baseUrl, -1)
+}
+
+// ChannelBaseUrlUpdateAtGeneration is the generation-guarded probe write path.
+func ChannelBaseUrlUpdateAtGeneration(channelID int, baseUrl []model.BaseUrl, expectedGeneration int) error {
+	return channelBaseUrlUpdateAtGeneration(channelID, baseUrl, expectedGeneration)
+}
+
+func channelBaseUrlUpdateAtGeneration(channelID int, baseUrl []model.BaseUrl, expectedGeneration int) error {
+	delays := make(map[string]int, len(baseUrl))
+	for _, item := range baseUrl {
+		if item.URL == "" {
+			continue
 		}
-		return ch, exists
+		delays[item.URL] = item.Delay
+	}
+	channelCachePublishMu.Lock()
+	defer channelCachePublishMu.Unlock()
+	_, ok := channelCache.Update(channelID, func(ch model.Channel, exists bool) (model.Channel, bool) {
+		if !exists {
+			return ch, false
+		}
+		if expectedGeneration >= 0 && ch.CredentialGeneration != expectedGeneration {
+			return ch, true
+		}
+		next := slices.Clone(ch.BaseUrls)
+		for i := range next {
+			if delay, present := delays[next[i].URL]; present {
+				next[i].Delay = delay
+			}
+		}
+		ch.BaseUrls = next
+		return ch, true
 	})
 	if !ok {
 		return fmt.Errorf("channel not found")
@@ -174,23 +211,55 @@ func ChannelBaseUrlUpdate(channelID int, baseUrl []model.BaseUrl) error {
 	return nil
 }
 
+// ChannelEnabled is the compatibility entry point used by internal callers. It
+// still performs a conditional revision CAS against the locked row.
 func ChannelEnabled(id int, enabled bool, ctx context.Context) error {
-	if _, ok := channelCache.Get(id); !ok {
-		return fmt.Errorf("channel not found")
+	_, err := ChannelEnabledWithRevision(id, enabled, nil, ctx)
+	return err
+}
+
+// ChannelEnabledWithRevision is the quick-enable CAS write path. When expected is
+// nil internal callers CAS against the locked current revision; the HTTP handler
+// requires expected_revision explicitly.
+func ChannelEnabledWithRevision(id int, enabled bool, expected *int, ctx context.Context) (*model.Channel, error) {
+	if id <= 0 {
+		return nil, fmt.Errorf("channel not found")
 	}
-	if err := db.GetDB().WithContext(ctx).Model(&model.Channel{}).Where("id = ?", id).Update("enabled", enabled).Error; err != nil {
-		return err
-	}
-	_, ok := channelCache.Update(id, func(current model.Channel, exists bool) (model.Channel, bool) {
-		if exists {
-			current.Enabled = enabled
+	err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		current, err := lockChannelTx(tx, id)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("channel not found")
+			}
+			return err
 		}
-		return current, exists
+		revision, err := channelRevisionAfter(current, expected)
+		if err != nil {
+			return err
+		}
+		res := tx.Model(&model.Channel{}).
+			Where("id = ? AND config_revision = ?", id, revision).
+			Updates(map[string]any{"enabled": enabled, "config_revision": revision + 1})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return ErrChannelRevisionConflict
+		}
+		return nil
 	})
-	if !ok {
-		return fmt.Errorf("channel not found")
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	if err := channelRefreshCacheByID(id, ctx); err != nil {
+		markChannelSyncPending(id, err)
+	}
+	_ = runChannelPostCommitSync(ctx, id, false)
+	channel, err := ChannelGet(id, ctx)
+	if err != nil {
+		return nil, err
+	}
+	return channel, nil
 }
 
 func ChannelDel(id int, ctx context.Context) error {
@@ -239,6 +308,7 @@ func ChannelDel(id int, ctx context.Context) error {
 	}
 
 	// 删除缓存
+	channelCachePublishMu.Lock()
 	channelCache.Update(id, func(current model.Channel, exists bool) (model.Channel, bool) {
 		if exists {
 			for _, k := range current.Keys {
@@ -249,6 +319,7 @@ func ChannelDel(id int, ctx context.Context) error {
 		}
 		return current, false
 	})
+	channelCachePublishMu.Unlock()
 	StatsChannelDel(id)
 
 	return nil

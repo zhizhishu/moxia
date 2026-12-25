@@ -45,8 +45,9 @@ type Provider interface {
 // 一旦它能自己取密钥，就没法用一个纯内存的假渠道测它，也没法保证"取密钥"这件事
 // 只有一条路径（那条路径上有健康检查、key 轮换、熔断）。
 type ChannelContext struct {
-	ChannelID    int
-	ChannelKeyID int
+	ChannelID            int
+	ChannelKeyID         int
+	CredentialGeneration int
 	// BaseURL 是渠道配置的上游地址（空 = 用该 provider 的默认地址）。
 	BaseURL string
 	// APIKey 是渠道密钥。对 gemini_api 是 API key；对 Vertex 是服务账号 JSON 原文。

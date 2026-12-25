@@ -17,6 +17,10 @@ func Enable(ctx context.Context, id int, enabled bool) error {
 	return op.ChannelEnabled(id, enabled, ctx)
 }
 
+func EnableWithRevision(ctx context.Context, id int, enabled bool, expected *int) (*model.Channel, error) {
+	return op.ChannelEnabledWithRevision(id, enabled, expected, ctx)
+}
+
 func Delete(ctx context.Context, id int) error {
 	return op.ChannelDel(id, ctx)
 }

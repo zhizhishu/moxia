@@ -150,9 +150,40 @@ func AccessPlanMemberChannelsSet(planID int, channelIDs []int, ctx context.Conte
 	if err := db.GetDB().WithContext(ctx).Select("id").First(&plan, planID).Error; err != nil {
 		return err
 	}
-	return db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return replaceAccessPlanMembersTx(tx, planID, channelIDs)
-	})
+	var affected []int
+	if err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		prev, err := accessPlanMemberChannelIDsTx(tx, planID)
+		if err != nil {
+			return err
+		}
+		want := make([]int, 0, len(channelIDs))
+		seen := make(map[int]bool, len(channelIDs))
+		for _, id := range channelIDs {
+			if id <= 0 || seen[id] {
+				continue
+			}
+			seen[id] = true
+			want = append(want, id)
+		}
+		for id := range prev {
+			affected = append(affected, id)
+		}
+		affected = append(affected, want...)
+		if _, err := lockChannelsByIDTx(tx, affected); err != nil {
+			return err
+		}
+		if err := replaceAccessPlanMembersTx(tx, planID, want); err != nil {
+			return err
+		}
+		_, err = bumpChannelRevisionsTx(tx, affected)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, id := range affected {
+		_ = channelRefreshCacheByID(id, ctx)
+	}
+	return nil
 }
 
 // ErrInvalidAccessPlanMemberChannels 是成员渠道入参本身不合法（方案 ID 或某个渠道 ID <= 0、
@@ -184,43 +215,51 @@ func AccessPlanUpdateMemberChannels(planID int, channelIDs []int, ctx context.Co
 		return nil, err
 	}
 
-	tx := q.Begin()
-	if err := tx.Error; err != nil {
-		return nil, err
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-			panic(r)
+	var affected []int
+	if err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		prevMembers, err := accessPlanMemberChannelIDsTx(tx, plan.ID)
+		if err != nil {
+			return err
 		}
-	}()
-
-	prevMembers, err := accessPlanMemberChannelIDsTx(tx, plan.ID)
-	if err != nil {
-		tx.Rollback()
+		prevTargetChs, err := accessPlanProfileTargetChannelIDsTx(tx, plan.RouteProfileID)
+		if err != nil {
+			return err
+		}
+		for id := range prevMembers {
+			affected = append(affected, id)
+		}
+		for id := range prevTargetChs {
+			affected = append(affected, id)
+		}
+		affected = append(affected, want...)
+		if _, err := lockChannelsByIDTx(tx, affected); err != nil {
+			return err
+		}
+		if err := replaceAccessPlanMembersTx(tx, plan.ID, want); err != nil {
+			return err
+		}
+		if err := deleteAccessPlanCancelledChannelTargetsTx(tx, plan, want, prevMembers, prevTargetChs); err != nil {
+			return err
+		}
+		_, err = bumpChannelRevisionsTx(tx, affected)
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	prevTargetChs, err := accessPlanProfileTargetChannelIDsTx(tx, plan.RouteProfileID)
-	if err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-	if err := replaceAccessPlanMembersTx(tx, plan.ID, want); err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-	if err := deleteAccessPlanCancelledChannelTargetsTx(tx, plan, want, prevMembers, prevTargetChs); err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-	if err := tx.Commit().Error; err != nil {
-		return nil, err
+	for _, id := range affected {
+		_ = channelRefreshCacheByID(id, ctx)
 	}
 	if err := accessPlanRefreshCache(ctx); err != nil {
 		return nil, err
 	}
 	if err := AccessPlanSyncEnabledChannels(ctx); err != nil {
-		return nil, err
+		for _, id := range affected {
+			markChannelSyncPending(id, err)
+		}
+	} else {
+		for _, id := range affected {
+			clearChannelSyncPending(id)
+		}
 	}
 	latest, err := accessPlanGetCached(plan.ID, ctx)
 	if err != nil {

@@ -13,6 +13,7 @@ type ChannelCSVImportRowResult struct {
 	Action    string `json:"action"`
 	ChannelID int    `json:"channel_id,omitempty"`
 	Error     string `json:"error,omitempty"`
+	Warning   string `json:"warning,omitempty"`
 }
 
 // ChannelCSVImportResult 是一次导入的汇总（不落库）。

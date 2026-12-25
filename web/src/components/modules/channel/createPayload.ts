@@ -196,7 +196,7 @@ export function buildKeyUpdatePayload(existing: Channel, draft: PasteDraft, repl
     const { keys: draftKeyTexts, duplicates } = draftKeys(draft);
     const existingKeys = existing.keys ?? [];
     const existingTexts = new Set(existingKeys.map((k) => stripBearer(k.channel_key ?? '')).filter(Boolean));
-    const payload: UpdateChannelRequest = { id: existing.id };
+    const payload: UpdateChannelRequest = { id: existing.id, expected_revision: existing.config_revision ?? 0 };
     const asItems = (texts: readonly string[]) => texts.map((channel_key) => ({ enabled: true, channel_key, remark: CLIPBOARD_KEY_REMARK }));
     if (!replaceKey) {
         const toAdd = draftKeyTexts.filter((key) => !existingTexts.has(key));

@@ -176,6 +176,9 @@ export function useUpdateChannel() {
         },
         onSuccess: (data) => {
             logger.log('渠道更新成功:', data);
+            if (data?.sync_pending) {
+                toast.warning(data.sync_message || '已保存待同步');
+            }
             queryClient.invalidateQueries({ queryKey: ['channels', 'list'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'channel'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'list'] });
@@ -236,10 +239,13 @@ export function useEnableChannel() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: async (data: { id: number; enabled: boolean }) => {
-            return apiClient.post<null>('/api/v1/channel/enable', data);
+        mutationFn: async (data: { id: number; enabled: boolean; expected_revision: number }) => {
+            return apiClient.post<{ id: number; enabled: boolean; config_revision: number; sync_pending?: boolean; sync_message?: string } | null>('/api/v1/channel/enable', data);
         },
-        onSuccess: () => {
+        onSuccess: (data) => {
+            if (data?.sync_pending) {
+                toast.warning(data.sync_message || '已保存待同步');
+            }
             logger.log('渠道状态更新成功');
             queryClient.invalidateQueries({ queryKey: ['channels', 'list'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'channel'] });
@@ -251,6 +257,7 @@ export function useEnableChannel() {
         },
         onError: (error) => {
             logger.error('渠道状态更新失败:', error);
+            toast.error(getApiErrorMessage(error));
         },
     });
 }

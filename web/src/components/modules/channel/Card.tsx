@@ -55,7 +55,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
     const plansLoaded = Array.isArray(accessPlans) && accessPlans.length > 0;
     const handleEnableChange = (checked: boolean) => {
         enableChannel.mutate(
-            { id: channel.id, enabled: checked },
+            { id: channel.id, enabled: checked, expected_revision: channel.config_revision ?? 0 },
             {
                 onSuccess: () => {
                     toast.success(checked ? t('toast.enabled') : t('toast.disabled'));

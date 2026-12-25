@@ -133,14 +133,15 @@ func updateChannel(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
+	if req.ExpectedRevision == nil {
+		resp.ErrorWithCode(c, http.StatusPreconditionRequired, "channel_revision_required", "expected_revision is required")
+		return
+	}
 	if err := req.Validate(); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	var before *model.Channel
-	if req.CircuitMode != nil || req.DisableCircuitBreaker != nil {
-		before, _ = op.ChannelGet(req.ID, c.Request.Context())
-	}
+	before, _ := op.ChannelGet(req.ID, c.Request.Context())
 	channel, err := adminchannel.Update(c.Request.Context(), &req)
 	if errors.Is(err, model.ErrCircuitProtection) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
@@ -152,6 +153,25 @@ func updateChannel(c *gin.Context) {
 	}
 	if before != nil && before.ResolveCircuitMode() != channel.ResolveCircuitMode() {
 		balancer.ResetChannel(channel.ID)
+	}
+	// Credential rotation clears only the rotated/deleted key targets via ResetScoped;
+	// sibling keys and their breaker state stay intact.
+	if before != nil {
+		oldKeys := make(map[int]string, len(before.Keys))
+		for _, k := range before.Keys {
+			oldKeys[k.ID] = k.ChannelKey
+		}
+		for _, k := range channel.Keys {
+			if oldMaterial, ok := oldKeys[k.ID]; ok {
+				if oldMaterial != k.ChannelKey {
+					balancer.ResetScoped(channel.ID, k.ID, "")
+				}
+				delete(oldKeys, k.ID)
+			}
+		}
+		for keyID := range oldKeys {
+			balancer.ResetScoped(channel.ID, keyID, "")
+		}
 	}
 	scheduleChannelPostProcess([]model.Channel{*channel})
 	// An enable/disable toggled through the edit form must reconcile access-plan routes
@@ -260,21 +280,41 @@ func scheduleAccessPlanChannelSync() {
 
 func enableChannel(c *gin.Context) {
 	var request struct {
-		ID      int  `json:"id"`
-		Enabled bool `json:"enabled"`
+		ID               int  `json:"id"`
+		Enabled          bool `json:"enabled"`
+		ExpectedRevision *int `json:"expected_revision,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	if err := adminchannel.Enable(c.Request.Context(), request.ID, request.Enabled); err != nil {
+	if request.ExpectedRevision == nil {
+		resp.ErrorWithCode(c, http.StatusPreconditionRequired, "channel_revision_required", "expected_revision is required")
+		return
+	}
+	channel, err := adminchannel.EnableWithRevision(c.Request.Context(), request.ID, request.Enabled, request.ExpectedRevision)
+	if err != nil {
+		if errors.Is(err, op.ErrChannelRevisionConflict) {
+			resp.ErrorWithCode(c, http.StatusConflict, "channel_revision_conflict", err.Error())
+			return
+		}
+		if errors.Is(err, op.ErrChannelRevisionRequired) {
+			resp.ErrorWithCode(c, http.StatusPreconditionRequired, "channel_revision_required", err.Error())
+			return
+		}
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Always reconcile: enabling adds the channel to every plan with a route
 	// profile; disabling removes it so targets are evicted without a manual rebuild.
 	scheduleAccessPlanChannelSync()
-	resp.Success(c, nil)
+	resp.Success(c, gin.H{
+		"id":              channel.ID,
+		"enabled":         channel.Enabled,
+		"config_revision": channel.ConfigRevision,
+		"sync_pending":    channel.SyncPending,
+		"sync_message":    channel.SyncMessage,
+	})
 }
 
 // resetChannelCircuit clears the channel's breaker. key_id and model narrow it to one
@@ -423,6 +463,14 @@ func testChannelProxy(c *gin.Context) {
 // succeed, so 400 is the only answer that stops the retry loop. Everything else keeps the
 // existing 500.
 func writeConflictOrInternal(c *gin.Context, err error) {
+	if errors.Is(err, op.ErrChannelRevisionConflict) {
+		resp.ErrorWithCode(c, http.StatusConflict, "channel_revision_conflict", err.Error())
+		return
+	}
+	if errors.Is(err, op.ErrChannelRevisionRequired) {
+		resp.ErrorWithCode(c, http.StatusPreconditionRequired, "channel_revision_required", err.Error())
+		return
+	}
 	if isUniqueConstraintViolation(err) {
 		resp.Error(c, http.StatusConflict, err.Error())
 		return

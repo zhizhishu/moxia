@@ -179,6 +179,8 @@ func (ra *relayAttempt) rawPassthroughOwnershipFallbackReason() (string, bool) {
 	attemptMatches := tenantMatches && ra.channel.ID == owner.channelID && ra.usedKey.ID == owner.channelKeyID
 	if previous != "" {
 		switch {
+		case ok && responsesSessionEntryRetired(owner):
+			return "retired_session_cursor", hasEncrypted
 		case ok && !tenantMatches:
 			return "foreign_session_cursor_owner", hasEncrypted
 		case tenantMatches:
@@ -215,6 +217,9 @@ func rawCompactSessionOwnershipFallbackReason(ctx context.Context, payload map[s
 	}
 	if !responsesSessionOwnerMatches(owner, reqTokenID, reqUserID) {
 		return "foreign_session_cursor_owner"
+	}
+	if responsesSessionEntryRetired(owner) {
+		return "retired_session_cursor"
 	}
 	if channel.ID != owner.channelID {
 		return "session_cursor_channel_mismatch"

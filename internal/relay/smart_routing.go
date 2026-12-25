@@ -31,6 +31,13 @@ func enrichGroupForSmartRouting(ctx context.Context, group dbmodel.Group, prefer
 	for i := range items {
 		channel, err := op.ChannelGet(items[i].ChannelID, ctx)
 		if err == nil && channel != nil {
+			items[i].ChannelCredentialGeneration = channel.CredentialGeneration
+			items[i].ChannelKeyGenerations = make(map[int]int, len(channel.Keys))
+			for _, key := range channel.Keys {
+				if key.ID != 0 {
+					items[i].ChannelKeyGenerations[key.ID] = key.CredentialGeneration
+				}
+			}
 			// The per-channel「渠道优先级」field is the primary routing priority:
 			// smaller = selected first. It defaults to 0, so a deployment where no
 			// channel priority was ever set leaves every candidate tied on this key

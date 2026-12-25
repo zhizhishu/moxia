@@ -38,6 +38,10 @@ func ResponseSessionBind(ctx context.Context, responseID string, channelID, chan
 }
 
 func ResponseSessionBindOwned(ctx context.Context, responseID string, channelID, channelKeyID, ownerTokenID, ownerUserID int, rootHash, source string, ttl time.Duration) error {
+	return ResponseSessionBindOwnedGeneration(ctx, responseID, channelID, channelKeyID, 0, ownerTokenID, ownerUserID, rootHash, source, ttl)
+}
+
+func ResponseSessionBindOwnedGeneration(ctx context.Context, responseID string, channelID, channelKeyID, credentialGeneration, ownerTokenID, ownerUserID int, rootHash, source string, ttl time.Duration) error {
 	responseIDHash := ResponseSessionIDHash(responseID)
 	if responseIDHash == "" || channelID == 0 || channelKeyID == 0 {
 		return nil
@@ -55,22 +59,26 @@ func ResponseSessionBindOwned(ctx context.Context, responseID string, channelID,
 	now := time.Now()
 	source = strings.TrimSpace(source)
 	row := model.ResponseSession{
-		ResponseIDHash: responseIDHash,
-		ChannelID:      channelID,
-		ChannelKeyID:   channelKeyID,
-		OwnerTokenID:   ownerTokenID,
-		OwnerUserID:    ownerUserID,
-		RootHash:       rootHash,
-		Source:         source,
-		ExpiresAt:      now.Add(ttl),
+		ResponseIDHash:       responseIDHash,
+		ChannelID:            channelID,
+		ChannelKeyID:         channelKeyID,
+		CredentialGeneration: credentialGeneration,
+		OwnerTokenID:         ownerTokenID,
+		OwnerUserID:          ownerUserID,
+		RootHash:             rootHash,
+		Source:               source,
+		ExpiresAt:            now.Add(ttl),
 	}
 	return db.WriteExec(ctx, func(conn *gorm.DB) error {
 		// Qualify existing columns for PostgreSQL. MySQL evaluates assignments
 		// left-to-right, so decide both transcript fields before changing owner.
 		column := func(name string) clause.Column { return clause.Column{Table: clause.CurrentTable, Name: name} }
 		keep := func(name string) clause.Expr {
-			return gorm.Expr("CASE WHEN ? = ? AND ? = ? THEN ? ELSE '' END",
-				column("owner_token_id"), row.OwnerTokenID, column("owner_user_id"), row.OwnerUserID, column(name))
+			return gorm.Expr("CASE WHEN ? = ? AND ? = ? AND ? = ? THEN ? ELSE '' END",
+				column("owner_token_id"), row.OwnerTokenID,
+				column("owner_user_id"), row.OwnerUserID,
+				column("credential_generation"), row.CredentialGeneration,
+				column(name))
 		}
 		updates := clause.Set{
 			{Column: clause.Column{Name: "transcript_json"}, Value: keep("transcript_json")},
@@ -78,7 +86,8 @@ func ResponseSessionBindOwned(ctx context.Context, responseID string, channelID,
 		}
 		updates = append(updates, clause.Assignments(map[string]any{
 			"channel_id": row.ChannelID, "channel_key_id": row.ChannelKeyID,
-			"owner_token_id": row.OwnerTokenID, "owner_user_id": row.OwnerUserID,
+			"credential_generation": row.CredentialGeneration,
+			"owner_token_id":        row.OwnerTokenID, "owner_user_id": row.OwnerUserID,
 			"root_hash": row.RootHash, "source": row.Source,
 			"expires_at": row.ExpiresAt, "updated_at": now,
 		})...)
@@ -125,6 +134,17 @@ func ResponseSessionBindTranscript(
 	ownerTokenID, ownerUserID int,
 	ttl time.Duration,
 ) error {
+	return ResponseSessionBindTranscriptOwnedGeneration(ctx, responseID, messages, tools, ownerTokenID, ownerUserID, 0, ttl)
+}
+
+func ResponseSessionBindTranscriptOwnedGeneration(
+	ctx context.Context,
+	responseID string,
+	messages []transformerModel.Message,
+	tools []transformerModel.Tool,
+	ownerTokenID, ownerUserID, credentialGeneration int,
+	ttl time.Duration,
+) error {
 	responseIDHash := ResponseSessionIDHash(responseID)
 	if responseIDHash == "" || len(messages) == 0 || ttl <= 0 {
 		return nil
@@ -147,7 +167,7 @@ func ResponseSessionBindTranscript(
 	return db.WriteExec(ctx, func(conn *gorm.DB) error {
 		return conn.
 			Model(&model.ResponseSession{}).
-			Where("response_id_hash = ? AND owner_token_id = ? AND owner_user_id = ?", responseIDHash, ownerTokenID, ownerUserID).
+			Where("response_id_hash = ? AND owner_token_id = ? AND owner_user_id = ? AND credential_generation = ?", responseIDHash, ownerTokenID, ownerUserID, credentialGeneration).
 			Updates(map[string]any{
 				"transcript_json": string(transcriptBytes),
 				"tools_json":      string(toolsBytes),
@@ -161,9 +181,18 @@ func ResponseSessionTranscriptOwned(
 	responseID string,
 	ownerTokenID, ownerUserID int,
 ) (ResponseSessionTranscript, bool, error) {
+	transcript, _, ok, err := ResponseSessionTranscriptOwnedGeneration(ctx, responseID, ownerTokenID, ownerUserID)
+	return transcript, ok, err
+}
+
+func ResponseSessionTranscriptOwnedGeneration(
+	ctx context.Context,
+	responseID string,
+	ownerTokenID, ownerUserID int,
+) (ResponseSessionTranscript, int, bool, error) {
 	row, ok, err := ResponseSessionOwner(ctx, responseID)
 	if err != nil || !ok {
-		return ResponseSessionTranscript{}, false, err
+		return ResponseSessionTranscript{}, 0, false, err
 	}
 	// Legacy rows (0/0) stay unrestricted; every recorded owner must match
 	// both key and user, so a key transferred to another user loses the old session.
@@ -172,18 +201,18 @@ func ResponseSessionTranscriptOwned(
 		ownerMatches = row.OwnerTokenID == ownerTokenID && row.OwnerUserID == ownerUserID
 	}
 	if !ownerMatches || strings.TrimSpace(row.TranscriptJSON) == "" {
-		return ResponseSessionTranscript{}, false, nil
+		return ResponseSessionTranscript{}, row.CredentialGeneration, false, nil
 	}
 	var transcript ResponseSessionTranscript
 	if err := json.Unmarshal([]byte(row.TranscriptJSON), &transcript.Messages); err != nil {
-		return ResponseSessionTranscript{}, false, err
+		return ResponseSessionTranscript{}, row.CredentialGeneration, false, err
 	}
 	if strings.TrimSpace(row.ToolsJSON) != "" {
 		if err := json.Unmarshal([]byte(row.ToolsJSON), &transcript.Tools); err != nil {
-			return ResponseSessionTranscript{}, false, err
+			return ResponseSessionTranscript{}, row.CredentialGeneration, false, err
 		}
 	}
-	return transcript, len(transcript.Messages) > 0, nil
+	return transcript, row.CredentialGeneration, len(transcript.Messages) > 0, nil
 }
 
 // ResponseSessionPruneExpired deletes response-session bindings past their TTL. Driven by a

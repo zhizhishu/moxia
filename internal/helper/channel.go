@@ -141,6 +141,8 @@ func ChannelBaseUrlDelayUpdate(channel *model.Channel, ctx context.Context) {
 		})
 	}
 	if len(newBaseUrls) > 0 {
-		op.ChannelBaseUrlUpdate(channel.ID, newBaseUrls)
+		if err := op.ChannelBaseUrlUpdateAtGeneration(channel.ID, newBaseUrls, channel.CredentialGeneration); err != nil {
+			log.Warnf("failed to merge url delay (channel=%d): %v", channel.ID, err)
+		}
 	}
 }

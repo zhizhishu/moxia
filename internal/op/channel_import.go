@@ -76,7 +76,11 @@ func ChannelImportCSV(ctx context.Context, content []byte, options model.Channel
 				continue
 			}
 			result.Updated++
-			result.Rows = append(result.Rows, model.ChannelCSVImportRowResult{Row: row.Row, Name: row.Name, Action: "updated", ChannelID: updated.ID})
+			rowResult := model.ChannelCSVImportRowResult{Row: row.Row, Name: row.Name, Action: "updated", ChannelID: updated.ID}
+			if updated.SyncPending {
+				rowResult.Warning = updated.SyncMessage
+			}
+			result.Rows = append(result.Rows, rowResult)
 			changed = append(changed, *updated)
 			continue
 		}
@@ -111,13 +115,15 @@ func ChannelImportCSV(ctx context.Context, content []byte, options model.Channel
 
 func updateChannelFromCSV(ctx context.Context, old model.Channel, row normalizedChannelCSVRow, options model.ChannelCSVImportOptions) (*model.Channel, error) {
 	selectedModels := model.SplitChannelModelCSV(row.Model, row.Custom)
+	expected := old.ConfigRevision
 	req := model.ChannelUpdateRequest{
-		ID:             old.ID,
-		Type:           &row.Type,
-		BaseUrls:       &[]model.BaseUrl{{URL: row.BaseURL, Delay: 0}},
-		Model:          &row.Model,
-		CustomModel:    &row.Custom,
-		SelectedModels: &selectedModels,
+		ID:               old.ID,
+		ExpectedRevision: &expected,
+		Type:             &row.Type,
+		BaseUrls:         &[]model.BaseUrl{{URL: row.BaseURL, Delay: 0}},
+		Model:            &row.Model,
+		CustomModel:      &row.Custom,
+		SelectedModels:   &selectedModels,
 	}
 	if row.AnthropicContext1M {
 		req.AnthropicContext1M = &row.AnthropicContext1M

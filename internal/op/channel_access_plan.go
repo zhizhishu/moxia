@@ -207,6 +207,10 @@ func channelAccessPlanIDsTx(q *gorm.DB, channelID int) ([]int, error) {
 //
 // 返回归一后的集合（升序去重），调用方据此回填响应。
 func ChannelUpdateAccessPlans(channelID int, planIDs []int, ctx context.Context) ([]int, error) {
+	return channelUpdateAccessPlansWithRevision(channelID, planIDs, ctx, true)
+}
+
+func channelUpdateAccessPlansWithRevision(channelID int, planIDs []int, ctx context.Context, bumpRevision bool) ([]int, error) {
 	if channelID <= 0 {
 		return nil, fmt.Errorf("%w: channel id %d", ErrInvalidChannelAccessPlans, channelID)
 	}
@@ -215,39 +219,76 @@ func ChannelUpdateAccessPlans(channelID int, planIDs []int, ctx context.Context)
 		return nil, fmt.Errorf("%w: database is not initialized", ErrInvalidChannelAccessPlans)
 	}
 	q := handle.WithContext(ctx)
-	want, err := channelValidateAccessPlanIDs(q, planIDs)
+	// 成员表不存在（渠道单表测试库）：显式清空（want 为空）是干净的空操作。
+	// 保留原有的预检语义，但不写任何行。
+	wantPre, err := channelValidateAccessPlanIDs(q, planIDs)
 	if err != nil {
 		return nil, err
 	}
-	// 渠道存在性先于任何成员关系写入：成员表没有外键，孤儿行一旦落库就只能靠人工清。
-	if err := channelEnsureExistsForAccessPlans(q, channelID); err != nil {
-		return nil, err
-	}
-	// 成员表不存在（渠道单表测试库）：显式清空（want 为空）是**干净的空操作**——库里没有
-	// 方案体系，就没有关系行可删，也不该在这里建表或播种方案缓存，更不能白开一笔事务。
-	// 非空绑定在缺表时只能失败：要写的关系无处可写是真正的存储缺失，不是参数错。
 	if !q.Migrator().HasTable(&model.AccessPlanChannel{}) {
-		if len(want) == 0 {
-			return want, nil
+		if len(wantPre) == 0 {
+			return wantPre, nil
 		}
 		return nil, fmt.Errorf("store channel %d access plans: %w", channelID, errChannelAccessPlanStorage)
 	}
-
-	tx := q.Begin()
-	if err := tx.Error; err != nil {
+	var want []int
+	var changed bool
+	err = db.WriteTx(ctx, func(tx *gorm.DB) error {
+		current, err := lockChannelTx(tx, channelID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("channel not found: %w", gorm.ErrRecordNotFound)
+			}
+			return err
+		}
+		var added, removed []int
+		want, added, removed, err = channelUpdateAccessPlansTx(tx, channelID, wantPre)
+		if err != nil {
+			return err
+		}
+		changed = len(added) > 0 || len(removed) > 0
+		if bumpRevision {
+			// Plan-side membership write is part of the channel CAS boundary: bump the
+			// channel revision conditionally in the same transaction.
+			res := tx.Model(&model.Channel{}).
+				Where("id = ? AND config_revision = ?", channelID, current.ConfigRevision).
+				UpdateColumn("config_revision", current.ConfigRevision+1)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return ErrChannelRevisionConflict
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-			panic(r)
-		}
-	}()
+	_ = changed
+	if err := channelRefreshCacheByID(channelID, ctx); err != nil {
+		markChannelSyncPending(channelID, err)
+	}
+	_ = runChannelPostCommitSync(ctx, channelID, true)
+	return want, nil
+}
 
+// channelUpdateAccessPlansTx replaces one channel's plan memberships inside the
+// caller's transaction (no commit/refresh/sync here).
+func channelUpdateAccessPlansTx(tx *gorm.DB, channelID int, planIDs []int) (want []int, added []int, removed []int, err error) {
+	want, err = channelValidateAccessPlanIDs(tx, planIDs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if !tx.Migrator().HasTable(&model.AccessPlanChannel{}) {
+		if len(want) == 0 {
+			return want, nil, nil, nil
+		}
+		return nil, nil, nil, fmt.Errorf("store channel %d access plans: %w", channelID, errChannelAccessPlanStorage)
+	}
 	prev, err := channelAccessPlanIDsTx(tx, channelID)
 	if err != nil {
-		tx.Rollback()
-		return nil, err
+		return nil, nil, nil, err
 	}
 	wantSet := make(map[int]bool, len(want))
 	for _, planID := range want {
@@ -257,55 +298,37 @@ func ChannelUpdateAccessPlans(channelID int, planIDs []int, ctx context.Context)
 	for _, planID := range prev {
 		prevSet[planID] = true
 	}
-	added := make([]int, 0, len(want))
+	added = make([]int, 0, len(want))
 	for _, planID := range want {
 		if !prevSet[planID] {
 			added = append(added, planID)
 		}
 	}
-	removed := make([]int, 0, len(prev))
+	removed = make([]int, 0, len(prev))
 	for _, planID := range prev {
 		if !wantSet[planID] {
 			removed = append(removed, planID)
 		}
 	}
-
 	if len(added) > 0 {
 		rows := make([]model.AccessPlanChannel, 0, len(added))
 		for _, planID := range added {
 			rows = append(rows, model.AccessPlanChannel{PlanID: planID, ChannelID: channelID})
 		}
 		if err := tx.Create(&rows).Error; err != nil {
-			tx.Rollback()
-			return nil, fmt.Errorf("bind channel %d access plans: %w", channelID, err)
+			return nil, nil, nil, fmt.Errorf("bind channel %d access plans: %w", channelID, err)
 		}
 	}
 	if len(removed) > 0 {
 		if err := tx.Where("channel_id = ? AND plan_id IN ?", channelID, removed).
 			Delete(&model.AccessPlanChannel{}).Error; err != nil {
-			tx.Rollback()
-			return nil, fmt.Errorf("unbind channel %d access plans: %w", channelID, err)
+			return nil, nil, nil, fmt.Errorf("unbind channel %d access plans: %w", channelID, err)
 		}
-		// 只能在**删完之后**判定共享：删之前查「还有没有别的方案留着它」会看到刚要被删掉的
-		// 那几行，于是永远判成「还被共享」而漏删目标行。
 		if err := channelUnlinkPlanTargetsTx(tx, channelID, removed); err != nil {
-			tx.Rollback()
-			return nil, err
+			return nil, nil, nil, err
 		}
 	}
-	if err := tx.Commit().Error; err != nil {
-		return nil, err
-	}
-
-	// 顺序是硬要求：同步靠方案 / 档案缓存判断方案与档案还在不在（成员关系它自己从 DB 直接读），
-	// 缓存不先重建就会拿旧缓存算目标行。
-	if err := accessPlanRefreshCache(ctx); err != nil {
-		return nil, err
-	}
-	if err := AccessPlanSyncEnabledChannels(ctx); err != nil {
-		return nil, err
-	}
-	return want, nil
+	return want, added, removed, nil
 }
 
 // channelUnlinkPlanTargetsTx 清掉「刚从本渠道摘掉的方案」在这个渠道上留下的 route target 行。

@@ -14,6 +14,8 @@ interface KnownApiError {
 
 const KNOWN_API_ERRORS: readonly KnownApiError[] = [
     { match: 'channel_ids is required', message: '渠道列表没有提交成功，请刷新重试' },
+    { match: 'channel_revision_conflict', message: '渠道已被其他操作修改，草稿已保留；请取消后重新打开编辑再保存' },
+    { match: 'expected_revision is required', message: '缺少渠道版本信息，请刷新页面后重试' },
     { match: 'record not found', message: '目标记录已不存在，请刷新页面' },
     { match: 'invalid access plan member channels', message: '勾选的渠道里有已被删除的，请重新选择' },
     { match: 'api key not found', message: '找不到这把 Key，可能已被删除' },

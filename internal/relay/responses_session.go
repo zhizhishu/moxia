@@ -32,21 +32,25 @@ const (
 )
 
 type responsesSessionEntry struct {
-	channelID    int
-	channelKeyID int
-	ownerTokenID int
-	ownerUserID  int
-	rootHash     string
-	source       string
-	expiresAt    time.Time
+	channelID            int
+	channelKeyID         int
+	credentialGeneration int
+	ownerTokenID         int
+	ownerUserID          int
+	rootHash             string
+	source               string
+	expiresAt            time.Time
 }
 
 type responsesSessionTranscriptEntry struct {
-	messages     []transformerModel.Message
-	tools        []transformerModel.Tool
-	ownerTokenID int
-	ownerUserID  int
-	expiresAt    time.Time
+	messages             []transformerModel.Message
+	tools                []transformerModel.Tool
+	channelID            int
+	channelKeyID         int
+	credentialGeneration int
+	ownerTokenID         int
+	ownerUserID          int
+	expiresAt            time.Time
 }
 
 var responsesSessionStore = struct {
@@ -77,9 +81,51 @@ func recordResponsesSessionWithContext(ctx context.Context, responseID string, c
 }
 
 func recordResponsesSessionOwned(ctx context.Context, responseID string, channelID, channelKeyID, ownerTokenID, ownerUserID int, rootHash, source string) {
+	recordResponsesSessionWithGeneration(ctx, responseID, channelID, channelKeyID, 0, ownerTokenID, ownerUserID, rootHash, source, false)
+}
+
+func channelKeyCredentialGeneration(channel *dbmodel.Channel, key dbmodel.ChannelKey) int {
+	if key.CredentialGeneration != 0 {
+		return key.CredentialGeneration
+	}
+	if channel != nil && len(channel.Keys) == 0 {
+		return channel.CredentialGeneration
+	}
+	return key.CredentialGeneration
+}
+
+// selectedCredentialStillCurrent rejects stale in-flight results after a key
+// rotation (including A->B->A ABA): a real channel that no longer carries the
+// exact key material generation must not write a session back.
+func selectedCredentialStillCurrent(channelID, channelKeyID, generation int) bool {
+	if channelID <= 0 || channelKeyID <= 0 {
+		return false
+	}
+	current, ok := op.ChannelKeyGeneration(channelID, channelKeyID)
+	if ok {
+		return current == generation
+	}
+	// If the channel itself exists but the key is gone, the credential was retired.
+	if _, channelExists := op.ChannelCredentialGeneration(channelID); channelExists {
+		return false
+	}
+	// Unit fixtures may not publish the synthetic channel into the cache.
+	return true
+}
+
+func recordResponsesSessionWithGeneration(ctx context.Context, responseID string, channelID, channelKeyID, credentialGeneration, ownerTokenID, ownerUserID int, rootHash, source string, enforce bool) {
 	_ = ctx // owner persistence must survive terminal-client disconnects; use a short background context below.
 	responseID = strings.TrimSpace(responseID)
 	if responseID == "" || channelID == 0 || channelKeyID == 0 {
+		return
+	}
+	if credentialGeneration == 0 && !enforce {
+		if current, ok := op.ChannelKeyGeneration(channelID, channelKeyID); ok {
+			credentialGeneration = current
+		}
+	}
+	if enforce && !selectedCredentialStillCurrent(channelID, channelKeyID, credentialGeneration) {
+		log.Debugf("drop stale responses session write for channel %d key %d generation %d", channelID, channelKeyID, credentialGeneration)
 		return
 	}
 	source = strings.TrimSpace(source)
@@ -91,19 +137,20 @@ func recordResponsesSessionOwned(ctx context.Context, responseID string, channel
 	responsesSessionStore.Lock()
 	maybePruneResponsesSessionsLocked(now)
 	responsesSessionStore.items[responseID] = responsesSessionEntry{
-		channelID:    channelID,
-		channelKeyID: channelKeyID,
-		ownerTokenID: ownerTokenID,
-		ownerUserID:  ownerUserID,
-		rootHash:     rootHash,
-		source:       source,
-		expiresAt:    now.Add(ttl),
+		channelID:            channelID,
+		channelKeyID:         channelKeyID,
+		credentialGeneration: credentialGeneration,
+		ownerTokenID:         ownerTokenID,
+		ownerUserID:          ownerUserID,
+		rootHash:             rootHash,
+		source:               source,
+		expiresAt:            now.Add(ttl),
 	}
 	responsesSessionStore.Unlock()
 
 	persistCtx, cancel := metricsPersistContext()
 	defer cancel()
-	if err := op.ResponseSessionBindOwned(persistCtx, responseID, channelID, channelKeyID, ownerTokenID, ownerUserID, rootHash, source, ttl); err != nil {
+	if err := op.ResponseSessionBindOwnedGeneration(persistCtx, responseID, channelID, channelKeyID, credentialGeneration, ownerTokenID, ownerUserID, rootHash, source, ttl); err != nil {
 		log.Warnf("failed to persist responses session owner: %v", err)
 	}
 }
@@ -141,13 +188,14 @@ func responsesSessionOwnerWithContext(ctx context.Context, responseID string) (r
 		return responsesSessionEntry{}, false
 	}
 	entry = responsesSessionEntry{
-		channelID:    row.ChannelID,
-		channelKeyID: row.ChannelKeyID,
-		ownerTokenID: row.OwnerTokenID,
-		ownerUserID:  row.OwnerUserID,
-		rootHash:     row.RootHash,
-		source:       row.Source,
-		expiresAt:    row.ExpiresAt,
+		channelID:            row.ChannelID,
+		channelKeyID:         row.ChannelKeyID,
+		credentialGeneration: row.CredentialGeneration,
+		ownerTokenID:         row.OwnerTokenID,
+		ownerUserID:          row.OwnerUserID,
+		rootHash:             row.RootHash,
+		source:               row.Source,
+		expiresAt:            row.ExpiresAt,
 	}
 	responsesSessionStore.Lock()
 	responsesSessionStore.items[responseID] = entry
@@ -168,6 +216,20 @@ func responsesSessionOwnerMatches(entry responsesSessionEntry, reqTokenID, reqUs
 	return entry.ownerTokenID == reqTokenID && entry.ownerUserID == reqUserID
 }
 
+// responsesSessionEntryRetired reports whether a recorded cursor belongs to a
+// credential generation that has since been rotated. A retired cursor is NOT an
+// unknown cursor: callers must fail closed instead of falling back to sticky.
+func responsesSessionEntryRetired(entry responsesSessionEntry) bool {
+	if entry.channelID <= 0 || entry.channelKeyID <= 0 {
+		return false
+	}
+	current, ok := op.ChannelKeyGeneration(entry.channelID, entry.channelKeyID)
+	if !ok {
+		return false
+	}
+	return entry.credentialGeneration != current
+}
+
 // responsesConversationRootForRequest returns the stable conversation-root hash
 // for a request that continues a prior response id, or "" when there is no
 // resolvable/owned prior turn. The root is identical for every turn of the same
@@ -179,7 +241,7 @@ func responsesConversationRootForRequest(ctx context.Context, previousResponseID
 		return ""
 	}
 	entry, ok := responsesSessionOwnerWithContext(ctx, previousResponseID)
-	if !ok || !responsesSessionOwnerMatches(entry, reqTokenID, reqUserID) {
+	if !ok || !responsesSessionOwnerMatches(entry, reqTokenID, reqUserID) || responsesSessionEntryRetired(entry) {
 		return ""
 	}
 	if entry.rootHash != "" {
@@ -257,32 +319,44 @@ func recordResponsesSessionTranscript(responseID string, messages []transformerM
 }
 
 func recordResponsesSessionTranscriptOwned(responseID string, messages []transformerModel.Message, tools []transformerModel.Tool, ownerTokenID, ownerUserID int) {
+	recordResponsesSessionTranscriptWithGeneration(responseID, messages, tools, 0, 0, 0, ownerTokenID, ownerUserID, false)
+}
+
+func recordResponsesSessionTranscriptWithGeneration(responseID string, messages []transformerModel.Message, tools []transformerModel.Tool, channelID, channelKeyID, credentialGeneration, ownerTokenID, ownerUserID int, enforce bool) {
 	responseID = strings.TrimSpace(responseID)
 	messages = trimResponsesSessionTranscript(messages)
 	if responseID == "" || len(messages) == 0 {
+		return
+	}
+	if enforce && !selectedCredentialStillCurrent(channelID, channelKeyID, credentialGeneration) {
+		log.Debugf("drop stale responses transcript write for channel %d key %d generation %d", channelID, channelKeyID, credentialGeneration)
 		return
 	}
 	now := time.Now()
 	responsesSessionTranscriptStore.Lock()
 	maybePruneResponsesSessionTranscriptsLocked(now)
 	responsesSessionTranscriptStore.items[responseID] = responsesSessionTranscriptEntry{
-		messages:     cloneResponsesSessionMessages(messages),
-		tools:        cloneResponsesSessionTools(tools),
-		ownerTokenID: ownerTokenID,
-		ownerUserID:  ownerUserID,
-		expiresAt:    now.Add(currentResponsesSessionTTL()),
+		messages:             cloneResponsesSessionMessages(messages),
+		tools:                cloneResponsesSessionTools(tools),
+		channelID:            channelID,
+		channelKeyID:         channelKeyID,
+		credentialGeneration: credentialGeneration,
+		ownerTokenID:         ownerTokenID,
+		ownerUserID:          ownerUserID,
+		expiresAt:            now.Add(currentResponsesSessionTTL()),
 	}
 	responsesSessionTranscriptStore.Unlock()
 
 	persistCtx, cancel := metricsPersistContext()
 	defer cancel()
-	if err := op.ResponseSessionBindTranscript(
+	if err := op.ResponseSessionBindTranscriptOwnedGeneration(
 		persistCtx,
 		responseID,
 		messages,
 		tools,
 		ownerTokenID,
 		ownerUserID,
+		credentialGeneration,
 		currentResponsesSessionTTL(),
 	); err != nil {
 		log.Warnf("failed to persist responses session transcript: %v", err)
@@ -317,7 +391,8 @@ func responsesSessionTranscriptTools(responseID string, reqTokenID, reqUserID in
 		}
 		return cloneResponsesSessionTools(entry.tools), len(entry.tools) > 0
 	}
-	if !responsesSessionOwnerMatches(responsesSessionEntry{ownerTokenID: entry.ownerTokenID, ownerUserID: entry.ownerUserID}, reqTokenID, reqUserID) {
+	if !responsesSessionOwnerMatches(responsesSessionEntry{ownerTokenID: entry.ownerTokenID, ownerUserID: entry.ownerUserID}, reqTokenID, reqUserID) ||
+		responsesSessionEntryRetired(responsesSessionEntry{channelID: entry.channelID, channelKeyID: entry.channelKeyID, credentialGeneration: entry.credentialGeneration}) {
 		responsesSessionTranscriptStore.Unlock()
 		return nil, false
 	}
@@ -347,7 +422,8 @@ func responsesSessionTranscript(responseID string, reqTokenID, reqUserID int) ([
 		}
 		return cloneResponsesSessionMessages(entry.messages), len(entry.messages) > 0
 	}
-	if !responsesSessionOwnerMatches(responsesSessionEntry{ownerTokenID: entry.ownerTokenID, ownerUserID: entry.ownerUserID}, reqTokenID, reqUserID) {
+	if !responsesSessionOwnerMatches(responsesSessionEntry{ownerTokenID: entry.ownerTokenID, ownerUserID: entry.ownerUserID}, reqTokenID, reqUserID) ||
+		responsesSessionEntryRetired(responsesSessionEntry{channelID: entry.channelID, channelKeyID: entry.channelKeyID, credentialGeneration: entry.credentialGeneration}) {
 		responsesSessionTranscriptStore.Unlock()
 		return nil, false
 	}
@@ -357,7 +433,7 @@ func responsesSessionTranscript(responseID string, reqTokenID, reqUserID int) ([
 }
 
 func loadResponsesSessionTranscriptFromPersistentStore(responseID string, reqTokenID, reqUserID int) (responsesSessionTranscriptEntry, bool) {
-	persisted, ok, err := op.ResponseSessionTranscriptOwned(context.Background(), responseID, reqTokenID, reqUserID)
+	persisted, generation, ok, err := op.ResponseSessionTranscriptOwnedGeneration(context.Background(), responseID, reqTokenID, reqUserID)
 	if err != nil {
 		log.Warnf("failed to load responses session transcript: %v", err)
 		return responsesSessionTranscriptEntry{}, false
@@ -365,12 +441,26 @@ func loadResponsesSessionTranscriptFromPersistentStore(responseID string, reqTok
 	if !ok || len(persisted.Messages) == 0 {
 		return responsesSessionTranscriptEntry{}, false
 	}
+	ownerRow, ownerOK, ownerErr := op.ResponseSessionOwner(context.Background(), responseID)
+	if ownerErr != nil {
+		return responsesSessionTranscriptEntry{}, false
+	}
+	channelID, channelKeyID := 0, 0
+	if ownerOK {
+		channelID, channelKeyID = ownerRow.ChannelID, ownerRow.ChannelKeyID
+		if responsesSessionEntryRetired(responsesSessionEntry{channelID: channelID, channelKeyID: channelKeyID, credentialGeneration: generation}) {
+			return responsesSessionTranscriptEntry{}, false
+		}
+	}
 	entry := responsesSessionTranscriptEntry{
-		messages:     trimResponsesSessionTranscript(persisted.Messages),
-		tools:        cloneResponsesSessionTools(persisted.Tools),
-		ownerTokenID: reqTokenID,
-		ownerUserID:  reqUserID,
-		expiresAt:    time.Now().Add(currentResponsesSessionTTL()),
+		messages:             trimResponsesSessionTranscript(persisted.Messages),
+		tools:                cloneResponsesSessionTools(persisted.Tools),
+		channelID:            channelID,
+		channelKeyID:         channelKeyID,
+		credentialGeneration: generation,
+		ownerTokenID:         reqTokenID,
+		ownerUserID:          reqUserID,
+		expiresAt:            time.Now().Add(currentResponsesSessionTTL()),
 	}
 	if len(entry.messages) == 0 {
 		return responsesSessionTranscriptEntry{}, false
@@ -515,7 +605,7 @@ func prioritizeResponsesSessionOwner(ctx context.Context, iter *balancer.Iterato
 	// Never steer routing toward another tenant's channel on the strength of a
 	// borrowed previous_response_id — that is what let a cross-tenant cursor pass
 	// the channel+key check downstream and replay the owner's history.
-	if !responsesSessionOwnerMatches(owner, reqTokenID, reqUserID) {
+	if !responsesSessionOwnerMatches(owner, reqTokenID, reqUserID) || responsesSessionEntryRetired(owner) {
 		return
 	}
 	iter.PrioritizeOwnerChannel(owner.channelID)
@@ -526,7 +616,7 @@ func responsesOwnerKeyForChannel(ctx context.Context, previousResponseID string,
 		return 0
 	}
 	owner, ok := responsesSessionOwnerWithContext(ctx, previousResponseID)
-	if !ok || owner.channelID != channelID {
+	if !ok || owner.channelID != channelID || responsesSessionEntryRetired(owner) {
 		return 0
 	}
 	// Only prefer the owner's key when the caller actually owns the cursor.
@@ -555,6 +645,11 @@ func (ra *relayAttempt) prepareResponsesSessionCursor(outAdapter transformerMode
 		return
 	}
 	owner, ok := responsesSessionOwnerWithContext(ra.context(), *ra.internalRequest.PreviousResponseID)
+	if ok && responsesSessionEntryRetired(owner) {
+		stripResponsesEncryptedContent(ra.internalRequest)
+		ra.internalRequest.PreviousResponseID = nil
+		return
+	}
 	if ok && !responsesSessionOwnerMatches(owner, ra.apiKeyID, ra.userID) {
 		// Foreign cursor: this response id belongs to another tenant. Fail closed —
 		// drop it and any foreign encrypted reasoning, and do NOT fall back to the
@@ -629,7 +724,7 @@ func (ra *relayAttempt) responsesEncryptedContentOwnerIsForeign() bool {
 	if !ok {
 		return false
 	}
-	if !responsesSessionOwnerMatches(owner, ra.apiKeyID, ra.userID) {
+	if !responsesSessionOwnerMatches(owner, ra.apiKeyID, ra.userID) || responsesSessionEntryRetired(owner) {
 		return true
 	}
 	return ra.channel == nil || ra.channel.ID != owner.channelID || ra.usedKey.ID != owner.channelKeyID
@@ -771,9 +866,10 @@ func (ra *relayAttempt) recordResponsesSessionFromInbound(resp *transformerModel
 	if rootHash == "" {
 		rootHash = op.ResponseSessionIDHash(strings.TrimSpace(resp.ID))
 	}
-	recordResponsesSessionOwned(ra.context(), resp.ID, ra.channel.ID, ra.usedKey.ID, ra.apiKeyID, ra.userID, rootHash, responseSessionSourceResponses)
+	generation := channelKeyCredentialGeneration(ra.channel, ra.usedKey)
+	recordResponsesSessionWithGeneration(ra.context(), resp.ID, ra.channel.ID, ra.usedKey.ID, generation, ra.apiKeyID, ra.userID, rootHash, responseSessionSourceResponses, true)
 	if ra.shouldBridgeResponsesHistory() {
-		recordResponsesSessionTranscriptOwned(resp.ID, ra.responsesSessionTranscriptFromResponse(resp), cloneResponsesSessionTools(ra.internalRequest.Tools), ra.apiKeyID, ra.userID)
+		recordResponsesSessionTranscriptWithGeneration(resp.ID, ra.responsesSessionTranscriptFromResponse(resp), cloneResponsesSessionTools(ra.internalRequest.Tools), ra.channel.ID, ra.usedKey.ID, generation, ra.apiKeyID, ra.userID, true)
 	}
 }
 
@@ -801,13 +897,18 @@ func (ra *relayAttempt) recordChatSessionFromInbound(resp *transformerModel.Inte
 		return
 	}
 	rootHash := op.ResponseSessionIDHash(responseID)
-	recordResponsesSessionOwned(ra.context(), responseID, ra.channel.ID, ra.usedKey.ID, ra.apiKeyID, ra.userID, rootHash, responseSessionSourceChat)
-	recordResponsesSessionTranscriptOwned(
+	generation := channelKeyCredentialGeneration(ra.channel, ra.usedKey)
+	recordResponsesSessionWithGeneration(ra.context(), responseID, ra.channel.ID, ra.usedKey.ID, generation, ra.apiKeyID, ra.userID, rootHash, responseSessionSourceChat, true)
+	recordResponsesSessionTranscriptWithGeneration(
 		responseID,
 		ra.responsesSessionTranscriptFromResponse(resp),
 		cloneResponsesSessionTools(ra.internalRequest.Tools),
+		ra.channel.ID,
+		ra.usedKey.ID,
+		generation,
 		ra.apiKeyID,
 		ra.userID,
+		true,
 	)
 }
 
@@ -827,7 +928,7 @@ func (ra *relayAttempt) rebuildHistoryForChatSourcedPreviousResponseID() bool {
 		return false
 	}
 	owner, ok := responsesSessionOwnerWithContext(ra.context(), previousResponseID)
-	if !ok || !responsesSessionOwnerMatches(owner, ra.apiKeyID, ra.userID) {
+	if !ok || !responsesSessionOwnerMatches(owner, ra.apiKeyID, ra.userID) || responsesSessionEntryRetired(owner) {
 		return false
 	}
 	source := strings.TrimSpace(owner.source)

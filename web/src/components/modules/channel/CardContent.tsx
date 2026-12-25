@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Trash2, Clock, Key } from 'lucide-react';
 import { useUpdateChannel, useDeleteChannel, type Channel, type UpdateChannelRequest } from '@/api/endpoints/channel';
+import { getApiErrorMessage } from '@/api/error-message';
 import {
     MorphingDialogTitle,
     MorphingDialogDescription,
@@ -36,6 +37,10 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
     const deleteChannel = useDeleteChannel();
     const [isEditing, setIsEditing] = useState(false);
     const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+    // Pin the revision when editing opens; background polling must not move the
+    // base revision under the operator's draft.
+    const [revisionAtEdit, setRevisionAtEdit] = useState(channel.config_revision ?? 0);
+    const [revisionConflict, setRevisionConflict] = useState<string | null>(null);
     const cloakSnapshot = {
         cloak_mode: channel.cloak?.mode || 'auto',
         cloak_profile_id: channel.cloak?.profile_id ?? 0,
@@ -117,7 +122,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         if (keyConflict) { setKeyConflictSeen(true); return; }
         const keyEdit = keyEditPatch(keyBase.current, formData.keys ?? [], channel);
         if (keyEdit.conflict) { setKeyConflictSeen(true); return; }
-        const req: UpdateChannelRequest = { id: channel.id, ...keyEdit.patch };
+        const req: UpdateChannelRequest = { id: channel.id, expected_revision: revisionAtEdit, ...keyEdit.patch };
 
         // only send changed fields to avoid accidental clears
         if (formData.name !== channel.name) req.name = formData.name;
@@ -226,9 +231,17 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
 
         updateChannel.mutate(req, {
             onSuccess: () => {
+                setRevisionConflict(null);
                 setIsEditing(false);
                 setIsOpen(false);
-            }
+            },
+            onError: (error) => {
+                const err = error as { code?: number; details?: { error_code?: string } };
+                if (err?.code === 409 || err?.code === 428 || err?.details?.error_code === 'channel_revision_conflict') {
+                    // Keep the draft and the pinned revision; never auto-retry.
+                    setRevisionConflict(getApiErrorMessage(error, '渠道已被其他操作修改，请取消后重新打开编辑'));
+                }
+            },
         });
     };
 
@@ -385,6 +398,8 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                 const snapshot = captureKeyEditBase(channel);
                                 keyBase.current = snapshot;
                                 setKeyConflictSeen(false);
+                                setRevisionAtEdit(channel.config_revision ?? 0);
+                                setRevisionConflict(null);
                                 setFormData((prev) => ({
                                     ...prev, ...channelProtectionFields(channel), ...mappingSnapshot, ...cloakSnapshot,
                                     keys: keyEditRows(snapshot),
@@ -418,6 +433,9 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                     {keyConflict && <p ref={keyConflictRef} role="alert" className="mb-4 text-sm text-destructive">
                         {t('sections.keys')} · {conflictT('version_conflict')} · {t('actions.cancel')} → {t('actions.edit')}
                     </p>}
+                    {revisionConflict && <p role="alert" className="mb-4 text-sm text-destructive">
+                        {revisionConflict}
+                    </p>}
                     <ChannelForm
                         formData={formData}
                         onFormDataChange={setFormData}
@@ -426,6 +444,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                         submitText={t('actions.save')}
                         pendingText={keyConflict ? conflictT('version_conflict') : t('actions.saving')}
                         onCancel={() => {
+                            setRevisionConflict(null);
                             setIsEditing(false);
                         }}
                         cancelText={t('actions.cancel')}
@@ -444,6 +463,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                         type="button"
                         variant="secondary"
                         onClick={() => {
+                            setRevisionConflict(null);
                             setIsEditing(false);
                         }}
                         className="h-12 flex-1 rounded-2xl"

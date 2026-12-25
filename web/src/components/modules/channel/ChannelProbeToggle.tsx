@@ -29,7 +29,7 @@ export function ChannelProbeToggle({ channel }: { channel: Channel }) {
 
     const toggle = (next: boolean) => {
         // 显式 false 必须发出去；失败提示由 useUpdateChannel 的统一 onError 处理。
-        update.mutate({ id: channel.id, probe_enabled: next });
+        update.mutate({ id: channel.id, expected_revision: channel.config_revision ?? 0, probe_enabled: next });
     };
 
     return (

@@ -161,12 +161,13 @@ func (p *vertexProvider) Submit(ctx context.Context, request SubmitRequest) (*Su
 
 // vertexSettings 是解析并校验过的 Vertex 配置。
 type vertexSettings struct {
-	account   vertexServiceAccount
-	projectID string
-	location  string
-	bucket    string
-	prefix    string
-	baseURL   string
+	credentialGeneration int
+	account              vertexServiceAccount
+	projectID            string
+	location             string
+	bucket               string
+	prefix               string
+	baseURL              string
 }
 
 // objectName 拼出桶内的对象名。
@@ -226,21 +227,29 @@ func (p *vertexProvider) resolveSettings(channel ChannelContext) (vertexSettings
 	}
 
 	return vertexSettings{
-		account:   account,
-		projectID: projectID,
-		location:  location,
-		bucket:    bucket,
-		prefix:    prefix,
-		baseURL:   strings.TrimSpace(channel.BaseURL),
+		credentialGeneration: channel.CredentialGeneration,
+		account:              account,
+		projectID:            projectID,
+		location:             location,
+		bucket:               bucket,
+		prefix:               prefix,
+		baseURL:              strings.TrimSpace(channel.BaseURL),
 	}, nil
 }
 
 // accessToken 拿一个可用的 OAuth2 token（有缓存）。
+func vertexTokenCacheKey(settings vertexSettings) string {
+	return fmt.Sprintf("%s|%d|%s", settings.account.ClientEmail, settings.credentialGeneration, vertexScope)
+}
+
 func (p *vertexProvider) accessToken(ctx context.Context, client *http.Client, settings vertexSettings, seal func()) (string, error) {
-	cacheKey := settings.account.ClientEmail + "|" + vertexScope
+	cacheKey := vertexTokenCacheKey(settings)
 
 	p.tokenMu.Lock()
 	cached, ok := p.tokenCache[cacheKey]
+	if !ok && settings.credentialGeneration == 0 {
+		cached, ok = p.tokenCache[settings.account.ClientEmail+"|"+vertexScope]
+	}
 	p.tokenMu.Unlock()
 	// 提前一分钟当过期：留出余量，避免"刚好在请求途中过期"。
 	if ok && time.Now().Before(cached.expiresAt.Add(-time.Minute)) {
@@ -263,6 +272,7 @@ func (p *vertexProvider) accessToken(ctx context.Context, client *http.Client, s
 // invalidateToken 丢掉缓存（401 时用）。
 func (p *vertexProvider) invalidateToken(settings vertexSettings) {
 	p.tokenMu.Lock()
+	delete(p.tokenCache, vertexTokenCacheKey(settings))
 	delete(p.tokenCache, settings.account.ClientEmail+"|"+vertexScope)
 	p.tokenMu.Unlock()
 }

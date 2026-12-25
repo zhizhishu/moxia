@@ -193,9 +193,10 @@ func TestChannelHandlersMapInvalidAccessPlansToBadRequest(t *testing.T) {
 	renamed := "channel-plan-http-renamed"
 	for _, tc := range invalid {
 		rec := postChannelAccessPlanUpdate(t, map[string]any{
-			"id":              env.bound.ID,
-			"name":            renamed,
-			"access_plan_ids": tc.ids,
+			"id":                env.bound.ID,
+			"expected_revision": env.bound.ConfigRevision,
+			"name":              renamed,
+			"access_plan_ids":   tc.ids,
 		})
 		channelPlanRequireBadRequest(t, rec, "update with "+tc.name)
 		stored, err := op.ChannelGet(env.bound.ID, env.ctx)

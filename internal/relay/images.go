@@ -344,7 +344,7 @@ runIterator:
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				// 会话保持：更新粘性记录
 				if stickyEnabled {
-					balancer.SetStickyWithSessionKey(apiKeyID, requestModel, iter.StickySessionKey(clientSessionKey), channel.ID, usedKey.ID)
+					balancer.SetStickyWithSessionKeyGeneration(apiKeyID, requestModel, iter.StickySessionKey(clientSessionKey), channel.ID, usedKey.ID, channelKeyCredentialGeneration(channel, usedKey))
 				}
 
 				state.success = true

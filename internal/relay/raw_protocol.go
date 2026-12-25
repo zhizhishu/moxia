@@ -340,7 +340,8 @@ runIterator:
 					if rootHash == "" {
 						rootHash = op.ResponseSessionIDHash(strings.TrimSpace(upstreamResponseID))
 					}
-					recordResponsesSessionOwned(ctx, upstreamResponseID, channel.ID, usedKey.ID, apiKeyID, userID, rootHash, responseSessionSourceResponses)
+					generation := channelKeyCredentialGeneration(channel, usedKey)
+					recordResponsesSessionWithGeneration(ctx, upstreamResponseID, channel.ID, usedKey.ID, generation, apiKeyID, userID, rootHash, responseSessionSourceResponses, true)
 				}
 
 				costDelta := metrics.Stats.InputCost + metrics.Stats.OutputCost
@@ -355,7 +356,7 @@ runIterator:
 				})
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				if stickyEnabled {
-					balancer.SetStickyWithSessionKey(apiKeyID, requestModel, iter.StickySessionKey(clientSessionKey), channel.ID, usedKey.ID)
+					balancer.SetStickyWithSessionKeyGeneration(apiKeyID, requestModel, iter.StickySessionKey(clientSessionKey), channel.ID, usedKey.ID, channelKeyCredentialGeneration(channel, usedKey))
 				}
 
 				metrics.Save(ctx, true, nil, append(allAttempts, iter.Attempts()...))

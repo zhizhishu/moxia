@@ -47,7 +47,7 @@ func TestChannelUpdateInvalidQueueSettingsIsBadRequest(t *testing.T) {
 	}
 
 	// 只把 max_concurrent 改成 0：库里 queue_size=3 还在，合并后非法 → 400。
-	rec := postChannelUpdate(t, map[string]any{"id": channel.ID, "max_concurrent": 0})
+	rec := postChannelUpdate(t, map[string]any{"id": channel.ID, "expected_revision": channel.ConfigRevision, "max_concurrent": 0})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("an invalid queue configuration is a client parameter error (400), got %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -63,13 +63,13 @@ func TestChannelUpdateInvalidQueueSettingsIsBadRequest(t *testing.T) {
 	}
 
 	// 负数排队时长同样是参数错 → 400。
-	rec = postChannelUpdate(t, map[string]any{"id": channel.ID, "queue_timeout_ms": -1})
+	rec = postChannelUpdate(t, map[string]any{"id": channel.ID, "expected_revision": channel.ConfigRevision, "queue_timeout_ms": -1})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("a negative queue_timeout_ms is a client parameter error (400), got %d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// 合法更新照常 200，证明 400 只针对排队参数错、没有泛化。
-	rec = postChannelUpdate(t, map[string]any{"id": channel.ID, "queue_size": 5})
+	rec = postChannelUpdate(t, map[string]any{"id": channel.ID, "expected_revision": channel.ConfigRevision, "queue_size": 5})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("a valid queue update must still succeed, got %d body=%s", rec.Code, rec.Body.String())
 	}

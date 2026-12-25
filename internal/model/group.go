@@ -80,6 +80,9 @@ type GroupItem struct {
 	RoutingStats         RoutingRuntimeStats      `json:"-" gorm:"-"`
 	BillingModelSource   AccessBillingModelSource `json:"billing_model_source,omitempty" gorm:"-"`
 	BillingModelOverride string                   `json:"billing_model_override,omitempty" gorm:"-"`
+	// Runtime credential-generation snapshot for sticky validation (never persisted).
+	ChannelCredentialGeneration int         `json:"-" gorm:"-"`
+	ChannelKeyGenerations       map[int]int `json:"-" gorm:"-"`
 }
 
 // RoutingRuntimeStats is an in-memory, request-local snapshot used by smart

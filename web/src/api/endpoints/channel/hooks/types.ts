@@ -77,6 +77,11 @@ export interface ChannelProtectionView {
  */
 export type Channel = {
     id: number;
+    // Optimistic concurrency revision (new channels start at 1, legacy rows 0).
+    config_revision: number;
+    credential_generation?: number;
+    sync_pending?: boolean;
+    sync_message?: string;
     name: string;
     type: ChannelType;
     enabled: boolean;
@@ -142,7 +147,8 @@ export type Channel = {
 };
 
 // Internal type: backend may return null for slice fields; normalize to [] in select()
-export type ChannelServer = Omit<Channel, 'base_urls' | 'custom_header' | 'keys' | 'cloak' | 'discovered_models' | 'selected_models' | 'access_plan_ids'> & {
+export type ChannelServer = Omit<Channel, 'base_urls' | 'custom_header' | 'keys' | 'cloak' | 'discovered_models' | 'selected_models' | 'access_plan_ids' | 'config_revision'> & {
+    config_revision?: number;
     base_urls: BaseUrl[] | null;
     custom_header: CustomHeader[] | null;
     cloak?: ChannelCloak | null;
@@ -212,6 +218,7 @@ export type CreateChannelRequest = {
  */
 export type UpdateChannelRequest = {
     id: number;
+    expected_revision: number;
     name?: string;
     type?: ChannelType;
     enabled?: boolean;
@@ -328,6 +335,7 @@ export type ChannelCSVImportRowResult = {
     action: 'created' | 'updated' | 'skipped' | 'failed' | string;
     channel_id?: number;
     error?: string;
+    warning?: string;
 };
 
 export type ChannelCSVImportResult = {

@@ -286,7 +286,7 @@ func prioritizeRawProtocolResponsesOwner(ctx context.Context, iter *balancer.Ite
 		return
 	}
 	// Do not steer routing toward the owner's channel for a borrowed cursor.
-	if !responsesSessionOwnerMatches(owner, reqTokenID, reqUserID) {
+	if !responsesSessionOwnerMatches(owner, reqTokenID, reqUserID) || responsesSessionEntryRetired(owner) {
 		return
 	}
 	iter.PrioritizeOwnerChannel(owner.channelID)
@@ -302,8 +302,9 @@ func shouldForwardRawProtocolResponsesCursor(ctx context.Context, iter *balancer
 			iter != nil &&
 			iter.IsStickyChannelKey(channelID, channelKeyID)
 	}
-	// A cursor owned by another tenant is never forwarded upstream (fail-closed).
-	if !responsesSessionOwnerMatches(owner, reqTokenID, reqUserID) {
+	// A cursor owned by another tenant or a retired credential generation is never
+	// forwarded upstream (fail-closed), and never downgraded to an unknown cursor.
+	if !responsesSessionOwnerMatches(owner, reqTokenID, reqUserID) || responsesSessionEntryRetired(owner) {
 		return false
 	}
 	return owner.channelID == channelID && owner.channelKeyID == channelKeyID

@@ -23,6 +23,10 @@ export function useChannelList(options?: { enabled?: boolean }) {
         select: (data) => data.map((item) => ({
             raw: ({
                 ...item,
+                config_revision: item.config_revision ?? 0,
+                credential_generation: item.credential_generation ?? 0,
+                sync_pending: item.sync_pending ?? false,
+                sync_message: item.sync_message ?? '',
                 base_urls: item.base_urls ?? [],
                 custom_header: item.custom_header ?? [],
                 cloak: item.cloak ?? { mode: 'auto', profile_id: 0 },

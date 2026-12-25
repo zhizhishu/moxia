@@ -24,17 +24,24 @@ const (
 const CapabilityEmbeddings = "embeddings"
 
 type Channel struct {
-	ID                int               `json:"id" gorm:"primaryKey"`
-	Name              string            `json:"name" gorm:"unique;not null"`
-	Type              ChannelType       `json:"type"`
-	Enabled           bool              `json:"enabled" gorm:"default:true"`
-	Priority          int               `json:"priority" gorm:"default:0"`
-	MaxConcurrent     int               `json:"max_concurrent" gorm:"default:0"`      // 单渠道并发上限(在途+预约请求数), 0=不限. 达到上限后该渠道在选路中降档(让请求铺到其它渠道), 但不硬拉黑(无更优时仍可用)
-	RPMLimit          int               `json:"rpm_limit" gorm:"default:0"`           // 每分钟发往上游的尝试数上限(含失败、救援、竞速、探测, 滑动60秒, 发送前原子预占), 0=不限.  feat/rpm-tpm 起是硬闸门: 占不到名额就跳下一渠道, 全满排队后 429
-	TPMLimit          int               `json:"tpm_limit" gorm:"default:0"`           // 每分钟发往上游的 token 上限(滑动60秒, 估算输入+观测输出混合口径, 第一档), 0=不限. 与 RPM 同一闸门/同一拦截语义
-	QueueSize         int               `json:"queue_size" gorm:"default:0"`          // 硬限流闸门占不到位时最多让几个请求排队(按渠道整体算, 跨key/模型), 0=不排队. 照 axonhub ChannelRateLimit.QueueSize 搬过来
-	QueueTimeoutMs    int               `json:"queue_timeout_ms" gorm:"default:0"`    // 排队最多等多少毫秒, 0=默认3000. 只在 QueueSize>0 时生效, 而 QueueSize>0 要求 MaxConcurrent>0
-	KeySelectStrategy KeySelectStrategy `json:"key_select_strategy" gorm:"default:0"` // key 选取策略: 0=成本均衡(默认,按TotalCost升序) 1=同key优先(粘住最小ID的健康key,只在它冷却时让位、恢复即切回,最大化按key的prompt缓存命中)
+	ID int `json:"id" gorm:"primaryKey"`
+	// ConfigRevision is the optimistic-concurrency revision of channel configuration.
+	// New channels start at 1; legacy rows created before migration 050 are 0.
+	ConfigRevision int `json:"config_revision" gorm:"not null;default:0"`
+	// CredentialGeneration increments only when credential material actually changes.
+	// Sessions/sticky/vertex caches bind to the selected credential generation to
+	// prevent ABA replay after a key rotation. New channels start at 1; legacy 0.
+	CredentialGeneration int               `json:"credential_generation" gorm:"not null;default:0"`
+	Name                 string            `json:"name" gorm:"unique;not null"`
+	Type                 ChannelType       `json:"type"`
+	Enabled              bool              `json:"enabled" gorm:"default:true"`
+	Priority             int               `json:"priority" gorm:"default:0"`
+	MaxConcurrent        int               `json:"max_concurrent" gorm:"default:0"`      // 单渠道并发上限(在途+预约请求数), 0=不限. 达到上限后该渠道在选路中降档(让请求铺到其它渠道), 但不硬拉黑(无更优时仍可用)
+	RPMLimit             int               `json:"rpm_limit" gorm:"default:0"`           // 每分钟发往上游的尝试数上限(含失败、救援、竞速、探测, 滑动60秒, 发送前原子预占), 0=不限.  feat/rpm-tpm 起是硬闸门: 占不到名额就跳下一渠道, 全满排队后 429
+	TPMLimit             int               `json:"tpm_limit" gorm:"default:0"`           // 每分钟发往上游的 token 上限(滑动60秒, 估算输入+观测输出混合口径, 第一档), 0=不限. 与 RPM 同一闸门/同一拦截语义
+	QueueSize            int               `json:"queue_size" gorm:"default:0"`          // 硬限流闸门占不到位时最多让几个请求排队(按渠道整体算, 跨key/模型), 0=不排队. 照 axonhub ChannelRateLimit.QueueSize 搬过来
+	QueueTimeoutMs       int               `json:"queue_timeout_ms" gorm:"default:0"`    // 排队最多等多少毫秒, 0=默认3000. 只在 QueueSize>0 时生效, 而 QueueSize>0 要求 MaxConcurrent>0
+	KeySelectStrategy    KeySelectStrategy `json:"key_select_strategy" gorm:"default:0"` // key 选取策略: 0=成本均衡(默认,按TotalCost升序) 1=同key优先(粘住最小ID的健康key,只在它冷却时让位、恢复即切回,最大化按key的prompt缓存命中)
 	// DisableCircuitBreaker turns this channel into a "no circuit breaker" pass-through:
 	// it forwards EVERY request to the upstream like a direct client — never
 	// short-circuited by the per-(channel,key,model) breaker, never benched by key
@@ -165,6 +172,10 @@ type Channel struct {
 	// 路由档案下（见 op/access_plan_member.go），成员只是「这个档认这个渠道」的授权位。
 	// 写成关联会让 ChannelGet 这类中继读取多一层无谓的预加载。
 	AccessPlanIDs []int `json:"access_plan_ids" gorm:"-"`
+	// SyncPending/SyncMessage report a committed channel write whose derived
+	// access-plan sync could not complete yet ("已保存待同步"). They are not columns.
+	SyncPending bool   `json:"sync_pending,omitempty" gorm:"-"`
+	SyncMessage string `json:"sync_message,omitempty" gorm:"-"`
 }
 
 type ChannelCircuitStatus struct {
@@ -213,14 +224,17 @@ func (c ChannelCloak) NormalizedFastMode() string {
 }
 
 type ChannelKey struct {
-	ID               int     `json:"id" gorm:"primaryKey"`
-	ChannelID        int     `json:"channel_id"`
-	Enabled          bool    `json:"enabled" gorm:"default:true"`
-	ChannelKey       string  `json:"channel_key"`
-	StatusCode       int     `json:"status_code"`
-	LastUseTimeStamp int64   `json:"last_use_time_stamp"`
-	TotalCost        float64 `json:"total_cost"`
-	Remark           string  `json:"remark"`
+	ID        int `json:"id" gorm:"primaryKey"`
+	ChannelID int `json:"channel_id"`
+	// CredentialGeneration is the credential generation of this key material. It is
+	// stamped when the key is created or its channel_key material is replaced.
+	CredentialGeneration int     `json:"-" gorm:"not null;default:0"`
+	Enabled              bool    `json:"enabled" gorm:"default:true"`
+	ChannelKey           string  `json:"channel_key"`
+	StatusCode           int     `json:"status_code"`
+	LastUseTimeStamp     int64   `json:"last_use_time_stamp"`
+	TotalCost            float64 `json:"total_cost"`
+	Remark               string  `json:"remark"`
 	// DisabledReason/DisabledAt record WHY a key was last quarantined (e.g. an auth
 	// error) and when, for operator visibility. They are set when the key's last
 	// upstream status indicates a dead key and cleared on the next healthy (2xx)
@@ -236,7 +250,10 @@ type ChannelKey struct {
 
 // ChannelUpdateRequest 渠道更新请求 - 仅包含变更的数据
 type ChannelUpdateRequest struct {
-	ID                    int                 `json:"id" binding:"required"`
+	ID int `json:"id" binding:"required"`
+	// ExpectedRevision is the config_revision the caller observed. Required by the
+	// admin HTTP endpoint (missing -> 428); stale -> 409 channel_revision_conflict.
+	ExpectedRevision      *int                `json:"expected_revision,omitempty"`
 	Name                  *string             `json:"name,omitempty"`
 	Type                  *ChannelType        `json:"type,omitempty"`
 	Enabled               *bool               `json:"enabled,omitempty"`

@@ -75,6 +75,13 @@ func GroupGetEnabledMap(name string, ctx context.Context) (model.Group, error) {
 			continue
 		}
 		item.ModelName, item.UpstreamResolved = wire, true
+		item.ChannelCredentialGeneration = ch.CredentialGeneration
+		item.ChannelKeyGenerations = make(map[int]int, len(ch.Keys))
+		for _, key := range ch.Keys {
+			if key.ID != 0 {
+				item.ChannelKeyGenerations[key.ID] = key.CredentialGeneration
+			}
+		}
 		items = append(items, item)
 	}
 	if len(items) == 0 {
@@ -133,12 +140,20 @@ func groupFallbackFromChannels(name string) (model.Group, error) {
 		if !ch.Enabled || !channelServesModel(ch, clean) {
 			continue
 		}
+		keyGenerations := make(map[int]int, len(ch.Keys))
+		for _, key := range ch.Keys {
+			if key.ID != 0 {
+				keyGenerations[key.ID] = key.CredentialGeneration
+			}
+		}
 		items = append(items, model.GroupItem{
-			ChannelID:     ch.ID,
-			ModelName:     clean,
-			Priority:      ch.Priority,
-			Weight:        1,
-			RoutingWeight: 1,
+			ChannelID:                   ch.ID,
+			ModelName:                   clean,
+			Priority:                    ch.Priority,
+			Weight:                      1,
+			RoutingWeight:               1,
+			ChannelCredentialGeneration: ch.CredentialGeneration,
+			ChannelKeyGenerations:       keyGenerations,
 		})
 	}
 	if len(items) == 0 {

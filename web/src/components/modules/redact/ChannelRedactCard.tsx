@@ -49,7 +49,7 @@ export function ChannelRedactCard({ stats }: { stats?: RedactStats }) {
     const planIDs = useMemo(() => (planList ?? []).map((plan) => plan.id), [planList]);
 
     // 复用现有渠道 mutation 钩子：失败提示由钩子统一走 getApiErrorMessage，调用点只补成功反馈。
-    const patchChannel = (payload: { id: number; redact_flags: string }) =>
+    const patchChannel = (payload: { id: number; expected_revision: number; redact_flags: string }) =>
         updateChannel.mutate(payload, {
             onSuccess: () => toast.success(t('toast.saved')),
         });
@@ -213,7 +213,7 @@ export function ChannelRedactCard({ stats }: { stats?: RedactStats }) {
                                                     scope="channel"
                                                     inherited={inherits}
                                                     disabled={updateChannel.isPending}
-                                                    onChange={(next) => patchChannel({ id: raw.id, redact_flags: next })}
+                                                    onChange={(next) => patchChannel({ id: raw.id, expected_revision: raw.config_revision ?? 0, redact_flags: next })}
                                                 />
                                                 <p className="mt-2 text-xs leading-5 text-muted-foreground">
                                                     {t('channel.effective', { flags: effectiveLabel })}
@@ -224,7 +224,7 @@ export function ChannelRedactCard({ stats }: { stats?: RedactStats }) {
                                                             type="button"
                                                             variant="outline"
                                                             size="sm"
-                                                            onClick={() => patchChannel({ id: raw.id, redact_flags: '' })}
+                                                            onClick={() => patchChannel({ id: raw.id, expected_revision: raw.config_revision ?? 0, redact_flags: '' })}
                                                             disabled={updateChannel.isPending}
                                                         >
                                                             {t('channel.restoreInherit')}

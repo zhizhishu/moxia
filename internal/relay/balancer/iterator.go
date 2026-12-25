@@ -61,7 +61,7 @@ func NewIteratorWithSession(group model.Group, apiKeyID int, requestModel, clien
 		stickyTTL := time.Duration(keepTime) * time.Second
 		if sticky := GetStickyWithSessionKey(apiKeyID, requestModel, PlanStickySessionKey(group.AccessPlanID, clientSessionKey), stickyTTL); sticky != nil {
 			for i, item := range candidates {
-				if item.ChannelID == sticky.ChannelID {
+				if item.ChannelID == sticky.ChannelID && stickyGenerationCurrent(item, sticky) {
 					tripped, _ := IsTripped(sticky.ChannelID, sticky.ChannelKeyID, item.ModelName)
 					keyRuntime := SnapshotKeyRuntime(sticky.ChannelID, sticky.ChannelKeyID, item.ModelName)
 					if tripped || keyRuntime.CooldownRemainingMs > 0 {
@@ -109,6 +109,21 @@ func NewIteratorWithSession(group model.Group, apiKeyID int, requestModel, clien
 		DecisionLogHook(requestModel, it)
 	}
 	return it
+}
+
+func stickyGenerationCurrent(item model.GroupItem, sticky *SessionEntry) bool {
+	if sticky == nil || sticky.CredentialGeneration == 0 {
+		return true
+	}
+	if item.ChannelKeyGenerations != nil {
+		if generation, ok := item.ChannelKeyGenerations[sticky.ChannelKeyID]; ok {
+			return generation == sticky.CredentialGeneration
+		}
+	}
+	if item.ChannelCredentialGeneration > 0 {
+		return item.ChannelCredentialGeneration == sticky.CredentialGeneration
+	}
+	return true
 }
 
 // SameRoutingTier reports whether two candidates occupy the SAME hard routing tier for
