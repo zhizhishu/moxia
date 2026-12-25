@@ -213,6 +213,11 @@ func buildRawResponsesPassthroughHeaders(outboundRequest *http.Request, c *gin.C
 		outboundRequest.Header.Add("Authorization", "Bearer "+channelKey)
 		order = append(order, "Authorization")
 	}
+	if !seen["user-agent"] {
+		// Suppress net/http's implicit Go-http-client default UA: a client that sent
+		// no User-Agent must reach the upstream with no User-Agent at all.
+		outboundRequest.Header["User-Agent"] = []string{""}
+	}
 	return order
 }
 
