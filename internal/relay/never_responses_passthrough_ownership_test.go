@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/requestctx"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
@@ -49,6 +50,25 @@ func neverPassthroughSessionHeaders() ([]string, map[string][]string) {
 	return rawNames, headers
 }
 
+func createNeverPassthroughTestKey(t *testing.T, username, keyName string) (int, int) {
+	t.Helper()
+	user, err := op.UserCreate(dbmodel.UserCreateRequest{
+		Username: username,
+		Password: "never-passthrough-password",
+		Role:     dbmodel.UserRoleUser,
+		Status:   dbmodel.UserStatusActive,
+		Balance:  10,
+	}, context.Background())
+	if err != nil {
+		t.Fatalf("create user %s: %v", username, err)
+	}
+	key := dbmodel.APIKey{UserID: user.ID, Name: keyName, APIKey: "sk-moxia-" + keyName, Enabled: true}
+	if err := op.APIKeyCreate(&key, context.Background()); err != nil {
+		t.Fatalf("create api key %s: %v", keyName, err)
+	}
+	return key.ID, user.ID
+}
+
 func reloadNeverPassthroughKeyID(t *testing.T, ctx context.Context, channelID int) int {
 	t.Helper()
 	reloaded, err := op.ChannelGet(channelID, ctx)
@@ -71,14 +91,15 @@ func TestNeverResponsesPassthroughSessionOwnershipKeepsSameOwnerBytes(t *testing
 	channel := createNeverPassthroughChannel(t, upstream.baseURL(), "gpt-5.6-sol", nil)
 	keyID := reloadNeverPassthroughKeyID(t, ctx, channel.ID)
 
+	ownerKeyID, ownerUserID := createNeverPassthroughTestKey(t, "mw26-never-owner-a", "mw26-never-owner-a-key")
 	const cursor = "resp_owner_a_main_same"
 	const encrypted = "gAAAAABownerA_main_same"
-	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID, 101, 0, "", responseSessionSourceResponses)
+	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID, ownerKeyID, ownerUserID, "", responseSessionSourceResponses)
 
 	rawNames, headers := neverPassthroughSessionHeaders()
 	rawBody := `{"model":"gpt-5.6-sol","stream":true,"previous_response_id":"` + cursor + `","input":[{"type":"reasoning","encrypted_content":"` + encrypted + `"},{"type":"message","role":"user","content":"continue"}]}`
 
-	rec := doNeverPassthroughRequestAs(t, "/v1/responses", rawBody, rawNames, headers, 101, 0)
+	rec := doNeverPassthroughRequestAs(t, "/v1/responses", rawBody, rawNames, headers, ownerKeyID, ownerUserID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("owner status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -101,15 +122,17 @@ func TestNeverResponsesPassthroughSessionOwnershipDropsForeignOwnerData(t *testi
 	channel := createNeverPassthroughChannel(t, upstream.baseURL(), "gpt-5.6-sol", nil)
 	keyID := reloadNeverPassthroughKeyID(t, ctx, channel.ID)
 
+	ownerKeyID, ownerUserID := createNeverPassthroughTestKey(t, "mw26-never-owner-a", "mw26-never-owner-a-key")
+	borrowerKeyID, borrowerUserID := createNeverPassthroughTestKey(t, "mw26-never-borrower-b", "mw26-never-borrower-b-key")
 	const cursor = "resp_owner_a_main_foreign"
 	const encrypted = "gAAAAABownerA_main_foreign"
-	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID, 101, 0, "", responseSessionSourceResponses)
+	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID, ownerKeyID, ownerUserID, "", responseSessionSourceResponses)
 
 	rawNames, headers := neverPassthroughSessionHeaders()
 	rawBody := `{"model":"gpt-5.6-sol","stream":true,"previous_response_id":"` + cursor + `","input":[{"type":"reasoning","encrypted_content":"` + encrypted + `"},{"type":"message","role":"user","content":"continue"}]}`
 
 	// User B borrows user A's cursor + encrypted reasoning item: neither may reach upstream.
-	rec := doNeverPassthroughRequestAs(t, "/v1/responses", rawBody, rawNames, headers, 202, 0)
+	rec := doNeverPassthroughRequestAs(t, "/v1/responses", rawBody, rawNames, headers, borrowerKeyID, borrowerUserID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("foreign tenant status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -143,15 +166,16 @@ func TestNeverResponsesPassthroughSessionOwnershipDropsOtherChannelKeyData(t *te
 	channel := createNeverPassthroughChannel(t, upstream.baseURL(), "gpt-5.6-sol", nil)
 	keyID := reloadNeverPassthroughKeyID(t, ctx, channel.ID)
 
+	ownerKeyID, ownerUserID := createNeverPassthroughTestKey(t, "mw26-never-owner-a", "mw26-never-owner-a-key")
 	const cursor = "resp_owner_a_main_other_key"
 	const encrypted = "gAAAAABownerA_main_other_key"
 	// Same tenant, but the recorded owner belongs to a different channel key.
-	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID+777, 101, 0, "", responseSessionSourceResponses)
+	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID+777, ownerKeyID, ownerUserID, "", responseSessionSourceResponses)
 
 	rawNames, headers := neverPassthroughSessionHeaders()
 	rawBody := `{"model":"gpt-5.6-sol","stream":true,"previous_response_id":"` + cursor + `","input":[{"type":"reasoning","encrypted_content":"` + encrypted + `"},{"type":"message","role":"user","content":"continue"}]}`
 
-	rec := doNeverPassthroughRequestAs(t, "/v1/responses", rawBody, rawNames, headers, 101, 0)
+	rec := doNeverPassthroughRequestAs(t, "/v1/responses", rawBody, rawNames, headers, ownerKeyID, ownerUserID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("other key status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -182,16 +206,18 @@ func TestNeverResponsesCompactPassthroughSessionOwnership(t *testing.T) {
 	channel := createNeverPassthroughChannel(t, upstream.baseURL(), "gpt-5.6-sol", nil)
 	keyID := reloadNeverPassthroughKeyID(t, ctx, channel.ID)
 
+	ownerKeyID, ownerUserID := createNeverPassthroughTestKey(t, "mw26-never-owner-a", "mw26-never-owner-a-key")
+	borrowerKeyID, borrowerUserID := createNeverPassthroughTestKey(t, "mw26-never-borrower-b", "mw26-never-borrower-b-key")
 	const cursor = "resp_owner_a_compact"
 	const encrypted = "gAAAAABownerA_compact"
-	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID, 101, 0, "", responseSessionSourceResponses)
+	recordResponsesSessionOwned(context.Background(), cursor, channel.ID, keyID, ownerKeyID, ownerUserID, "", responseSessionSourceResponses)
 
 	rawNames, headers := neverPassthroughSessionHeaders()
 	headers["accept"] = []string{"application/json"}
 	rawBody := `{"model":"gpt-5.6-sol","previous_response_id":"` + cursor + `","input":[{"type":"reasoning","encrypted_content":"` + encrypted + `"},{"type":"message","role":"user","content":"compact this"}]}`
 
 	// Same owner/channel/key keeps the compact raw body byte-for-byte.
-	rec := doNeverPassthroughRequestAs(t, "/v1/responses/compact", rawBody, rawNames, headers, 101, 0)
+	rec := doNeverPassthroughRequestAs(t, "/v1/responses/compact", rawBody, rawNames, headers, ownerKeyID, ownerUserID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("compact owner status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -204,7 +230,7 @@ func TestNeverResponsesCompactPassthroughSessionOwnership(t *testing.T) {
 	}
 
 	// User B borrows user A's compact cursor + encrypted reasoning item.
-	rec = doNeverPassthroughRequestAs(t, "/v1/responses/compact", rawBody, rawNames, headers, 202, 0)
+	rec = doNeverPassthroughRequestAs(t, "/v1/responses/compact", rawBody, rawNames, headers, borrowerKeyID, borrowerUserID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("compact foreign tenant status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -230,9 +256,9 @@ func TestNeverResponsesCompactPassthroughSessionOwnership(t *testing.T) {
 	// Same tenant but recorded owner key differs: also falls back and strips A's data.
 	const otherCursor = "resp_owner_a_compact_other_key"
 	const otherEncrypted = "gAAAAABownerA_compact_other_key"
-	recordResponsesSessionOwned(context.Background(), otherCursor, channel.ID, keyID+777, 101, 0, "", responseSessionSourceResponses)
+	recordResponsesSessionOwned(context.Background(), otherCursor, channel.ID, keyID+777, ownerKeyID, ownerUserID, "", responseSessionSourceResponses)
 	otherBody := `{"model":"gpt-5.6-sol","previous_response_id":"` + otherCursor + `","input":[{"type":"reasoning","encrypted_content":"` + otherEncrypted + `"},{"type":"message","role":"user","content":"compact this"}]}`
-	rec = doNeverPassthroughRequestAs(t, "/v1/responses/compact", otherBody, rawNames, headers, 101, 0)
+	rec = doNeverPassthroughRequestAs(t, "/v1/responses/compact", otherBody, rawNames, headers, ownerKeyID, ownerUserID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("compact other key status=%d body=%s", rec.Code, rec.Body.String())
 	}

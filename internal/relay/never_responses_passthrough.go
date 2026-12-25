@@ -148,7 +148,6 @@ func (ra *relayAttempt) rawPassthroughOwnershipFallbackReason() (string, bool) {
 	}
 	tenantMatches := ok && responsesSessionOwnerMatches(owner, ra.apiKeyID, ra.userID)
 	attemptMatches := tenantMatches && ra.channel.ID == owner.channelID && ra.usedKey.ID == owner.channelKeyID
-	foreignOwner := ok && !attemptMatches
 	if previous != "" {
 		switch {
 		case ok && !tenantMatches:
@@ -165,9 +164,6 @@ func (ra *relayAttempt) rawPassthroughOwnershipFallbackReason() (string, bool) {
 		case storeDisabled || !ra.canTrustStickyForUnknownResponsesCursor():
 			return "unknown_session_cursor", false
 		}
-	}
-	if hasEncrypted && foreignOwner {
-		return "foreign_encrypted_content_owner", true
 	}
 	return "", false
 }
