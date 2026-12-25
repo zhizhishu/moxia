@@ -38,6 +38,13 @@ func (ra *relayAttempt) handleStreamResponseAsNonStream(ctx context.Context, res
 	ra.resetResponseObservationForNewResponse()
 
 	if ct := response.Header.Get("Content-Type"); ct != "" && !strings.Contains(strings.ToLower(ct), "text/event-stream") {
+		if strings.Contains(strings.ToLower(ct), "json") {
+			// Some Responses-compatible upstreams ignore the forced stream=true and
+			// answer with one JSON body. Keep the non-stream client on the normal
+			// protected JSON path: unwrap encoding, project the client view, parse
+			// usage, and recompute Content-Length.
+			return ra.handleResponse(ctx, response, outAdapter)
+		}
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 16*1024))
 		return fmt.Errorf("upstream returned non-SSE content-type %q for forced responses stream request: %s", ct, string(body))
 	}
