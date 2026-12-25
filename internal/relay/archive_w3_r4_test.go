@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -275,6 +276,260 @@ func TestWave3R4NoDispatchArchiveUsesRequestLevelAttempt(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("images_local_400", func(t *testing.T) {
+		ctx := setupArchiveRelay(t)
+		enableArchive(t)
+		var hits atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			_, _ = io.ReadAll(r.Body)
+			http.Error(w, `{"error":{"message":"should-not-run"}}`, http.StatusInternalServerError)
+		}))
+		t.Cleanup(upstream.Close)
+		modelName := "r4-images-local-400"
+		createPathTestChannel(t, ctx, "r4-images-local-400", outbound.OutboundTypeGemini, upstream.URL, modelName, nil)
+		img := fakeImage(t, 2048)
+		body, _ := json.Marshal(map[string]any{
+			"model": modelName,
+			"image": "data:image/png;base64," + b64(img),
+		})
+		rec, c := newPathTestGin(http.MethodPost, "/v1/images/generations", string(body))
+		ImagesHandler("/images/generations", c)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("images local 400 status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if got := hits.Load(); got != 0 {
+			t.Fatalf("local 400 reached upstream: hits=%d", got)
+		}
+		archiveWaitAll(t)
+		if err := op.RelayLogSaveDBTask(ctx); err != nil {
+			t.Fatal(err)
+		}
+		logs := logsByModel(t, modelName)
+		if len(logs) != 1 {
+			t.Fatalf("logs = %d, want 1", len(logs))
+		}
+		view, err := op.RelayLogAttachmentList(ctx, logs[0].ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertArchiveAttachmentAttempt(t, view, 0, sha(img))
+	})
+}
+
+func assertArchiveAttachmentAttempt(t *testing.T, view dbmodel.RelayLogAttachmentView, wantAttempt int, wantHash string) {
+	t.Helper()
+	all := append(append(append(append([]dbmodel.RelayLogAttachment{}, view.Saved...), view.Pending...), view.Omitted...), view.Unavailable...)
+	if len(all) == 0 {
+		t.Fatalf("expected attachment rows, got empty view: %+v", view)
+	}
+	foundHash := false
+	for _, a := range all {
+		if a.Attempt != wantAttempt {
+			t.Fatalf("attachment attempt = %d, want %d: %+v (view=%+v)", a.Attempt, wantAttempt, a, view)
+		}
+		if a.Hash == wantHash {
+			foundHash = true
+		}
+	}
+	if !foundHash {
+		t.Fatalf("attachment hash %s missing: %+v", wantHash, view)
+	}
+}
+
+// R4-c/R4-f: a single real upstream dispatch that fails (500) must keep its
+// real attempt number for images/raw attachments, while local no-dispatch
+// requests stay at request-level attempt 0.
+func TestWave3R4SingleDispatchedFailureKeepsAttemptNumber(t *testing.T) {
+	t.Run("images", func(t *testing.T) {
+		ctx := setupArchiveRelay(t)
+		enableArchive(t)
+		if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
+			t.Fatal(err)
+		}
+		var hits atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			_, _ = io.ReadAll(r.Body)
+			http.Error(w, `{"error":{"message":"boom"}}`, http.StatusInternalServerError)
+		}))
+		t.Cleanup(upstream.Close)
+		modelName := "r4-images-single-fail"
+		createPathTestChannel(t, ctx, "r4-images-single-fail", outbound.OutboundTypeOpenAIChat, upstream.URL, modelName, nil)
+		img := fakeImage(t, 2048)
+		body, _ := json.Marshal(map[string]any{
+			"model": modelName, "prompt": "edit this",
+			"image": "data:image/png;base64," + b64(img),
+		})
+		rec, c := newPathTestGin(http.MethodPost, "/v1/images/edits", string(body))
+		ImagesHandler("/images/edits", c)
+		if rec.Code == http.StatusOK {
+			t.Fatalf("images failure unexpectedly succeeded: %s", rec.Body.String())
+		}
+		if got := hits.Load(); got != 1 {
+			t.Fatalf("images upstream hits = %d, want 1", got)
+		}
+		archiveWaitAll(t)
+		if err := op.RelayLogSaveDBTask(ctx); err != nil {
+			t.Fatal(err)
+		}
+		logs := logsByModel(t, modelName)
+		if len(logs) != 1 {
+			t.Fatalf("logs = %d, want 1", len(logs))
+		}
+		if len(logs[0].Attempts) != 1 || logs[0].Attempts[0].AttemptNum != 1 || logs[0].Attempts[0].Status != dbmodel.AttemptFailed {
+			t.Fatalf("images attempts = %+v", logs[0].Attempts)
+		}
+		view, err := op.RelayLogAttachmentList(ctx, logs[0].ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertArchiveAttachmentAttempt(t, view, 1, sha(img))
+	})
+
+	t.Run("raw", func(t *testing.T) {
+		ctx := setupArchiveRelay(t)
+		enableArchive(t)
+		if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
+			t.Fatal(err)
+		}
+		var hits atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			_, _ = io.ReadAll(r.Body)
+			http.Error(w, `{"error":{"message":"boom"}}`, http.StatusInternalServerError)
+		}))
+		t.Cleanup(upstream.Close)
+		modelName := "r4-raw-single-fail"
+		createRawProtocolGroup(t, ctx, upstream.URL, modelName, modelName, "r4-raw-key")
+		img := fakeImage(t, 2048)
+		body := `{"model":"` + modelName + `","image":"data:image/png;base64,` + b64(img) + `"}`
+		rec, c := newPathTestGin(http.MethodPost, "/v1/rerank", body)
+		RawProtocolHandler(RawProtocolOptions{Endpoint: "/rerank", Name: "rerank"}, c)
+		if rec.Code == http.StatusOK {
+			t.Fatalf("raw failure unexpectedly succeeded: %s", rec.Body.String())
+		}
+		if got := hits.Load(); got != 1 {
+			t.Fatalf("raw upstream hits = %d, want 1", got)
+		}
+		archiveWaitAll(t)
+		if err := op.RelayLogSaveDBTask(ctx); err != nil {
+			t.Fatal(err)
+		}
+		logs := logsByModel(t, modelName)
+		if len(logs) != 1 {
+			t.Fatalf("logs = %d, want 1", len(logs))
+		}
+		if len(logs[0].Attempts) != 1 || logs[0].Attempts[0].AttemptNum != 1 || logs[0].Attempts[0].Status != dbmodel.AttemptFailed {
+			t.Fatalf("raw attempts = %+v", logs[0].Attempts)
+		}
+		view, err := op.RelayLogAttachmentList(ctx, logs[0].ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertArchiveAttachmentAttempt(t, view, 1, sha(img))
+	})
+}
+
+// R4-g: OFF archive must not copy the hash slice or touch staging storage for
+// historical SHA hashes (keep-enabled legacy image capture).
+func TestWave3R4ArchiveOffSkipsStagingLockAndCopy(t *testing.T) {
+	ctx := setupArchiveRelay(t)
+	if err := op.SettingSetString(dbmodel.SettingKeyRelayLogKeepEnabled, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.SettingSetString(dbmodel.SettingKeyArchiveAsyncEnabled, "false"); err != nil {
+		t.Fatal(err)
+	}
+	img := fakeImage(t, 2048)
+	before := ArchiveCaptureStatsSnapshot()
+
+	in := []string{sha(img), strings.Repeat("a", 64)}
+	out := releaseArchiveTokensForField(in, "request_content", nil)
+	if len(out) != len(in) || &out[0] != &in[0] {
+		t.Fatalf("OFF release copied hash slice: in=%p out=%p", &in[0], &out[0])
+	}
+	for i := range in {
+		if out[i] != in[i] {
+			t.Fatalf("OFF release changed hash[%d]: %q != %q", i, out[i], in[i])
+		}
+	}
+
+	l := &upstreamBodyLog{}
+	l.archive = archiveCaptureMeta{snapshotted: true}
+	orig := []string{sha(img), strings.Repeat("b", 64)}
+	l.contentImageHashes = orig
+	if got := l.contentWithImagesField("request_content", func(c *imageCapture) string { return `{"text":"no image"}` }); got != `{"text":"no image"}` {
+		t.Fatalf("content changed: %s", got)
+	}
+	if len(l.contentImageHashes) != len(orig) || &l.contentImageHashes[0] != &orig[0] {
+		t.Fatalf("OFF contentWithImagesField copied hash slice: orig=%p got=%p", &orig[0], &l.contentImageHashes[0])
+	}
+	if st := ArchiveCaptureStatsSnapshot(); st.StagingBatches != before.StagingBatches || st.StagingBytes != before.StagingBytes {
+		t.Fatalf("OFF staging state changed: before=%+v after=%+v", before, st)
+	}
+
+	code, _, _ := runArchiveChat(t, ctx, "r4-off-fast-path", b64(img))
+	if code != http.StatusOK {
+		t.Fatalf("OFF request failed: %d", code)
+	}
+	archiveWaitAll(t)
+	if err := op.RelayLogSaveDBTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	logs := logsByModel(t, "r4-off-fast-path")
+	if len(logs) != 1 {
+		t.Fatalf("logs = %d, want 1", len(logs))
+	}
+	if strings.Contains(logs[0].RequestContent, "[image pending:") {
+		t.Fatalf("OFF request used archive placeholder: %.200s", logs[0].RequestContent)
+	}
+	if !strings.Contains(logs[0].RequestContent, sha(img)) {
+		t.Fatalf("OFF legacy SHA missing from request content: %.300s", logs[0].RequestContent)
+	}
+	after := ArchiveCaptureStatsSnapshot()
+	if after.StagingBatches != before.StagingBatches || after.StagingBytes != before.StagingBytes || after.Seen != before.Seen {
+		t.Fatalf("OFF request entered archive staging: before=%+v after=%+v", before, after)
+	}
+}
+
+// R4-h: chat→images bridge local early return (Gemini mask rejected before
+// http.Client.Do) never dispatched, so attachments must stay at attempt 0.
+func TestWave3R4ChatImagesBridgeNoDispatchUsesRequestLevelAttempt(t *testing.T) {
+	ctx := setupArchiveRelay(t)
+	enableArchive(t)
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.ReadAll(r.Body)
+		http.Error(w, `{"error":{"message":"should-not-run"}}`, http.StatusInternalServerError)
+	}))
+	t.Cleanup(upstream.Close)
+	modelName := "r4-bridge-mask"
+	createImageBridgeGroup(t, ctx, upstream.URL, modelName, "gemini-2.5-flash-image", outbound.OutboundTypeGemini)
+	img := fakeImage(t, 2048)
+	body := `{"model":"` + modelName + `","input":[{"role":"user","content":[{"type":"input_text","text":"edit"},{"type":"input_image","image_url":"data:image/png;base64,` + b64(img) + `"}]}],"tools":[{"type":"image_generation","input_image_mask":{"file_id":"mask_1"}}]}`
+	rec := wave3P2Post(t, inbound.InboundTypeOpenAIResponse, "/v1/responses", body, nil, 0, 0)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("bridge local early return unexpectedly succeeded: %s", rec.Body.String())
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("bridge local early return reached upstream: hits=%d", got)
+	}
+	archiveWaitAll(t)
+	if err := op.RelayLogSaveDBTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	logs := logsByModel(t, modelName)
+	if len(logs) != 1 {
+		t.Fatalf("logs = %d, want 1", len(logs))
+	}
+	view, err := op.RelayLogAttachmentList(ctx, logs[0].ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertArchiveAttachmentAttempt(t, view, 0, sha(img))
 }
 
 func r4FoldBase64(s string, width int) string {
@@ -471,12 +726,15 @@ func TestWave3R4ImagesRetryReleasesSupersededContentTokens(t *testing.T) {
 	}
 	inImg := fakeImage(t, 2048)
 	outImg := fakeImage(t, 3000)
+	var firstHits, secondHits atomic.Int32
 	failUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		firstHits.Add(1)
 		_, _ = io.ReadAll(r.Body)
 		http.Error(w, `{"error":{"message":"boom"}}`, http.StatusInternalServerError)
 	}))
 	t.Cleanup(failUpstream.Close)
 	geminiUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secondHits.Add(1)
 		_, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"` + base64.StdEncoding.EncodeToString(outImg) + `"}}]},"finishReason":"STOP"}]}`))
@@ -517,9 +775,44 @@ func TestWave3R4ImagesRetryReleasesSupersededContentTokens(t *testing.T) {
 	if len(logs) != 1 {
 		t.Fatalf("logs = %d, want 1", len(logs))
 	}
+	if firstHits.Load() != 1 || secondHits.Load() != 1 {
+		t.Fatalf("both retry candidates must really run: first=%d second=%d", firstHits.Load(), secondHits.Load())
+	}
+	if len(logs[0].Attempts) < 2 {
+		t.Fatalf("expected failed then successful attempts, got %+v", logs[0].Attempts)
+	}
+	winnerAttempt := 0
+	for _, a := range logs[0].Attempts {
+		if a.Status == dbmodel.AttemptSuccess {
+			winnerAttempt = a.AttemptNum
+		}
+	}
+	if winnerAttempt <= 1 {
+		t.Fatalf("winner attempt = %d, want retry attempt >= 2: %+v", winnerAttempt, logs[0].Attempts)
+	}
 	view, err := op.RelayLogAttachmentList(ctx, logs[0].ID, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	all := append(append(append(append([]dbmodel.RelayLogAttachment{}, view.Saved...), view.Pending...), view.Omitted...), view.Unavailable...)
+	if len(all) == 0 || len(view.Saved) == 0 {
+		t.Fatalf("winner saved no non-empty attachments: %+v", view)
+	}
+	if len(view.Pending) != 0 || len(view.Omitted) != 0 || len(view.Unavailable) != 0 {
+		t.Fatalf("winner attachment view has non-saved rows: %+v", view)
+	}
+	winnerHashes := map[string]string{}
+	for _, a := range all {
+		if a.Attempt != winnerAttempt {
+			t.Fatalf("winner attachment attempt = %d, want %d: %+v", a.Attempt, winnerAttempt, a)
+		}
+		if a.Hash != sha(inImg) && a.Hash != sha(outImg) {
+			t.Fatalf("winner attachment has unexpected hash: %+v", a)
+		}
+		winnerHashes[a.Field] = a.Hash
+	}
+	if winnerHashes["upstream_request_body"] != sha(inImg) || winnerHashes["response_content"] != sha(outImg) {
+		t.Fatalf("winner attachments = %+v", view)
 	}
 	for _, rows := range [][]dbmodel.RelayLogAttachment{view.Saved, view.Pending, view.Omitted, view.Unavailable} {
 		for _, a := range rows {
@@ -528,7 +821,7 @@ func TestWave3R4ImagesRetryReleasesSupersededContentTokens(t *testing.T) {
 			}
 		}
 	}
-	if st := ArchiveCaptureStatsSnapshot(); st.StagingBytes != 0 {
+	if st := ArchiveCaptureStatsSnapshot(); st.StagingBatches != 0 || st.StagingBytes != 0 {
 		t.Fatalf("superseded staged batch leaked bytes: %+v", st)
 	}
 }

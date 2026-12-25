@@ -771,31 +771,37 @@ func TestArchiveRaceWinnerAttachmentsRetained(t *testing.T) {
 	}
 	loserImg := fakeImage(t, 2048)
 	winnerImg := fakeImage(t, 3072)
-	bothArrived := make(chan struct{})
-	var arrivalMu sync.Mutex
-	arrived := 0
-	arrive := func() {
-		arrivalMu.Lock()
-		defer arrivalMu.Unlock()
-		arrived++
-		if arrived == 2 {
-			close(bothArrived)
-		}
+	loserArrived := make(chan struct{})
+	winnerArrived := make(chan struct{})
+	var loserOnce, winnerOnce sync.Once
+	signalArrival := func(ch chan struct{}, once *sync.Once) {
+		once.Do(func() { close(ch) })
 	}
-	waitBoth := func(r *http.Request) bool {
-		arrive()
+	waitBoth := func(r *http.Request, side string) bool {
 		select {
-		case <-bothArrived:
-			return true
+		case <-loserArrived:
 		case <-r.Context().Done():
+			t.Errorf("race %s canceled before loser endpoint arrived", side)
 			return false
 		case <-time.After(10 * time.Second):
+			t.Errorf("race %s timed out waiting for loser endpoint", side)
 			return false
 		}
+		select {
+		case <-winnerArrived:
+		case <-r.Context().Done():
+			t.Errorf("race %s canceled before winner endpoint arrived", side)
+			return false
+		case <-time.After(10 * time.Second):
+			t.Errorf("race %s timed out waiting for winner endpoint", side)
+			return false
+		}
+		return true
 	}
 	loser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
-		if !waitBoth(r) {
+		signalArrival(loserArrived, &loserOnce)
+		if !waitBoth(r, "loser") {
 			return
 		}
 		time.Sleep(120 * time.Millisecond)
@@ -804,7 +810,8 @@ func TestArchiveRaceWinnerAttachmentsRetained(t *testing.T) {
 	t.Cleanup(loser.Close)
 	winner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
-		if !waitBoth(r) {
+		signalArrival(winnerArrived, &winnerOnce)
+		if !waitBoth(r, "winner") {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -839,6 +846,16 @@ func TestArchiveRaceWinnerAttachmentsRetained(t *testing.T) {
 	Handler(inbound.InboundTypeOpenAIChat, c)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("race request failed: %d %s", rec.Code, rec.Body.String())
+	}
+	select {
+	case <-loserArrived:
+	default:
+		t.Fatal("race loser endpoint never arrived")
+	}
+	select {
+	case <-winnerArrived:
+	default:
+		t.Fatal("race winner endpoint never arrived")
 	}
 	archiveWaitAll(t)
 	if err := op.RelayLogSaveDBTask(ctx); err != nil {

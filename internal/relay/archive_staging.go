@@ -265,23 +265,6 @@ func archiveStagingSnapshot() (batches int, bytes int64) {
 	return len(archiveStagingBatches), archiveStagingBytes.Load()
 }
 
-func archiveAttemptForLog(l *upstreamBodyLog, relayLog *dbmodel.RelayLog) int {
-	if l != nil {
-		if l.archive.attempt > 0 {
-			return l.archive.attempt
-		}
-		if l.archive.dispatchChecked && !l.archive.dispatched {
-			return 0
-		}
-	}
-	if relayLog != nil {
-		if attempt, ok := archiveAttemptFromAttempts(relayLog.Attempts); ok {
-			return attempt
-		}
-	}
-	return 0
-}
-
 func splitArchiveTokens(in []string) (hashes []string, tokens []string) {
 	if len(in) == 0 {
 		return nil, nil

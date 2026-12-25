@@ -216,6 +216,19 @@ func releaseArchiveTokensForField(tokens []string, field string, lc *archiveCapt
 	if len(tokens) == 0 {
 		return tokens
 	}
+	// Fast path for historical SHA hashes (archive OFF or no staged capture):
+	// return the original slice untouched without copying or taking the global
+	// staging lock.
+	hasStaged := false
+	for _, token := range tokens {
+		if strings.HasPrefix(token, archiveStageTokenPrefix) {
+			hasStaged = true
+			break
+		}
+	}
+	if !hasStaged {
+		return tokens
+	}
 	kept := make([]string, 0, len(tokens))
 	archiveStagingMu.Lock()
 	for _, token := range tokens {
