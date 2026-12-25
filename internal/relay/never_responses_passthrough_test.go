@@ -180,36 +180,36 @@ func TestNeverResponsesPassthroughFiltersHopSensitiveAndProxyHeaders(t *testing.
 		"x-codex-test", "x-codex-test",
 		"connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade",
 		"x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded", "x-real-ip", "via", "cf-ray", "cf-connecting-ip",
-		"cookie", "x-api-key", "x-moxia-plan", "x-octopus-plan",
+		"cookie", "x-api-key", "x-moxia-internal", "x-octopus-plan",
 		"originator", "user-agent", "accept-encoding", "content-type", "authorization", "host", "content-length",
 	}
 	headers := map[string][]string{
-		"x-codex-test":         {"one", "two"},
-		"connection":           {"keep-alive, X-Drop"},
-		"keep-alive":           {"timeout=5"},
-		"proxy-connection":     {"keep-alive"},
-		"proxy-authorization":  {"Basic fake"},
-		"te":                   {"trailers"},
-		"trailer":              {"X-Trailer"},
-		"transfer-encoding":    {"chunked"},
-		"upgrade":              {"websocket"},
-		"x-forwarded-for":      {"203.0.113.9"},
-		"x-forwarded-host":     {"proxy.example"},
-		"x-forwarded-proto":    {"https"},
-		"forwarded":            {"for=203.0.113.9"},
-		"x-real-ip":            {"203.0.113.9"},
-		"via":                  {"1.1 proxy"},
-		"cf-ray":               {"fake-ray"},
-		"cf-connecting-ip":     {"203.0.113.9"},
-		"cookie":               {"session=fake"},
-		"x-api-key":            {"client-fake-key"},
-		"x-moxia-plan":         {"plan"},
-		"x-octopus-plan":       {"legacy"},
-		"originator":           {"mw26_wire"},
-		"user-agent":           {"mw26_wire/0.180.0"},
-		"accept-encoding":      {"zstd,gzip"},
-		"content-type":         {"application/json"},
-		"authorization":        {"Bearer " + neverPassthroughClientKey},
+		"x-codex-test":        {"one", "two"},
+		"connection":          {"keep-alive, X-Drop"},
+		"keep-alive":          {"timeout=5"},
+		"proxy-connection":    {"keep-alive"},
+		"proxy-authorization": {"Basic fake"},
+		"te":                  {"trailers"},
+		"trailer":             {"X-Trailer"},
+		"transfer-encoding":   {"chunked"},
+		"upgrade":             {"websocket"},
+		"x-forwarded-for":     {"203.0.113.9"},
+		"x-forwarded-host":    {"proxy.example"},
+		"x-forwarded-proto":   {"https"},
+		"forwarded":           {"for=203.0.113.9"},
+		"x-real-ip":           {"203.0.113.9"},
+		"via":                 {"1.1 proxy"},
+		"cf-ray":              {"fake-ray"},
+		"cf-connecting-ip":    {"203.0.113.9"},
+		"cookie":              {"session=fake"},
+		"x-api-key":           {"client-fake-key"},
+		"x-moxia-internal":    {"secret"},
+		"x-octopus-plan":      {"legacy"},
+		"originator":          {"mw26_wire"},
+		"user-agent":          {"mw26_wire/0.180.0"},
+		"accept-encoding":     {"zstd,gzip"},
+		"content-type":        {"application/json"},
+		"authorization":       {"Bearer " + neverPassthroughClientKey},
 	}
 	rawBody := `{"model":"gpt-5.6-sol","stream":true,"input":[{"role":"user","content":"hi"}]}`
 	rec := doRawClientRequest(t, "/v1/responses", rawBody, rawNames, headers)
@@ -231,7 +231,7 @@ func TestNeverResponsesPassthroughFiltersHopSensitiveAndProxyHeaders(t *testing.
 	if got := shot.header.Values("authorization"); !equalStringSlices(got, []string{"Bearer " + neverPassthroughChannelKey}) {
 		t.Fatalf("authorization=%v", got)
 	}
-	for _, dropped := range []string{"connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded", "x-real-ip", "via", "cf-ray", "cf-connecting-ip", "cookie", "x-api-key", "x-moxia-plan", "x-octopus-plan"} {
+	for _, dropped := range []string{"connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded", "x-real-ip", "via", "cf-ray", "cf-connecting-ip", "cookie", "x-api-key", "x-moxia-internal", "x-octopus-plan"} {
 		for name := range shot.header {
 			if strings.EqualFold(name, dropped) {
 				t.Fatalf("header %s must be stripped, got %v", dropped, shot.header.Values(name))
