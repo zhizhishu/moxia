@@ -90,6 +90,12 @@ func collectImportedAccessScopeQ2(tx *gorm.DB, dump *model.DBDump) (importedAcce
 		scope.addPlan(row.PlanID)
 		scope.addChannel(row.ChannelID)
 	}
+	for _, row := range dump.UserAccessPlans {
+		scope.addPlan(row.AccessPlanID)
+	}
+	for _, row := range dump.APIKeyAccessPlans {
+		scope.addPlan(row.AccessPlanID)
+	}
 	for _, row := range dump.AccessRouteTargets {
 		scope.addChannel(row.ChannelID)
 	}
@@ -114,9 +120,13 @@ func collectImportedAccessScopeQ2(tx *gorm.DB, dump *model.DBDump) (importedAcce
 	}
 
 	routeTargetIDs := make([]int, 0, len(dump.AccessRouteTargets))
+	newTargetRuleIDs := make([]int, 0, len(dump.AccessRouteTargets))
 	for _, row := range dump.AccessRouteTargets {
 		if row.ID > 0 {
 			routeTargetIDs = append(routeTargetIDs, row.ID)
+		}
+		if row.RouteRuleID > 0 {
+			newTargetRuleIDs = append(newTargetRuleIDs, row.RouteRuleID)
 		}
 	}
 	oldTargetRuleIDs := make([]int, 0)
@@ -135,13 +145,14 @@ func collectImportedAccessScopeQ2(tx *gorm.DB, dump *model.DBDump) (importedAcce
 		}
 	}
 
-	ruleIDs := make([]int, 0, len(dump.AccessRouteRules)+len(oldTargetRuleIDs))
+	ruleIDs := make([]int, 0, len(dump.AccessRouteRules)+len(oldTargetRuleIDs)+len(newTargetRuleIDs))
 	for _, row := range dump.AccessRouteRules {
 		if row.ID > 0 {
 			ruleIDs = append(ruleIDs, row.ID)
 		}
 	}
 	ruleIDs = append(ruleIDs, oldTargetRuleIDs...)
+	ruleIDs = append(ruleIDs, newTargetRuleIDs...)
 	ruleIDs = sortedDistinctChannelPlanIDs(ruleIDs)
 	if hasRule && len(ruleIDs) > 0 {
 		var oldRules []model.AccessRouteRule
@@ -155,13 +166,7 @@ func collectImportedAccessScopeQ2(tx *gorm.DB, dump *model.DBDump) (importedAcce
 		}
 	}
 
-	planIDs := make([]int, 0, len(dump.AccessPlans))
-	for _, row := range dump.AccessPlans {
-		if row.ID > 0 {
-			planIDs = append(planIDs, row.ID)
-		}
-	}
-	planIDs = sortedDistinctChannelPlanIDs(planIDs)
+	planIDs := scope.planList()
 	if hasPlan && len(planIDs) > 0 {
 		var oldPlans []model.AccessPlan
 		if err := tx.Select("id", "route_profile_id").

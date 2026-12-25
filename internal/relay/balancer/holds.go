@@ -34,6 +34,9 @@ type holdEntry struct {
 	// writeSeq 同 circuitEntry.writeSeq：hold 被重新写过（新建/延长）就取一个新的全局
 	// 版本号，让拿在手上的"准入时那一条 hold"能被不可变地认出来。
 	writeSeq uint64
+	// contributions 记录通配 hold 每个贡献 Key/世代的独立期限；nil 表示旧口径/
+	// 检查点恢复的无归属单条 hold。聚合字段（until/rule/...）始终取活跃贡献最大值。
+	contributions *holdContributions
 }
 
 var globalHolds sync.Map // key: string -> holdEntry
@@ -56,47 +59,7 @@ func ApplyHold(channelID, keyID int, modelName, scope string, cooldown time.Dura
 // "普通文本作用域可探"；留空仍是老口径（未知作用域、不探）。通配作用域的 hold
 // （key/channel 级）无论有没有元数据都不参与探测。
 func ApplyHoldScoped(channelID, keyID int, modelName, scope string, cooldown time.Duration, rule, endpoint, capability string) {
-	if cooldown <= 0 {
-		return
-	}
-	var key string
-	switch scope {
-	case model.CircuitRuleScopeModel:
-		key = holdKey(channelID, keyID, modelName)
-	case model.CircuitRuleScopeKey:
-		key = holdKey(channelID, keyID, holdAnyModel)
-	case model.CircuitRuleScopeChannel:
-		key = holdKey(channelID, 0, holdAnyModel)
-	default:
-		return
-	}
-	entry := holdEntry{
-		until:      time.Now().Add(cooldown),
-		rule:       rule,
-		endpoint:   strings.TrimSpace(endpoint),
-		capability: strings.TrimSpace(capability),
-		writeSeq:   nextCircuitRevision(),
-	}
-	// tuple 级提交锁：hold 延长与探测重置（重置会清掉同一条 hold）必须串行，
-	// 否则重置的"复核 → 清理"之间能漏进一次延长，把新 hold 一并抹掉。
-	unlock := lockCircuitTuple(channelID, keyID, modelName)
-	defer unlock()
-	for {
-		current, loaded := globalHolds.LoadOrStore(key, entry)
-		if !loaded {
-			break
-		}
-		existing := current.(holdEntry)
-		if !entry.until.After(existing.until) {
-			break
-		}
-		// 延长也是一次写：取一个新版本号，拿在手上的旧 hold 就不再是这一条。
-		entry.writeSeq = nextCircuitRevision()
-		if globalHolds.CompareAndSwap(key, existing, entry) {
-			break
-		}
-	}
-	log.Warnf("circuit hold [%s] scope=%s rule=%q for %v", key, scope, rule, cooldown)
+	applyHoldForKey(channelID, keyID, modelName, scope, cooldown, rule, endpoint, capability, holdContributionKey{legacy: true})
 }
 
 // holdRemaining returns the longest active hold covering channel/key/model.
@@ -162,6 +125,7 @@ func listHolds(channelID int) []CircuitEntryView {
 		entry := value.(holdEntry)
 		left := entry.until.Sub(now)
 		if left <= 0 {
+			globalHolds.CompareAndDelete(key, entry)
 			return true
 		}
 		views = append(views, CircuitEntryView{

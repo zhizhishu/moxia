@@ -65,21 +65,45 @@ func TestWave3R3FlushDuringKeyIndexPublicationKeepsDirtyAndPersists(t *testing.T
 		t.Fatal("watchdog: refresh never parked inside key index publication")
 	}
 
+	flushAtLock := make(chan struct{})
+	var lockOnce sync.Once
+	channelKeyFlushBeforeSnapshotLockHook = func() {
+		lockOnce.Do(func() { close(flushAtLock) })
+	}
+	t.Cleanup(func() { channelKeyFlushBeforeSnapshotLockHook = nil })
 	flushDone := make(chan error, 1)
 	go func() { flushDone <- ChannelKeySaveDB(ctx) }()
+	select {
+	case <-flushAtLock:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("watchdog: flush never reached the publication lock boundary")
+	}
+	// Refresh still owns the publication lock at the key-index gap, so the
+	// flush (which has reached that lock boundary) cannot complete yet.
 	select {
 	case err := <-flushDone:
 		close(release)
 		t.Fatalf("flush completed while key index was between delete and set: %v", err)
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 
 	close(release)
-	if err := <-refreshDone; err != nil {
-		t.Fatalf("refresh: %v", err)
+	select {
+	case err := <-refreshDone:
+		if err != nil {
+			t.Fatalf("refresh: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("watchdog: refresh did not finish")
 	}
-	if err := <-flushDone; err != nil {
-		t.Fatalf("flush: %v", err)
+	select {
+	case err := <-flushDone:
+		if err != nil {
+			t.Fatalf("flush: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("watchdog: flush did not finish")
 	}
 
 	var row model.ChannelKey

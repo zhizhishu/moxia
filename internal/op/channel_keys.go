@@ -159,6 +159,7 @@ func currentChannelKeyForFlush(id int) (model.ChannelKey, bool) {
 // publishes both snapshots, so a flush can never observe the transient empty key
 // index between Del/Set or between two ReplaceAll publications.
 func channelKeyForFlushSnapshot(id int) (model.ChannelKey, bool) {
+	callChannelKeyFlushBeforeSnapshotLockHook()
 	channelCachePublishMu.Lock()
 	defer channelCachePublishMu.Unlock()
 	return currentChannelKeyForFlush(id)
@@ -252,6 +253,7 @@ func releaseChannelKeyRefreshBaseline(startSeq uint64) {
 }
 
 func snapshotChannelKeyMergeSet(startSeq uint64, startDirty map[int]struct{}) map[int]struct{} {
+	callChannelKeyRefreshBeforePublishHook()
 	channelKeyCacheNeedUpdateLock.Lock()
 	defer channelKeyCacheNeedUpdateLock.Unlock()
 	out := make(map[int]struct{}, len(startDirty)+len(channelKeyCacheNeedUpdate))
@@ -289,6 +291,9 @@ func clearChannelKeyDirtyIfUnchanged(id int, version uint64) {
 
 // ChannelKeySaveDB 将运行时更新过的 ChannelKey 缓存写入数据库。
 func ChannelKeySaveDB(ctx context.Context) error {
+	callChannelKeyFlushBeforeLockHook()
+	channelKeyFlushMu.Lock()
+	defer channelKeyFlushMu.Unlock()
 	versions := snapshotChannelKeyDirtyVersions()
 	if len(versions) == 0 {
 		return nil
@@ -313,6 +318,7 @@ func ChannelKeySaveDB(ctx context.Context) error {
 			clearChannelKeyDirtyIfUnchanged(id, version)
 			continue
 		}
+		callChannelKeyFlushSnapshotReadHook(id)
 		err := db.WriteTx(ctx, func(tx *gorm.DB) error {
 			// Identity-scoped update: a row rotated/deleted concurrently matches 0 rows
 			// and stays untouched (confirmed retired), while a real DB failure returns

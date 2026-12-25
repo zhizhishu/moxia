@@ -36,13 +36,6 @@ func (c observedCredential) matches(key model.ChannelKey) bool {
 		c.generation == key.CredentialGeneration && c.material == key.ChannelKey
 }
 
-type holdOwnership struct {
-	owner    observedCredential
-	writeSeq uint64
-}
-
-var holdOwners sync.Map // hold key string -> holdOwnership
-
 type protectionOwnership struct {
 	owner observedCredential
 	seq   uint64
@@ -113,37 +106,7 @@ func retireKeyHealth(channelID int, oldKey model.ChannelKey, hasLiveUnchangedKey
 		return true
 	})
 
-	globalHolds.Range(func(key, _ any) bool {
-		keyString, ok := key.(string)
-		if !ok {
-			return true
-		}
-		parsed, ok := parseCircuitKey(keyString)
-		if !ok || parsed.channelID != channelID {
-			return true
-		}
-		remove := false
-		switch {
-		case parsed.keyID == retiredKeyID:
-			remove = true
-		case parsed.keyID == 0 && hasRetired:
-			if value, ok := holdOwners.Load(keyString); ok {
-				ownership := value.(holdOwnership)
-				if ownership.owner == retired {
-					remove = true
-				}
-			} else if !hasLiveUnchangedKeys {
-				// Legacy untagged wildcard hold: safe to retire only when the
-				// channel has no unchanged live key that could own it.
-				remove = true
-			}
-		}
-		if remove {
-			globalHolds.Delete(key)
-			holdOwners.Delete(keyString)
-		}
-		return true
-	})
+	retireChannelHoldsForKey(channelID, retiredKeyID, retired, hasRetired, hasLiveUnchangedKeys)
 
 	globalRuntimeTelemetry.Range(func(key, value any) bool {
 		keyString, ok := key.(string)
@@ -250,33 +213,11 @@ func applyHoldScopedObservedLocked(channelID int, key model.ChannelKey, keyID in
 	if cooldown <= 0 {
 		return false
 	}
-	var holdKeyString string
-	switch scope {
-	case model.CircuitRuleScopeModel:
-		holdKeyString = holdKey(channelID, keyID, modelName)
-	case model.CircuitRuleScopeKey:
-		holdKeyString = holdKey(channelID, keyID, holdAnyModel)
-	case model.CircuitRuleScopeChannel:
-		holdKeyString = holdKey(channelID, 0, holdAnyModel)
-	default:
-		return false
+	contributor := holdContributionKey{legacy: true}
+	if owner, ok := credentialFromKey(key); ok {
+		contributor = holdContributionKey{owner: owner}
 	}
-	var previousSeq uint64
-	if current, ok := globalHolds.Load(holdKeyString); ok {
-		previousSeq = current.(holdEntry).writeSeq
-	}
-	ApplyHoldScoped(channelID, keyID, modelName, scope, cooldown, rule, endpoint, capability)
-	current, ok := globalHolds.Load(holdKeyString)
-	if !ok {
-		return false
-	}
-	entry := current.(holdEntry)
-	if entry.writeSeq != previousSeq {
-		if owner, ok := credentialFromKey(key); ok {
-			holdOwners.Store(holdKeyString, holdOwnership{owner: owner, writeSeq: entry.writeSeq})
-		}
-	}
-	return true
+	return applyHoldForKey(channelID, keyID, modelName, scope, cooldown, rule, endpoint, capability, contributor)
 }
 
 func applyErrorRulesObservedLocked(channelID int, key model.ChannelKey, keyID int, modelName string, statusCode int, errText, endpoint, capability string) string {
@@ -302,6 +243,9 @@ func applyErrorRulesObservedLocked(channelID int, key model.ChannelKey, keyID in
 func RecordObservedFailureHealth(channelID int, key model.ChannelKey, modelName string, statusCode int, duration, retryAfter time.Duration, errText string) bool {
 	if channelID <= 0 {
 		return false
+	}
+	if ObservedFailureBeforeCommitLockHook != nil {
+		ObservedFailureBeforeCommitLockHook()
 	}
 	unlock := op.LockChannelCredentialCommit()
 	defer unlock()
@@ -400,17 +344,6 @@ func RecordObservedSuccess(channelID, keyID int, modelName, endpoint, capability
 // resetGenerationMetadata drops ownership metadata for state cleared by
 // ResetScoped so later rotations cannot match stale owners.
 func resetGenerationMetadata(channelID, keyID int, modelName string) {
-	matches := func(key string) bool {
-		parsed, ok := parseCircuitKey(key)
-		return ok && parsed.channelID == channelID && (keyID <= 0 || parsed.keyID == keyID) &&
-			(modelName == "" || parsed.model == modelName)
-	}
-	holdOwners.Range(func(key, _ any) bool {
-		if keyString, ok := key.(string); ok && matches(keyString) {
-			holdOwners.Delete(key)
-		}
-		return true
-	})
 	protection.RLock()
 	_, protectionExists := protection.rows[channelID]
 	protection.RUnlock()
