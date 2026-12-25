@@ -339,6 +339,15 @@ func existingChannelIDsForImport(tx *gorm.DB, dump *model.DBDump) (map[int]struc
 	for _, row := range dump.AccessRouteTargets {
 		add(row.ChannelID)
 	}
+	// Old ownership matters when an imported row moves a relationship from channel
+	// A to channel B: A is no longer named by the dump but must still be bumped.
+	if scope, err := collectImportedAccessScopeQ2(tx, dump); err != nil {
+		return nil, err
+	} else {
+		for _, id := range scope.channelList() {
+			add(id)
+		}
+	}
 	if len(ids) == 0 {
 		return out, nil
 	}

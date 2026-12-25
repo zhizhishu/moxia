@@ -10,7 +10,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/cache"
-	"gorm.io/gorm"
 )
 
 var accessPlanCache = cache.New[int, model.AccessPlan](16)
@@ -175,10 +174,22 @@ func AccessPlanDelete(id int, ctx context.Context) error {
 	if tx.Error != nil {
 		return tx.Error
 	}
-	if _, err := lockAccessPlanRowTx(tx, id); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := lockAccessPlansAndProfilesTx(tx, []int{id}); err != nil {
 		tx.Rollback()
 		return err
 	}
+	if err := tx.Model(&model.AccessPlanChannel{}).Where("plan_id = ?", id).Pluck("channel_id", &affectedChannels).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	if len(affectedChannels) > 0 {
+		if _, err := lockChannelsByIDTx(tx, affectedChannels); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	// Re-read memberships after locking channels: a channel-side bind that landed
+	// while we waited is included in the revision bump set.
 	if err := tx.Model(&model.AccessPlanChannel{}).Where("plan_id = ?", id).Pluck("channel_id", &affectedChannels).Error; err != nil {
 		tx.Rollback()
 		return err

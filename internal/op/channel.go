@@ -21,9 +21,16 @@ var channelCache = snapshot.Channels
 
 var channelKeyCache = cache.New[int, model.ChannelKey](16)
 
-var channelKeyCacheNeedUpdate = make(map[int]struct{})
+var channelKeyCacheNeedUpdate = make(map[int]uint64)
 
 var channelKeyCacheNeedUpdateLock sync.Mutex
+
+// channelKeyMutationSeq orders runtime mutations independently of DB writes.
+// A refresh captures the sequence before its SELECT so a runtime update that is
+// flushed and cleared while the SELECT is in flight still wins over the stale
+// DB snapshot.
+var channelKeyMutationSeq uint64
+var channelKeyLastMutation = make(map[int]uint64)
 
 // ErrChannelQueueSettings：渠道排队旋钮本身不合法（负数或 QueueSize>0 无并发上限），handler 据此回 400。
 var ErrChannelQueueSettings = errors.New("channel queue settings are invalid")
@@ -104,6 +111,7 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 	cached := *channel
 	cached.ModelMappingAliasOnly = slices.Clone(channel.ModelMappingAliasOnly)
 	channelCachePublishMu.Lock()
+	markChannelCacheRecreatedLocked(channel.ID)
 	channelCache.Set(channel.ID, cached)
 	for _, k := range channel.Keys {
 		if k.ID != 0 {
@@ -373,7 +381,7 @@ func ChannelDel(id int, ctx context.Context) error {
 	// 再移除缓存，使删除前已发出 SELECT 的迟到刷新无法把旧行重新发布回来。
 	channelCachePublishMu.Lock()
 	channelCacheDeleteSeq++
-	channelCacheDeleteTombstones[id] = channelCacheDeleteSeq
+	channelCacheDeleteTombstones[id] = channelDeleteTombstone{seq: channelCacheDeleteSeq}
 	channelCache.Update(id, func(current model.Channel, exists bool) (model.Channel, bool) {
 		if exists {
 			for _, k := range current.Keys {

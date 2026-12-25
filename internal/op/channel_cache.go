@@ -21,10 +21,16 @@ var channelCachePublishMu sync.Mutex
 // Deletion tombstones are bumped under channelCachePublishMu after a channel
 // delete commits. A refresh captures the tombstone sequence BEFORE its SELECT
 // and drops any snapshot that raced a delete, so a late SELECT cannot publish
-// a deleted row back into the cache. Re-creating the same id starts a new
-// snapshot after the tombstone, so the new row is still publishable.
+// a deleted row back into the cache. Re-creating the same id publishes a new
+// entity after the tombstone; that new entity is marked and preserved even when
+// an older full refresh finishes later.
+type channelDeleteTombstone struct {
+	seq       uint64
+	recreated bool
+}
+
 var channelCacheDeleteSeq uint64
-var channelCacheDeleteTombstones = make(map[int]uint64)
+var channelCacheDeleteTombstones = make(map[int]channelDeleteTombstone)
 
 func captureChannelDeleteSeq() uint64 {
 	channelCachePublishMu.Lock()
@@ -32,10 +38,19 @@ func captureChannelDeleteSeq() uint64 {
 	return channelCacheDeleteSeq
 }
 
-func captureChannelDeleteTombstone(id int) uint64 {
+func captureChannelDeleteTombstone(id int) channelDeleteTombstone {
 	channelCachePublishMu.Lock()
 	defer channelCachePublishMu.Unlock()
 	return channelCacheDeleteTombstones[id]
+}
+
+// markChannelCacheRecreatedLocked records that a live entity with this id was
+// published after its delete tombstone. Caller holds channelCachePublishMu.
+func markChannelCacheRecreatedLocked(id int) {
+	if ts, ok := channelCacheDeleteTombstones[id]; ok && !ts.recreated {
+		ts.recreated = true
+		channelCacheDeleteTombstones[id] = ts
+	}
 }
 
 func channelSnapshotNewerOrEqual(candidate, current model.Channel) bool {
@@ -110,12 +125,16 @@ func mergeChannelUnpersistedKeyRuntime(fetched model.Channel, existing model.Cha
 }
 
 func publishChannelSnapshotLocked(channel model.Channel) bool {
+	return publishChannelSnapshotLockedWithDirty(channel, snapshotChannelKeyDirty())
+}
+
+func publishChannelSnapshotLockedWithDirty(channel model.Channel, dirty map[int]struct{}) bool {
 	old, exists := channelCache.Get(channel.ID)
 	if exists && !channelSnapshotNewerOrEqual(channel, old) {
 		return false
 	}
 	if exists {
-		channel = mergeChannelUnpersistedKeyRuntime(channel, old, snapshotChannelKeyDirty())
+		channel = mergeChannelUnpersistedKeyRuntime(channel, old, dirty)
 		for _, k := range old.Keys {
 			if k.ID != 0 {
 				channelKeyCache.Del(k.ID)
@@ -133,6 +152,7 @@ func publishChannelSnapshotLocked(channel model.Channel) bool {
 
 func channelRefreshCache(ctx context.Context) error {
 	startSeq := captureChannelDeleteSeq()
+	startKeySeq, startDirtyKeys := captureChannelKeyRefreshBaseline()
 	channels := []model.Channel{}
 	if err := db.GetDB().WithContext(ctx).
 		Preload("Keys").
@@ -146,7 +166,7 @@ func channelRefreshCache(ctx context.Context) error {
 	// Merge against the currently published snapshot: a channel commit that landed
 	// between the SELECT above and this lock has a newer revision and must win.
 	current := channelCache.GetAll()
-	dirty := snapshotChannelKeyDirty()
+	dirty := snapshotChannelKeyMergeSet(startKeySeq, startDirtyKeys)
 	previousKeys := make(map[int]model.ChannelKey)
 	for _, existing := range current {
 		for _, k := range existing.Keys {
@@ -158,8 +178,14 @@ func channelRefreshCache(ctx context.Context) error {
 	merged := make(map[int]model.Channel, len(channels))
 	keySnapshot := make(map[int]model.ChannelKey)
 	for _, channel := range channels {
-		if channelCacheDeleteTombstones[channel.ID] > startSeq {
+		ts, hasTombstone := channelCacheDeleteTombstones[channel.ID]
+		if hasTombstone && ts.seq > startSeq {
 			continue
+		}
+		if hasTombstone {
+			// The SELECT started after this delete tombstone and still returned a row:
+			// the same id was re-created as a new entity.
+			markChannelCacheRecreatedLocked(channel.ID)
 		}
 		if existing, ok := current[channel.ID]; ok {
 			if !channelSnapshotNewerOrEqual(channel, existing) {
@@ -185,7 +211,19 @@ func channelRefreshCache(ctx context.Context) error {
 		if _, seen := merged[id]; seen {
 			continue
 		}
-		if channelCacheDeleteTombstones[id] > startSeq {
+		if ts, hasTombstone := channelCacheDeleteTombstones[id]; hasTombstone && ts.seq > startSeq {
+			if !ts.recreated {
+				continue
+			}
+			// A new entity was published after the tombstone while this older full
+			// refresh was in flight. Keep the new channel instead of letting the
+			// pre-delete snapshot erase it.
+			merged[id] = existing
+			for _, k := range existing.Keys {
+				if k.ID != 0 {
+					keySnapshot[k.ID] = k
+				}
+			}
 			continue
 		}
 		if existing.ConfigRevision > 0 {
@@ -204,8 +242,11 @@ func channelRefreshCache(ctx context.Context) error {
 	}
 	channelCache.ReplaceAll(merged)
 	channelKeyCache.ReplaceAll(keySnapshot)
-	nextDirty := make(map[int]struct{}, len(dirty))
-	for id := range dirty {
+	// Keep only still-dirty same-identity keys; entries added/cleared by a
+	// concurrent flush are already reflected in the live cache and DB.
+	channelKeyCacheNeedUpdateLock.Lock()
+	nextDirty := make(map[int]uint64, len(channelKeyCacheNeedUpdate))
+	for id, version := range channelKeyCacheNeedUpdate {
 		nextKey, ok := keySnapshot[id]
 		if !ok {
 			continue
@@ -214,9 +255,8 @@ func channelRefreshCache(ctx context.Context) error {
 		if !ok || !sameChannelKeyIdentity(nextKey, prevKey) {
 			continue
 		}
-		nextDirty[id] = struct{}{}
+		nextDirty[id] = version
 	}
-	channelKeyCacheNeedUpdateLock.Lock()
 	channelKeyCacheNeedUpdate = nextDirty
 	channelKeyCacheNeedUpdateLock.Unlock()
 	return nil
@@ -224,6 +264,7 @@ func channelRefreshCache(ctx context.Context) error {
 
 func channelRefreshCacheByID(id int, ctx context.Context) error {
 	startTombstone := captureChannelDeleteTombstone(id)
+	startKeySeq, startDirtyKeys := captureChannelKeyRefreshBaseline()
 	var channel model.Channel
 	if err := db.GetDB().WithContext(ctx).
 		Preload("Keys").
@@ -234,15 +275,21 @@ func channelRefreshCacheByID(id int, ctx context.Context) error {
 	normalizeChannelRuntimeModels(&channel)
 	channelCachePublishMu.Lock()
 	defer channelCachePublishMu.Unlock()
-	if channelCacheDeleteTombstones[id] != startTombstone {
+	if channelCacheDeleteTombstones[id].seq != startTombstone.seq {
 		// A delete committed after our SELECT started: this row is a stale
 		// snapshot of the deleted identity and must not be republished.
 		return nil
 	}
+	if startTombstone.seq > 0 {
+		// The SELECT started after the delete and found a row with the same id:
+		// it belongs to the re-created entity.
+		markChannelCacheRecreatedLocked(id)
+	}
 	if existing, ok := channelCache.Get(id); ok {
 		preserveMeasuredBaseURLDelays(&channel, existing)
 	}
-	publishChannelSnapshotLocked(channel)
+	dirty := snapshotChannelKeyMergeSet(startKeySeq, startDirtyKeys)
+	publishChannelSnapshotLockedWithDirty(channel, dirty)
 	return nil
 }
 

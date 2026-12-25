@@ -38,6 +38,11 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		nextGen       int
 	)
 	err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		if accessPlansRequested {
+			if err := lockAccessPlanGraphForChannelTx(tx, req.ID, *req.AccessPlanIDs); err != nil {
+				return err
+			}
+		}
 		oldChannel, err := lockChannelTx(tx, req.ID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {

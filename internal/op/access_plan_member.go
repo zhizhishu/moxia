@@ -188,6 +188,9 @@ func AccessPlanMemberChannelsSet(planID int, channelIDs []int, ctx context.Conte
 	defer unlockPlanWrite()
 	var affected []int
 	if err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		if _, err := lockAccessPlansAndProfilesTx(tx, []int{planID}); err != nil {
+			return err
+		}
 		if _, err := lockAccessPlanRowTx(tx, planID); err != nil {
 			return err
 		}
@@ -258,14 +261,14 @@ func AccessPlanUpdateMemberChannels(planID int, channelIDs []int, ctx context.Co
 	var affected []int
 	var lockedPlan model.AccessPlan
 	if err := db.WriteTx(ctx, func(tx *gorm.DB) error {
+		if _, err := lockAccessPlansAndProfilesTx(tx, []int{planID}); err != nil {
+			return err
+		}
 		plan, err := lockAccessPlanRowTx(tx, planID)
 		if err != nil {
 			return err
 		}
 		lockedPlan = plan
-		if err := lockAccessRouteProfileRowTx(tx, plan.RouteProfileID); err != nil {
-			return err
-		}
 		if err := accessPlanEnsureMemberChannelsExist(tx, want); err != nil {
 			return err
 		}

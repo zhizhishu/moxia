@@ -30,18 +30,22 @@ type archiveCaptureMeta struct {
 	userID   int
 	apiKeyID int
 	attempt  int
+	// snapshotted distinguishes an explicit OFF snapshot from an uninitialized
+	// meta that has not read the global policy yet.
+	snapshotted bool
 }
 
 type archiveImageEntry struct {
-	ordinal      int
-	placeholder  string
-	payload      string
-	raw          []byte
-	rawBytes     bool
-	kind         string
-	mime         string
-	declaredSize int
-	decodedSize  int
+	ordinal       int
+	placeholder   string
+	payload       string
+	raw           []byte
+	rawBytes      bool
+	kind          string
+	mime          string
+	declaredSize  int
+	decodedSize   int
+	reservedBytes int64
 }
 
 type archiveImageCapture struct {
@@ -123,13 +127,16 @@ func (m *RelayMetrics) beginArchiveCapture() {
 	}
 	p := op.ArchivePolicySnapshot()
 	if p == nil || !p.Enabled || m.LogID <= 0 {
+		m.archive = archiveCaptureMeta{snapshotted: true}
+		m.upstreamBodyLog.archive = m.archive
 		return
 	}
 	m.archive = archiveCaptureMeta{
-		policy:   p,
-		logID:    m.LogID,
-		userID:   m.UserID,
-		apiKeyID: m.APIKeyID,
+		policy:      p,
+		logID:       m.LogID,
+		userID:      m.UserID,
+		apiKeyID:    m.APIKeyID,
+		snapshotted: true,
 	}
 	m.upstreamBodyLog.archive = m.archive
 	archiveCaptureBegins.Add(1)
@@ -147,29 +154,28 @@ func (m *RelayMetrics) setArchiveAttemptFromAttempts(attempts []dbmodel.ChannelA
 	if m == nil || m.archive.policy == nil || len(attempts) == 0 {
 		return
 	}
-	if idx, ok := dbmodel.RelayLogFinalSuccessAttemptIndex(attempts); ok && attempts[idx].AttemptNum > 0 {
-		m.setArchiveAttempt(attempts[idx].AttemptNum)
-		return
-	}
-	for i := len(attempts) - 1; i >= 0; i-- {
-		if attempts[i].AttemptNum > 0 {
-			m.setArchiveAttempt(attempts[i].AttemptNum)
-			return
-		}
+	if attempt, ok := archiveAttemptFromAttempts(attempts); ok {
+		m.setArchiveAttempt(attempt)
 	}
 }
 
 func newLogImageCaptureFor(field string, meta *archiveCaptureMeta) *imageCapture {
-	if meta != nil && meta.policy != nil && meta.policy.Enabled && meta.logID > 0 {
+	if meta != nil && !meta.snapshotted && meta.policy == nil {
+		// Uninitialized meta (callers outside the chat entry): snapshot ON/OFF once
+		// and store it back so later field captures cannot be retrofitted by a
+		// mid-request switch flip.
+		p := op.ArchivePolicySnapshot()
 		m := *meta
-		return &imageCapture{archive: &archiveImageCapture{meta: m, field: field}}
-	}
-	if p := op.ArchivePolicySnapshot(); p != nil && p.Enabled {
-		m := archiveCaptureMeta{policy: p}
-		if meta != nil {
-			m = *meta
+		m.snapshotted = true
+		if p != nil && p.Enabled {
 			m.policy = p
+		} else {
+			m.policy = nil
 		}
+		*meta = m
+	}
+	if meta != nil && meta.policy != nil && meta.policy.Enabled {
+		m := *meta
 		return &imageCapture{archive: &archiveImageCapture{meta: m, field: field}}
 	}
 	return newLogImageCapture()
@@ -237,14 +243,18 @@ func (a *archiveImageCapture) captureWithMeta(raw string, declaredSize int, kind
 	if len(next)+2 > maxInnerLen {
 		return "", ""
 	}
+	if !archiveStagingReserve(int64(len(b64))) {
+		return "", omitReasonStorageBusy
+	}
 	a.entries = append(a.entries, archiveImageEntry{
-		ordinal:      a.nextOrdinal,
-		placeholder:  next,
-		payload:      strings.Clone(b64),
-		kind:         kind,
-		mime:         strings.Clone(mime),
-		declaredSize: declaredSize,
-		decodedSize:  decoded,
+		ordinal:       a.nextOrdinal,
+		placeholder:   next,
+		payload:       strings.Clone(b64),
+		kind:          kind,
+		mime:          strings.Clone(mime),
+		declaredSize:  declaredSize,
+		decodedSize:   decoded,
+		reservedBytes: int64(len(b64)),
 	})
 	a.total += decoded
 	a.nextOrdinal++
@@ -284,14 +294,18 @@ func (a *archiveImageCapture) captureDataURLPayload(u string, kind, declaredMime
 	if strings.TrimSpace(mime) == "" {
 		mime = "unknown"
 	}
+	if !archiveStagingReserve(int64(len(payload))) {
+		return "", omitReasonStorageBusy
+	}
 	a.entries = append(a.entries, archiveImageEntry{
-		ordinal:      a.nextOrdinal,
-		placeholder:  next,
-		payload:      strings.Clone(payload),
-		kind:         kind,
-		mime:         strings.Clone(mime),
-		declaredSize: declaredSize,
-		decodedSize:  decoded,
+		ordinal:       a.nextOrdinal,
+		placeholder:   next,
+		payload:       strings.Clone(payload),
+		kind:          kind,
+		mime:          strings.Clone(mime),
+		declaredSize:  declaredSize,
+		decodedSize:   decoded,
+		reservedBytes: int64(len(payload)),
 	})
 	a.total += decoded
 	a.nextOrdinal++
@@ -337,16 +351,20 @@ func (a *archiveImageCapture) registerRaw(data []byte, kind, mime string) (inner
 		return "", omitReasonOverBudget
 	}
 	next := fmt.Sprintf("[image pending: attachment %d]", a.nextOrdinal)
+	if !archiveStagingReserve(int64(len(data))) {
+		return "", omitReasonStorageBusy
+	}
 	raw := make([]byte, len(data))
 	copy(raw, data)
 	a.entries = append(a.entries, archiveImageEntry{
-		ordinal:     a.nextOrdinal,
-		placeholder: next,
-		raw:         raw,
-		rawBytes:    true,
-		kind:        kind,
-		mime:        strings.Clone(mime),
-		decodedSize: len(data),
+		ordinal:       a.nextOrdinal,
+		placeholder:   next,
+		raw:           raw,
+		rawBytes:      true,
+		kind:          kind,
+		mime:          strings.Clone(mime),
+		decodedSize:   len(data),
+		reservedBytes: int64(len(data)),
 	})
 	a.total += len(data)
 	a.nextOrdinal++
@@ -388,34 +406,22 @@ func (a *archiveImageCapture) commit(logged string) (string, []string) {
 	now := time.Now().Unix()
 	for _, e := range a.entries {
 		if !strings.Contains(logged, e.placeholder) {
+			archiveStagingRelease(e.reservedBytes)
 			continue
 		}
 		entry := archiveStagedEntry{
-			field:       a.field,
-			ordinal:     e.ordinal,
-			kind:        e.kind,
-			mime:        e.mime,
-			state:       dbmodel.RelayLogAttachmentStatePending,
-			payload:     e.payload,
-			raw:         e.raw,
-			rawBytes:    e.rawBytes,
-			decodedSize: e.decodedSize,
-			placeholder: e.placeholder,
-			time:        now,
-		}
-		n := int64(len(e.payload))
-		if e.rawBytes {
-			n = int64(len(e.raw))
-		}
-		if !archiveStagingReserve(n) {
-			entry.state = dbmodel.RelayLogAttachmentStateOmitted
-			entry.reason = omitReasonStorageBusy
-			entry.payload = ""
-			entry.raw = nil
-			entry.rawBytes = false
-			entry.omittedCounted = true
-			archiveAttachmentsOmitted.Add(1)
-			logged = strings.ReplaceAll(logged, e.placeholder, archiveOmittedInner(e.kind, e.mime, e.decodedSize, omitReasonStorageBusy))
+			field:         a.field,
+			ordinal:       e.ordinal,
+			kind:          e.kind,
+			mime:          e.mime,
+			state:         dbmodel.RelayLogAttachmentStatePending,
+			payload:       e.payload,
+			raw:           e.raw,
+			rawBytes:      e.rawBytes,
+			decodedSize:   e.decodedSize,
+			placeholder:   e.placeholder,
+			time:          now,
+			reservedBytes: e.reservedBytes,
 		}
 		staged = append(staged, entry)
 	}
@@ -425,6 +431,11 @@ func (a *archiveImageCapture) commit(logged string) (string, []string) {
 	}
 	token := storeArchiveStagedBatch(a.meta, staged)
 	if token == "" {
+		for _, e := range staged {
+			if e.state == dbmodel.RelayLogAttachmentStatePending {
+				archiveStagingRelease(e.reservedBytes)
+			}
+		}
 		return logged, nil
 	}
 	return logged, []string{token}

@@ -41,6 +41,7 @@ type archiveStagedEntry struct {
 	placeholder    string
 	time           int64
 	omittedCounted bool
+	reservedBytes  int64
 }
 
 type archiveStagedBatch struct {
@@ -118,7 +119,7 @@ func purgeArchiveStagingLocked(now time.Time) {
 			continue
 		}
 		delete(archiveStagingBatches, id)
-		archiveStagingRelease(b.bytes)
+		archiveStageMoveToTerminalLocked(id, b, archiveStagingReasonExpired)
 		archiveStagingExpired.Add(1)
 	}
 }
@@ -136,7 +137,7 @@ func evictOldestArchiveStagingLocked() bool {
 	}
 	b := archiveStagingBatches[oldestID]
 	delete(archiveStagingBatches, oldestID)
-	archiveStagingRelease(b.bytes)
+	archiveStageMoveToTerminalLocked(oldestID, b, archiveStagingReasonEvicted)
 	archiveStagingEvicted.Add(1)
 	return true
 }
@@ -149,12 +150,26 @@ func storeArchiveStagedBatch(meta archiveCaptureMeta, entries []archiveStagedEnt
 	if meta.policy != nil {
 		gen = meta.policy.Generation
 	}
+	needed := archiveStagedEntryBytes(entries)
+	var reserved int64
+	for i := range entries {
+		if entries[i].state == dbmodel.RelayLogAttachmentStatePending {
+			reserved += entries[i].reservedBytes
+		}
+	}
+	if needed > reserved {
+		if !archiveStagingReserve(needed - reserved) {
+			return ""
+		}
+	} else if reserved > needed {
+		archiveStagingRelease(reserved - needed)
+	}
 	b := &archiveStagedBatch{
 		id:        archiveStageSeq.Add(1),
 		logID:     meta.logID,
 		policyGen: gen,
 		createdAt: time.Now(),
-		bytes:     archiveStagedEntryBytes(entries),
+		bytes:     needed,
 		entries:   entries,
 	}
 	archiveStagingMu.Lock()
@@ -178,14 +193,19 @@ func takeArchiveStagedBatch(token string) (*archiveStagedBatch, bool) {
 	archiveStagingMu.Lock()
 	purgeArchiveStagingLocked(now)
 	b, ok := archiveStagingBatches[id]
-	if !ok {
+	if ok {
+		delete(archiveStagingBatches, id)
+		archiveStagingRelease(b.bytes)
 		archiveStagingMu.Unlock()
-		return nil, false
+		return b, true
 	}
-	delete(archiveStagingBatches, id)
-	archiveStagingRelease(b.bytes)
+	if tb, ok := archiveStagingTerminals[id]; ok {
+		delete(archiveStagingTerminals, id)
+		archiveStagingMu.Unlock()
+		return tb, true
+	}
 	archiveStagingMu.Unlock()
-	return b, true
+	return nil, false
 }
 
 func releaseArchiveTokens(tokens []string) {
@@ -202,6 +222,7 @@ func releaseArchiveTokens(tokens []string) {
 			delete(archiveStagingBatches, id)
 			archiveStagingRelease(b.bytes)
 		}
+		delete(archiveStagingTerminals, id)
 	}
 	archiveStagingMu.Unlock()
 }
@@ -218,6 +239,11 @@ func releaseArchiveStagedForLog(logID int64) {
 		delete(archiveStagingBatches, id)
 		archiveStagingRelease(b.bytes)
 	}
+	for id, b := range archiveStagingTerminals {
+		if b.logID == logID {
+			delete(archiveStagingTerminals, id)
+		}
+	}
 	archiveStagingMu.Unlock()
 }
 
@@ -231,14 +257,9 @@ func archiveAttemptForLog(l *upstreamBodyLog, relayLog *dbmodel.RelayLog) int {
 	if l != nil && l.archive.attempt > 0 {
 		return l.archive.attempt
 	}
-	if relayLog != nil && len(relayLog.Attempts) > 0 {
-		if idx, ok := dbmodel.RelayLogFinalSuccessAttemptIndex(relayLog.Attempts); ok && relayLog.Attempts[idx].AttemptNum > 0 {
-			return relayLog.Attempts[idx].AttemptNum
-		}
-		for i := len(relayLog.Attempts) - 1; i >= 0; i-- {
-			if relayLog.Attempts[i].AttemptNum > 0 {
-				return relayLog.Attempts[i].AttemptNum
-			}
+	if relayLog != nil {
+		if attempt, ok := archiveAttemptFromAttempts(relayLog.Attempts); ok {
+			return attempt
 		}
 	}
 	return 1
@@ -386,6 +407,13 @@ func promoteArchiveBatch(l *upstreamBodyLog, relayLog *dbmodel.RelayLog, batch *
 			relayLog.PendingAttachments = append(relayLog.PendingAttachments, desc)
 			if !e.omittedCounted {
 				archiveAttachmentsOmitted.Add(1)
+			}
+			if e.placeholder != "" {
+				reason := e.reason
+				if reason == "" {
+					reason = omitReasonStorageBusy
+				}
+				replaceArchiveFieldPlaceholder(l, relayLog, e.field, e.placeholder, archiveOmittedInner(e.kind, e.mime, e.decodedSize, reason))
 			}
 			continue
 		}

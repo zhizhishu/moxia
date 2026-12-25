@@ -76,7 +76,7 @@ func captureImagesResponse(c *gin.Context, body []byte, usage *imagesUsage) {
 	if json.Unmarshal(body, &response) != nil || (len(response.Error) > 0 && string(response.Error) != "null") {
 		return
 	}
-	m.ResponseContent = m.upstreamBodyLog.contentWithImages(func(capture *imageCapture) string {
+	m.ResponseContent = m.upstreamBodyLog.contentWithImagesField("response_content", func(capture *imageCapture) string {
 		var images []string
 		count := 0
 		for _, item := range response.Data {
@@ -85,7 +85,14 @@ func captureImagesResponse(c *gin.Context, body []byte, usage *imagesUsage) {
 				images = append(images, u)
 			}
 			if raw := imageTaskCompactBase64(item.Base64); capture != nil && raw != "" {
-				if decodedBase64SizeStr(raw) > logimage.MaxImageBytes {
+				if capture.archive != nil {
+					placeholder, reason := capture.archive.captureBase64Payload(raw, "image", "unknown", 0)
+					if placeholder != "" {
+						images = append(images, placeholder)
+					} else if reason != "" {
+						images = append(images, "[image omitted: "+reason+"]")
+					}
+				} else if decodedBase64SizeStr(raw) > logimage.MaxImageBytes {
 					images = append(images, "[image omitted: "+omitReasonTooLarge+"]")
 				} else if data, err := decodeLogBase64(raw); err == nil && len(data) > 0 {
 					placeholder, reason := capture.register(data, -1)

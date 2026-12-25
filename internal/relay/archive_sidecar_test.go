@@ -769,23 +769,59 @@ func TestArchiveRaceWinnerAttachmentsRetained(t *testing.T) {
 	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
 		t.Fatal(err)
 	}
+	loserImg := fakeImage(t, 2048)
+	winnerImg := fakeImage(t, 3072)
+	bothArrived := make(chan struct{})
+	var arrivedOnce sync.Once
 	loser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
-		time.Sleep(80 * time.Millisecond)
+		arrivedOnce.Do(func() { close(bothArrived) })
+		select {
+		case <-bothArrived:
+		case <-r.Context().Done():
+			return
+		}
+		time.Sleep(120 * time.Millisecond)
 		http.Error(w, `{"error":{"message":"lose"}}`, http.StatusInternalServerError)
 	}))
 	t.Cleanup(loser.Close)
 	winner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
+		arrivedOnce.Do(func() { close(bothArrived) })
+		select {
+		case <-bothArrived:
+		case <-r.Context().Done():
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"c1","object":"chat.completion","created":1,"model":"arch-race-model","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
 	}))
 	t.Cleanup(winner.Close)
-	archiveCreateChannel(t, ctx, "race-loser", "arch-race-model", loser.URL, 1, true)
-	archiveCreateChannel(t, ctx, "race-winner", "arch-race-model", winner.URL, 1, true)
+	overrideFor := func(img []byte) *string {
+		v := `{"messages":[{"role":"user","content":[{"type":"text","text":"go"},{"type":"image_url","image_url":{"url":"data:image/png;base64,` + b64(img) + `"}}]}]}`
+		return &v
+	}
+	loserCh := dbmodel.Channel{
+		Name: "race-loser", Type: outbound.OutboundTypeOpenAIChat, Enabled: true,
+		BaseUrls: []dbmodel.BaseUrl{{URL: loser.URL}},
+		Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "race-loser-key"}},
+		Model:    "arch-race-model", Priority: 1, RaceMode: true, RaceKeyConcurrency: 2,
+		ParamOverride: overrideFor(loserImg),
+	}
+	winnerCh := dbmodel.Channel{
+		Name: "race-winner", Type: outbound.OutboundTypeOpenAIChat, Enabled: true,
+		BaseUrls: []dbmodel.BaseUrl{{URL: winner.URL}},
+		Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "race-winner-key"}},
+		Model:    "arch-race-model", Priority: 1, RaceMode: true, RaceKeyConcurrency: 2,
+		ParamOverride: overrideFor(winnerImg),
+	}
+	for _, ch := range []*dbmodel.Channel{&loserCh, &winnerCh} {
+		if err := op.ChannelCreate(ch, ctx); err != nil {
+			t.Fatalf("create race channel %s: %v", ch.Name, err)
+		}
+	}
 
-	img := fakeImage(t, 2048)
-	rec, c := archiveChatRequest(t, "arch-race-model", b64(img))
+	rec, c := archiveChatRequest(t, "arch-race-model", b64(winnerImg))
 	Handler(inbound.InboundTypeOpenAIChat, c)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("race request failed: %d %s", rec.Code, rec.Body.String())
@@ -798,21 +834,45 @@ func TestArchiveRaceWinnerAttachmentsRetained(t *testing.T) {
 	if len(logs) != 1 {
 		t.Fatalf("logs = %d", len(logs))
 	}
+	if len(logs[0].Attempts) < 2 {
+		t.Fatalf("expected winner and loser attempts, got %+v", logs[0].Attempts)
+	}
+	winnerAttempt := 0
+	for _, a := range logs[0].Attempts {
+		if a.Status == dbmodel.AttemptSuccess && a.ChannelID == winnerCh.ID {
+			winnerAttempt = a.AttemptNum
+		}
+	}
+	if winnerAttempt <= 0 {
+		t.Fatalf("winner attempt missing: %+v", logs[0].Attempts)
+	}
 	view, err := op.RelayLogAttachmentList(ctx, logs[0].ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(view.Saved) == 0 {
-		t.Fatalf("race winner lost attachments: %+v", view)
+	if len(view.Saved) != 2 || len(view.Pending) != 0 || len(view.Omitted) != 0 || len(view.Unavailable) != 0 {
+		t.Fatalf("race winner attachment view = %+v", view)
 	}
-	found := false
+	seen := map[string]bool{}
 	for _, a := range view.Saved {
-		if a.Field == "upstream_request_body" && a.Hash == sha(img) && a.Attempt > 0 {
-			found = true
+		if a.Attempt != winnerAttempt {
+			t.Fatalf("attachment attempt = %d, want winner attempt %d: %+v", a.Attempt, winnerAttempt, a)
 		}
+		if a.Hash == sha(loserImg) {
+			t.Fatalf("loser attachment leaked: %+v", a)
+		}
+		if a.Hash != sha(winnerImg) {
+			t.Fatalf("winner attachment has wrong image: %+v", a)
+		}
+		seen[a.Field] = true
 	}
-	if !found {
-		t.Fatalf("race winner upstream attachment missing: %+v", view.Saved)
+	if !seen["request_content"] || !seen["upstream_request_body"] {
+		t.Fatalf("winner attachment fields = %+v", seen)
+	}
+	for _, hash := range logs[0].ImageHashes {
+		if hash == sha(loserImg) {
+			t.Fatalf("loser image hash leaked into parent log: %v", logs[0].ImageHashes)
+		}
 	}
 	if st := ArchiveCaptureStatsSnapshot(); st.StagingBatches != 0 || st.StagingBytes != 0 {
 		t.Fatalf("staged race batches leaked: %+v", st)

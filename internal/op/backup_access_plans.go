@@ -73,6 +73,24 @@ func importAccessPlanTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImport
 	if dump.Version < 3 || !dbDumpHasAccessPlanSection(dump) {
 		return nil
 	}
+	// Read old ownership before any upsert can move a relationship from channel A
+	// to channel B, then lock plans -> profiles -> channels in the shared order.
+	preScope, err := collectImportedAccessScopeQ2(tx, dump)
+	if err != nil {
+		return err
+	}
+	if err := lockImportedAccessScopeQ2(tx, preScope); err != nil {
+		return err
+	}
+	lockedScope, err := collectImportedAccessScopeQ2(tx, dump)
+	if err != nil {
+		return err
+	}
+	// Lock any channel discovered under the plan/profile locks before mutating.
+	if err := lockImportedAccessScopeQ2(tx, lockedScope); err != nil {
+		return err
+	}
+	oldOwnershipChannels := lockedScope.channelList()
 	if err := upsertImportedAccessRows(tx, res, &model.AccessRouteProfile{}, "access_route_profiles",
 		dump.AccessRouteProfiles, nil, nil); err != nil {
 		return err
@@ -112,7 +130,7 @@ func importAccessPlanTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImport
 	if err := syncImportedUserMasters(tx, dump.UserAccessPlans); err != nil {
 		return err
 	}
-	return bumpImportedAccessPlanChannelRevisions(tx, dump, preExistingChannels)
+	return bumpImportedAccessPlanChannelRevisionsQ2(tx, dump, preExistingChannels, oldOwnershipChannels)
 }
 
 // bumpImportedAccessPlanChannelRevisions advances the local ConfigRevision of
@@ -121,6 +139,10 @@ func importAccessPlanTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImport
 // version; existing channels must not keep a stale editor revision across an
 // import that changed their access-plan graph.
 func bumpImportedAccessPlanChannelRevisions(tx *gorm.DB, dump *model.DBDump, preExistingChannels map[int]struct{}) error {
+	return bumpImportedAccessPlanChannelRevisionsQ2(tx, dump, preExistingChannels, nil)
+}
+
+func bumpImportedAccessPlanChannelRevisionsQ2(tx *gorm.DB, dump *model.DBDump, preExistingChannels map[int]struct{}, oldOwnershipChannels []int) error {
 	if len(preExistingChannels) == 0 || !tx.Migrator().HasTable(&model.Channel{}) {
 		return nil
 	}
@@ -132,6 +154,9 @@ func bumpImportedAccessPlanChannelRevisions(tx *gorm.DB, dump *model.DBDump, pre
 		if _, ok := preExistingChannels[id]; ok {
 			affected[id] = struct{}{}
 		}
+	}
+	for _, id := range oldOwnershipChannels {
+		add(id)
 	}
 	for _, row := range dump.AccessPlanChannels {
 		add(row.ChannelID)
@@ -146,7 +171,7 @@ func bumpImportedAccessPlanChannelRevisions(tx *gorm.DB, dump *model.DBDump, pre
 				planIDs = append(planIDs, plan.ID)
 			}
 		}
-		if len(planIDs) > 0 {
+		if len(planIDs) > 0 && tx.Migrator().HasTable(&model.AccessPlanChannel{}) {
 			var memberChannels []int
 			if err := tx.Model(&model.AccessPlanChannel{}).
 				Where("plan_id IN ?", planIDs).

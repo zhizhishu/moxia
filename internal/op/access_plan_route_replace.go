@@ -21,22 +21,29 @@ func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteT
 	err = db.WriteTx(ctx, func(tx *gorm.DB) error {
 		// Re-read and lock the plan + shared route profile inside the transaction;
 		// a pre-lock snapshot may be stale on PostgreSQL concurrent writers.
+		if _, err := lockAccessPlansAndProfilesTx(tx, []int{accessPlanID}); err != nil {
+			return err
+		}
 		lockedPlan, err := lockAccessPlanRowTx(tx, accessPlanID)
 		if err != nil {
 			return err
 		}
 		plan = lockedPlan
-		if err := lockAccessRouteProfileRowTx(tx, plan.RouteProfileID); err != nil {
-			return err
-		}
 		// Lock every channel touched by this plan write in ascending ID order before
 		// mutating shared membership/route tables (same order as channel CAS writes).
 		preMembers, preErr := accessPlanMemberChannelIDsTx(tx, plan.ID)
 		if preErr != nil {
 			return preErr
 		}
-		preLockIDs := make([]int, 0, len(preMembers)+len(targets))
+		preTargetChs, preErr := accessPlanProfileTargetChannelIDsTx(tx, plan.RouteProfileID)
+		if preErr != nil {
+			return preErr
+		}
+		preLockIDs := make([]int, 0, len(preMembers)+len(preTargetChs)+len(targets))
 		for id := range preMembers {
+			preLockIDs = append(preLockIDs, id)
+		}
+		for id := range preTargetChs {
 			preLockIDs = append(preLockIDs, id)
 		}
 		for _, target := range targets {
@@ -47,13 +54,20 @@ func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteT
 		if _, err := lockChannelsByIDTx(tx, preLockIDs); err != nil {
 			return err
 		}
-		// Re-read memberships after locking channels so a concurrently added member
-		// is never dropped from the preserved set without a revision bump.
+		// Re-read memberships/targets after locking channels so a concurrently added
+		// row is never dropped without a revision bump.
 		preMembers, preErr = accessPlanMemberChannelIDsTx(tx, plan.ID)
 		if preErr != nil {
 			return preErr
 		}
+		preTargetChs, preErr = accessPlanProfileTargetChannelIDsTx(tx, plan.RouteProfileID)
+		if preErr != nil {
+			return preErr
+		}
 		for id := range preMembers {
+			preLockIDs = append(preLockIDs, id)
+		}
+		for id := range preTargetChs {
 			preLockIDs = append(preLockIDs, id)
 		}
 		if _, err := lockChannelsByIDTx(tx, preLockIDs); err != nil {
@@ -199,9 +213,16 @@ func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteT
 		if err != nil {
 			return err
 		}
+		existingTargetChs, err := accessPlanProfileTargetChannelIDsTx(tx, plan.RouteProfileID)
+		if err != nil {
+			return err
+		}
 		memberChannels := make([]int, 0, len(existingMembers)+len(targets))
 		for channelID := range existingMembers {
 			memberChannels = append(memberChannels, channelID)
+			affectedChannels = append(affectedChannels, channelID)
+		}
+		for channelID := range existingTargetChs {
 			affectedChannels = append(affectedChannels, channelID)
 		}
 		for _, key := range order {

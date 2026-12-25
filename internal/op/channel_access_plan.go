@@ -236,6 +236,9 @@ func channelUpdateAccessPlansWithRevision(channelID int, planIDs []int, ctx cont
 	var want []int
 	var changed bool
 	err = db.WriteTx(ctx, func(tx *gorm.DB) error {
+		if err := lockAccessPlanGraphForChannelTx(tx, channelID, wantPre); err != nil {
+			return err
+		}
 		current, err := lockChannelTx(tx, channelID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {

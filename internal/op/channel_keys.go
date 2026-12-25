@@ -3,6 +3,7 @@ package op
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -155,8 +156,13 @@ func currentChannelKeyForFlush(id int) (model.ChannelKey, bool) {
 }
 
 func markChannelKeyDirty(id int) {
+	if id <= 0 {
+		return
+	}
 	channelKeyCacheNeedUpdateLock.Lock()
-	channelKeyCacheNeedUpdate[id] = struct{}{}
+	channelKeyMutationSeq++
+	channelKeyCacheNeedUpdate[id] = channelKeyMutationSeq
+	channelKeyLastMutation[id] = channelKeyMutationSeq
 	channelKeyCacheNeedUpdateLock.Unlock()
 }
 
@@ -189,23 +195,75 @@ func snapshotChannelKeyDirty() map[int]struct{} {
 	return out
 }
 
+// captureChannelKeyRefreshBaseline records the runtime mutation sequence and
+// the currently dirty keys before a cache refresh starts its SELECT. Anything
+// dirty now, or mutated after this point, must be merged into the refreshed
+// snapshot even if a concurrent flush clears the dirty marker before publish.
+func captureChannelKeyRefreshBaseline() (uint64, map[int]struct{}) {
+	channelKeyCacheNeedUpdateLock.Lock()
+	defer channelKeyCacheNeedUpdateLock.Unlock()
+	dirty := make(map[int]struct{}, len(channelKeyCacheNeedUpdate))
+	for id := range channelKeyCacheNeedUpdate {
+		dirty[id] = struct{}{}
+	}
+	return channelKeyMutationSeq, dirty
+}
+
+func snapshotChannelKeyMergeSet(startSeq uint64, startDirty map[int]struct{}) map[int]struct{} {
+	channelKeyCacheNeedUpdateLock.Lock()
+	defer channelKeyCacheNeedUpdateLock.Unlock()
+	out := make(map[int]struct{}, len(startDirty)+len(channelKeyCacheNeedUpdate))
+	for id := range startDirty {
+		out[id] = struct{}{}
+	}
+	for id := range channelKeyCacheNeedUpdate {
+		out[id] = struct{}{}
+	}
+	for id, seq := range channelKeyLastMutation {
+		if seq > startSeq {
+			out[id] = struct{}{}
+		}
+	}
+	return out
+}
+
+func snapshotChannelKeyDirtyVersions() map[int]uint64 {
+	channelKeyCacheNeedUpdateLock.Lock()
+	defer channelKeyCacheNeedUpdateLock.Unlock()
+	out := make(map[int]uint64, len(channelKeyCacheNeedUpdate))
+	for id, version := range channelKeyCacheNeedUpdate {
+		out[id] = version
+	}
+	return out
+}
+
+func clearChannelKeyDirtyIfUnchanged(id int, version uint64) {
+	channelKeyCacheNeedUpdateLock.Lock()
+	if current, ok := channelKeyCacheNeedUpdate[id]; ok && current == version {
+		delete(channelKeyCacheNeedUpdate, id)
+	}
+	channelKeyCacheNeedUpdateLock.Unlock()
+}
+
 // ChannelKeySaveDB 将运行时更新过的 ChannelKey 缓存写入数据库。
 func ChannelKeySaveDB(ctx context.Context) error {
-	channelKeyCacheNeedUpdateLock.Lock()
-	keyIDs := make([]int, 0, len(channelKeyCacheNeedUpdate))
-	for id := range channelKeyCacheNeedUpdate {
-		keyIDs = append(keyIDs, id)
-	}
-	channelKeyCacheNeedUpdate = make(map[int]struct{})
-	channelKeyCacheNeedUpdateLock.Unlock()
-
-	if len(keyIDs) == 0 {
+	versions := snapshotChannelKeyDirtyVersions()
+	if len(versions) == 0 {
 		return nil
 	}
+	keyIDs := make([]int, 0, len(versions))
+	for id := range versions {
+		keyIDs = append(keyIDs, id)
+	}
+	sort.Ints(keyIDs)
 
 	// Snapshot the current runtime state inside the writer, never insert a missing row.
 	// Admin-owned fields (credentials, remarks, enabled) are deliberately omitted.
-	for i, id := range keyIDs {
+	// Dirty markers stay in place until the corresponding snapshot commits, so a
+	// concurrent refresh keeps merging the live runtime instead of publishing the
+	// pre-flush DB row.
+	for _, id := range keyIDs {
+		version := versions[id]
 		err := db.WriteTx(ctx, func(tx *gorm.DB) error {
 			k, ok := currentChannelKeyForFlush(id)
 			if !ok {
@@ -219,17 +277,17 @@ func ChannelKeySaveDB(ctx context.Context) error {
 				}).Error
 		})
 		if err != nil {
-			remarkChannelKeysDirty(keyIDs[i:])
 			return err
 		}
+		// Only clear the marker if no newer runtime mutation arrived while the
+		// snapshot was being persisted; a newer mutation stays dirty for the next flush.
+		clearChannelKeyDirtyIfUnchanged(id, version)
 	}
 	return nil
 }
 
 func remarkChannelKeysDirty(ids []int) {
-	channelKeyCacheNeedUpdateLock.Lock()
-	defer channelKeyCacheNeedUpdateLock.Unlock()
 	for _, id := range ids {
-		channelKeyCacheNeedUpdate[id] = struct{}{}
+		markChannelKeyDirty(id)
 	}
 }

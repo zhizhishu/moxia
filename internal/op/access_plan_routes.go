@@ -55,30 +55,7 @@ func AccessRouteProfileUpdate(profile *model.AccessRouteProfile, ctx context.Con
 func AccessRouteProfileDelete(id int, ctx context.Context) error {
 	lockPlanWrite()
 	defer unlockPlanWrite()
-	tx := db.GetDB().WithContext(ctx).Begin()
-	var ruleIDs []int
-	if err := tx.Model(&model.AccessRouteRule{}).Where("route_profile_id = ?", id).Pluck("id", &ruleIDs).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	if len(ruleIDs) > 0 {
-		if err := tx.Where("route_rule_id IN ?", ruleIDs).Delete(&model.AccessRouteTarget{}).Error; err != nil {
-			tx.Rollback()
-			return err
-		}
-	}
-	if err := tx.Where("route_profile_id = ?", id).Delete(&model.AccessRouteRule{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	if err := tx.Delete(&model.AccessRouteProfile{}, id).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	if err := tx.Commit().Error; err != nil {
-		return err
-	}
-	return accessPlanRefreshCache(ctx)
+	return accessRouteProfileDeleteQ2(id, ctx)
 }
 
 func AccessRouteRuleCreate(rule *model.AccessRouteRule, ctx context.Context) error {
@@ -119,19 +96,7 @@ func AccessRouteRuleUpdate(rule *model.AccessRouteRule, ctx context.Context) err
 func AccessRouteRuleDelete(id int, ctx context.Context) error {
 	lockPlanWrite()
 	defer unlockPlanWrite()
-	tx := db.GetDB().WithContext(ctx).Begin()
-	if err := tx.Where("route_rule_id = ?", id).Delete(&model.AccessRouteTarget{}).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	if err := tx.Delete(&model.AccessRouteRule{}, id).Error; err != nil {
-		tx.Rollback()
-		return err
-	}
-	if err := tx.Commit().Error; err != nil {
-		return err
-	}
-	return accessPlanRefreshCache(ctx)
+	return accessRouteRuleDeleteQ2(id, ctx)
 }
 
 func AccessRouteTargetCreate(target *model.AccessRouteTarget, ctx context.Context) error {
@@ -277,6 +242,23 @@ func AccessRouteTargetUpdate(target *model.AccessRouteTarget, ctx context.Contex
 		}
 		affected = sortedDistinctChannelPlanIDs(affected)
 		if err := lockRouteTargetsWriteScopeTx(tx, ruleIDs, affected); err != nil {
+			return err
+		}
+		// Re-read under the shared scope; a concurrent target move/delete may have
+		// changed the old channel or removed the row while we waited.
+		var current model.AccessRouteTarget
+		if err := tx.Select("id", "route_rule_id", "channel_id").First(&current, target.ID).Error; err == nil {
+			if current.ChannelID > 0 {
+				affected = append(affected, current.ChannelID)
+			}
+			if current.RouteRuleID > 0 {
+				ruleIDs = append(ruleIDs, current.RouteRuleID)
+			}
+			affected = sortedDistinctChannelPlanIDs(affected)
+			if err := lockRouteTargetsWriteScopeTx(tx, ruleIDs, affected); err != nil {
+				return err
+			}
+		} else if err != gorm.ErrRecordNotFound {
 			return err
 		}
 		if err := tx.Save(target).Error; err != nil {
