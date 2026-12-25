@@ -417,15 +417,21 @@ func (ra *relayAttempt) resolveNativeResponsesEvent(state *nativeResponsesStream
 	if state == nil {
 		return nil, "", data, nil
 	}
+	if !state.enabled() {
+		if committed && len(data) > 0 {
+			data = state.filterFallback(data)
+		}
+		return nil, "", data, nil
+	}
 	var nativeChunk []byte
 	var nativeKey string
 	if isDone {
-		if state.enabled() && state.terminalSeen {
+		if state.terminalSeen {
 			nativeChunk = formatNativeResponsesSSE(eventType, []byte("[DONE]"))
 		} else {
 			state.disable()
 		}
-	} else if state.enabled() && !class.isKeepalive(eventType) {
+	} else if !class.isKeepalive(eventType) {
 		decision, ok, err := ra.decideNativeResponsesEvent(eventType, class, raw)
 		if err != nil {
 			return nil, "", data, err
@@ -436,7 +442,11 @@ func (ra *relayAttempt) resolveNativeResponsesEvent(state *nativeResponsesStream
 				state.terminalSeen = true
 			}
 		} else if class.eventType != "" {
+			// From this point on use the existing protected fallback path for the
+			// rest of the stream. The current event's rebuilt bytes are emitted as
+			// as-is so a disallowed event can never be dropped by native dedup.
 			state.disable()
+			return nil, "", data, nil
 		}
 	}
 	if !state.enabled() && committed && len(data) > 0 {

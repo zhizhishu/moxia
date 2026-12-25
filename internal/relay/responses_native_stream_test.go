@@ -266,6 +266,73 @@ func TestNativeResponsesSSEKeepsErrorAndTruncationProtection(t *testing.T) {
 	})
 }
 
+func TestNativeResponsesSSEFallbackFromDisallowedEventContinuesProtectedStream(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Run("keeps-later-content-and-web-search", func(t *testing.T) {
+		ctx := setupRelayErrorDB(t)
+		upstreamBody := sseDataLines(
+			`{"type":"response.created","sequence_number":0,"response":{"id":"resp_disallow","object":"response","created_at":123,"model":"native-disallow","status":"in_progress","output":[]}}`,
+			`{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_disallow","output_index":0,"content_index":0,"delta":"A"}`,
+			`{"type":"response.output_item.added","sequence_number":2,"output_index":1,"item":{"id":"ws_disallow","type":"web_search_call","status":"in_progress"}}`,
+			`{"type":"response.web_search_call.in_progress","sequence_number":3,"item_id":"ws_disallow","output_index":1}`,
+			`{"type":"response.output_text.delta","sequence_number":4,"item_id":"msg_disallow","output_index":0,"content_index":0,"delta":"B"}`,
+			`{"type":"response.completed","sequence_number":5,"response":{"id":"resp_disallow","object":"response","created_at":123,"model":"native-disallow","status":"completed","output":[{"id":"msg_disallow","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"AB","annotations":[]}]},{"id":"ws_disallow","type":"web_search_call","status":"completed"}],"usage":{"input_tokens":2,"input_tokens_details":{"cached_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":4}}}`,
+		)
+		body := runNativeResponsesSSE(t, ctx, "native-disallow", "native-disallow", nil, upstreamBody)
+		events := parseNativeSSE(t, body)
+		var deltas []string
+		completed := 0
+		webSearch := 0
+		for _, ev := range events {
+			payload := decodeNativeEvent(t, ev.data)
+			switch payload["type"] {
+			case "response.output_text.delta":
+				deltas = append(deltas, payload["delta"].(string))
+			case "response.completed":
+				completed++
+			case "response.output_item.added":
+				if item, _ := payload["item"].(map[string]any); item != nil && item["type"] == "web_search_call" {
+					webSearch++
+				}
+			case "response.web_search_call.in_progress":
+				webSearch++
+			}
+		}
+		if strings.Join(deltas, "") != "AB" {
+			t.Fatalf("fallback after disallowed event lost content: deltas=%v body=%s", deltas, body)
+		}
+		if completed != 1 {
+			t.Fatalf("fallback completed count=%d want 1 body=%s", completed, body)
+		}
+		if webSearch == 0 {
+			t.Fatalf("disallowed web search event was dropped: %s", body)
+		}
+		if strings.Count(body, `"type":"response.created"`) != 1 {
+			t.Fatalf("fallback duplicated opener: %s", body)
+		}
+	})
+
+	t.Run("keeps-unified-error-protection", func(t *testing.T) {
+		ctx := setupRelayErrorDB(t)
+		upstreamBody := sseDataLines(
+			`{"type":"response.created","sequence_number":0,"response":{"id":"resp_disallow_err","object":"response","created_at":123,"model":"native-disallow","status":"in_progress","output":[]}}`,
+			`{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_disallow_err","output_index":0,"content_index":0,"delta":"partial"}`,
+			`{"type":"response.output_item.added","sequence_number":2,"output_index":1,"item":{"id":"ws_disallow_err","type":"web_search_call","status":"in_progress"}}`,
+			`{"type":"response.failed","response":{"id":"resp_disallow_err","status":"failed","error":{"code":"server_error","message":"SECRET-DISALLOWED-DETAIL"}}}`,
+		)
+		body := runNativeResponsesSSE(t, ctx, "native-disallow", "native-disallow", nil, upstreamBody)
+		if strings.Contains(body, "SECRET-DISALLOWED-DETAIL") {
+			t.Fatalf("fallback leaked raw upstream error: %s", body)
+		}
+		if strings.Count(body, `"type":"response.failed"`) != 1 || !strings.Contains(body, "upstream_error") {
+			t.Fatalf("expected one unified failure frame: %s", body)
+		}
+		if strings.Contains(body, `"type":"response.completed"`) || strings.Count(body, "partial") != 1 {
+			t.Fatalf("fallback lost partial content or faked completion: %s", body)
+		}
+	})
+}
+
 func TestNativeResponsesSSEFallbackAfterDeltaKeepsLaterDeltas(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
