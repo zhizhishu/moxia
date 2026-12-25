@@ -266,6 +266,9 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		u.PromptTokensDetails = aux.InputTokensDetails
 	} else if aux.InputTokensDetails != nil && u.PromptTokensDetails.CachedTokens == 0 {
 		u.PromptTokensDetails.CachedTokens = aux.InputTokensDetails.CachedTokens
+		if aux.InputTokensDetails.CachedTokensPresent {
+			u.PromptTokensDetails.CachedTokensPresent = true
+		}
 	}
 	cacheRead := int64(0)
 	cacheReadSet := false
@@ -273,24 +276,35 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		cacheRead = *aux.CacheReadInputTokens
 		cacheReadSet = true
 	}
+	topCachedPresent := aux.CachedTokens != nil || aux.PromptCacheHitTokens != nil
 	if u.PromptTokensDetails == nil && (cacheRead > 0 || cacheReadSet) {
 		u.PromptTokensDetails = &PromptTokensDetails{}
 	}
 	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens == 0 && (cacheRead > 0 || cacheReadSet) {
 		u.PromptTokensDetails.CachedTokens = cacheRead
+		if cacheReadSet {
+			u.PromptTokensDetails.CachedTokensPresent = true
+		}
 	}
-	if u.PromptTokensDetails == nil && (positiveInt64Ptr(aux.CachedTokens) > 0 || positiveInt64Ptr(aux.PromptCacheHitTokens) > 0) {
+	if u.PromptTokensDetails == nil && (positiveInt64Ptr(aux.CachedTokens) > 0 || positiveInt64Ptr(aux.PromptCacheHitTokens) > 0 || topCachedPresent) {
 		u.PromptTokensDetails = &PromptTokensDetails{}
 	}
 	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens == 0 {
 		switch {
 		case positiveInt64Ptr(aux.CachedTokens) > 0:
 			u.PromptTokensDetails.CachedTokens = *aux.CachedTokens
+			u.PromptTokensDetails.CachedTokensPresent = true
 		case positiveInt64Ptr(aux.PromptCacheHitTokens) > 0:
 			u.PromptTokensDetails.CachedTokens = *aux.PromptCacheHitTokens
+			u.PromptTokensDetails.CachedTokensPresent = true
+		case aux.CachedTokens != nil:
+			u.PromptTokensDetails.CachedTokensPresent = true
+		case aux.PromptCacheHitTokens != nil:
+			u.PromptTokensDetails.CachedTokensPresent = true
 		}
 	}
-	if cacheReadSet || cacheRead > 0 || positiveInt64Ptr(aux.CachedTokens) > 0 || positiveInt64Ptr(aux.PromptCacheHitTokens) > 0 {
+	if cacheReadSet || cacheRead > 0 || positiveInt64Ptr(aux.CachedTokens) > 0 || positiveInt64Ptr(aux.PromptCacheHitTokens) > 0 ||
+		topCachedPresent || (u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokensPresent) {
 		u.CacheReadInputTokensPresent = true
 	}
 	if cacheRead > 0 || u.CacheCreationInputTokens > 0 {
@@ -372,6 +386,34 @@ func (d *CompletionTokensDetails) HasReasoningTokens() bool {
 type PromptTokensDetails struct {
 	AudioTokens  int64 `json:"audio_tokens"`
 	CachedTokens int64 `json:"cached_tokens"`
+
+	// CachedTokensPresent distinguishes an explicit cached_tokens:0 from an
+	// absent key (for example a details block that only carries audio_tokens).
+	CachedTokensPresent bool `json:"-"`
+}
+
+func (d *PromptTokensDetails) UnmarshalJSON(data []byte) error {
+	type alias PromptTokensDetails
+	var wire struct {
+		alias
+		CachedTokens *int64 `json:"cached_tokens"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*d = PromptTokensDetails(wire.alias)
+	if wire.CachedTokens != nil {
+		d.CachedTokens = *wire.CachedTokens
+		d.CachedTokensPresent = true
+	}
+	return nil
+}
+
+// CachedTokensExplicit reports whether a cached-token count was actually
+// reported (a positive count or an explicit key, including zero), as opposed
+// to a details object that only carried unrelated fields such as audio_tokens.
+func (d *PromptTokensDetails) CachedTokensExplicit() bool {
+	return d != nil && (d.CachedTokensPresent || d.CachedTokens != 0)
 }
 
 // ClientRequestError is a deterministic local request rejection raised by an

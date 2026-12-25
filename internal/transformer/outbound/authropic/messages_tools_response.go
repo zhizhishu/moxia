@@ -342,22 +342,31 @@ func mergeAnthropicStreamUsage(prev, delta *model.Usage) *model.Usage {
 		}
 	}
 
-	// cached tokens 藏在 PromptTokensDetails 里；显式 0（非 nil 明细或 presence 标记）
-	// 是权威值，只有字段完全缺失时才继承 prev。
-	cacheReadPresent := merged.CacheReadInputTokensPresent || merged.AnthropicUsage || merged.PromptTokensDetails != nil
+	// cached tokens 藏在 PromptTokensDetails 里；只有 cached_tokens 键本身（或
+	// cache_read_input_tokens / 完整 Anthropic 快照）才是显式值（含显式 0）。
+	// 仅带 audio_tokens 或空 details 不能把先前缓存数抹成 0。
+	cacheReadPresent := merged.CacheReadInputTokensPresent || merged.AnthropicUsage || merged.PromptTokensDetails.CachedTokensExplicit()
 	var cached int64
 	if merged.PromptTokensDetails != nil {
 		cached = merged.PromptTokensDetails.CachedTokens
 	}
+	if !cacheReadPresent {
+		if prev.PromptTokensDetails != nil {
+			if merged.PromptTokensDetails == nil {
+				merged.PromptTokensDetails = &model.PromptTokensDetails{}
+			}
+			merged.PromptTokensDetails.CachedTokens = prev.PromptTokensDetails.CachedTokens
+			if prev.PromptTokensDetails.CachedTokensPresent {
+				merged.PromptTokensDetails.CachedTokensPresent = true
+			}
+			merged.CacheReadInputTokensPresent = prev.CacheReadInputTokensPresent || prev.PromptTokensDetails.CachedTokensExplicit()
+			cached = merged.PromptTokensDetails.CachedTokens
+		} else if prev.CacheReadInputTokensPresent {
+			merged.CacheReadInputTokensPresent = true
+		}
+	}
 	if merged.PromptTokensDetails == nil && cacheReadPresent {
 		merged.PromptTokensDetails = &model.PromptTokensDetails{}
-	}
-	if merged.PromptTokensDetails == nil && !cacheReadPresent && prev.PromptTokensDetails != nil {
-		merged.PromptTokensDetails = &model.PromptTokensDetails{
-			CachedTokens: prev.PromptTokensDetails.CachedTokens,
-		}
-		merged.CacheReadInputTokensPresent = prev.CacheReadInputTokensPresent || prev.PromptTokensDetails.CachedTokens > 0
-		cached = merged.PromptTokensDetails.CachedTokens
 	}
 	if cacheReadPresent {
 		merged.CacheReadInputTokensPresent = true
@@ -403,7 +412,8 @@ func convertAnthropicUsage(usage *anthropicModel.Usage) *model.Usage {
 	result.CompletionTokensReported = usage.OutputZeroReported || (usage.OutputTokensPresent && usage.OutputTokens == 0)
 	if usage.CacheReadInputTokens > 0 || usage.CacheReadInputTokensPresent {
 		result.PromptTokensDetails = &model.PromptTokensDetails{
-			CachedTokens: usage.CacheReadInputTokens,
+			CachedTokens:        usage.CacheReadInputTokens,
+			CachedTokensPresent: usage.CacheReadInputTokensPresent || usage.CacheReadInputTokens > 0,
 		}
 	}
 	return result

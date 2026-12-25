@@ -30,15 +30,16 @@ func mergeInboundStreamUsage(prev, next *model.Usage) *model.Usage {
 	// zeroes; only fields truly absent from the snapshot inherit the prior value.
 	completeSnapshot := next.AnthropicUsage
 	promptPresent := merged.PromptTokensPresent || completeSnapshot
-	// A non-nil PromptTokensDetails block carries an explicit cached-token count
-	// (including an explicit zero, e.g. OpenAI prompt_tokens_details.cached_tokens=0);
-	// only a missing block/flag inherits the prior cached count.
-	cacheReadPresent := merged.CacheReadInputTokensPresent || completeSnapshot || merged.PromptTokensDetails != nil
-	if merged.PromptTokens == 0 && !promptPresent && prev.PromptTokens != 0 {
+	// A cached-token count is explicit only when the cached_tokens key itself (or
+	// cache_read_input_tokens, or a complete Anthropic snapshot) was reported.
+	// A details block that only carries audio_tokens or is empty did not report
+	// cached_tokens and must inherit the prior cached count instead of zeroing it.
+	cacheReadPresent := merged.CacheReadInputTokensPresent || completeSnapshot || merged.PromptTokensDetails.CachedTokensExplicit()
+	if merged.PromptTokens == 0 && !promptPresent {
 		merged.PromptTokens = prev.PromptTokens
 		merged.PromptTokensPresent = prev.PromptTokensPresent
 	}
-	if merged.PromptTokens != 0 || promptPresent {
+	if merged.PromptTokens != 0 || promptPresent || merged.PromptTokensPresent {
 		merged.PromptTokensPresent = true
 	}
 	if merged.CompletionTokens == 0 && !merged.CompletionTokensReported && prev.CompletionTokens != 0 {
@@ -61,13 +62,23 @@ func mergeInboundStreamUsage(prev, next *model.Usage) *model.Usage {
 	if merged.PromptTokensDetails != nil {
 		cached = merged.PromptTokensDetails.CachedTokens
 	}
+	if !cacheReadPresent {
+		if prev.PromptTokensDetails != nil {
+			if merged.PromptTokensDetails == nil {
+				merged.PromptTokensDetails = &model.PromptTokensDetails{}
+			}
+			merged.PromptTokensDetails.CachedTokens = prev.PromptTokensDetails.CachedTokens
+			if prev.PromptTokensDetails.CachedTokensPresent {
+				merged.PromptTokensDetails.CachedTokensPresent = true
+			}
+			merged.CacheReadInputTokensPresent = prev.CacheReadInputTokensPresent || prev.PromptTokensDetails.CachedTokensExplicit()
+			cached = merged.PromptTokensDetails.CachedTokens
+		} else if prev.CacheReadInputTokensPresent {
+			merged.CacheReadInputTokensPresent = true
+		}
+	}
 	if merged.PromptTokensDetails == nil && cacheReadPresent {
 		merged.PromptTokensDetails = &model.PromptTokensDetails{}
-	}
-	if merged.PromptTokensDetails == nil && !cacheReadPresent && prev.PromptTokensDetails != nil {
-		merged.PromptTokensDetails = &model.PromptTokensDetails{CachedTokens: prev.PromptTokensDetails.CachedTokens}
-		merged.CacheReadInputTokensPresent = prev.CacheReadInputTokensPresent || prev.PromptTokensDetails.CachedTokens > 0
-		cached = merged.PromptTokensDetails.CachedTokens
 	}
 	if cacheReadPresent {
 		merged.CacheReadInputTokensPresent = true

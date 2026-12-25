@@ -138,7 +138,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 	var (
 		firstWrite        = true
 		currentEvent      string
-		completedScanner  = newUsageScanner()
+		completedScanner  = newUsageScannerT2()
 		idScanner         = newResponsesIDScanner()
 		stopAfterBoundary bool
 		// responsesTerminalSeen 记 Responses/compact 流是否真的收到过终态事件；
@@ -185,7 +185,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 	// emitLines 把一组已经决定要写的行写给下游，并做与逐行版完全一致的记账：
 	// 写失败 = 客户端已经断了（按「已提交」收口，不再换候选）；写过 data 承载行才算
 	// DownstreamCommit / 首字时间（心跳注释、event: 外壳、空行都不算内容）。
-	emitLines := func(lines [][]byte, carriesPayload bool) error {
+	emitLines := func(lines [][]byte, carriesContent, commit bool) error {
 		var writeErr error
 		for _, outLine := range lines {
 			if _, werr := c.Writer.Write(outLine); werr != nil {
@@ -199,10 +199,13 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		}
 		c.Writer.Flush()
 		lastWriteAt = time.Now()
-		if !carriesPayload {
+		if !commit && !carriesContent {
 			return nil
 		}
 		recordDownstreamCommitIfSupported(metrics)
+		if !carriesContent {
+			return nil
+		}
 		if firstWrite {
 			if metrics != nil {
 				metrics.SetFirstTokenTime(time.Now())
@@ -233,7 +236,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		// 原始诊断只进内部日志（按 pack-1128 口径原文保留），客户端只拿打码后的一句。
 		log.Warnf("images upstream stream error event: event=%q message=%s", adminSafeUpstreamText(eventName, options.AuditSecrets...), upstreamBodySummary(diagnostic, options.AuditSecrets...))
 		safeFrame := [][]byte{imagesSSESafeErrorLine(diagnostic, options.clientScope()), []byte("\n")}
-		if err := emitLines(safeFrame, true); err != nil {
+		if err := emitLines(safeFrame, false, true); err != nil {
 			return err
 		}
 		_ = respUp.Body.Close()
@@ -254,6 +257,26 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 	//     原样透传，不再扣也不再丢（报告 M2 返工 3）。
 	// 不带事件名的帧（上游心跳注释、空行）不属于事件外壳，任何时候都直通。
 	// 只有攒到 imagesSSEFrameFlushBytes（上游一直发外壳不发 data）时才按旧口径整组丢掉。
+	observePayload := func(eventName string, payload []byte) bool {
+		if options.ScanAllData || eventName == "image_generation.completed" || bytes.Contains(payload, []byte(`"type":"image_generation.completed"`)) {
+			completedScanner.Feed(payload)
+		}
+		if options.CaptureResponsesID {
+			idScanner.FeedJSONPayload(payload)
+		}
+		payloadTerminal := responsesSSETerminalPayload("", payload)
+		eventTerminal := responsesSSETerminalPayload(eventName, payload)
+		if responsesSSEFailedPayload(eventName, payload) && failedTerminalPayload == nil {
+			failedTerminalPayload = append([]byte(nil), payload...)
+		}
+		if options.StopOnResponsesTerminal && (payloadTerminal || eventTerminal) {
+			responsesTerminalSeen = true
+			stopAfterBoundary = true
+			return true
+		}
+		return false
+	}
+
 	flushFrame := func() error {
 		if frame.empty() {
 			return nil
@@ -275,19 +298,22 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		}
 		lines := append(append([][]byte(nil), pendingShell...), frame.lines...)
 		pendingShell, pendingShellBytes = nil, 0
+		emitContent, emitCommit := carriesPayload, carriesPayload
 		if frameMode && carriesPayload {
 			payload := frame.payload()
+			observePayload(frame.event, payload)
 			if responsesSSEFailedPayload(frame.event, payload) {
 				failedTerminalPayload = payload
 				stopAfterBoundary = options.StopOnResponsesTerminal
 				lines = sanitizeResponsesFailedFrameLines(payload, options.clientScope())
+				emitContent = false
 			} else if err := endStreamOnUpstreamError(frame.event, payload); err != nil {
 				frame.reset()
 				return err
 			}
 		}
 		frame.reset()
-		return emitLines(lines, carriesPayload)
+		return emitLines(lines, emitContent, emitCommit)
 	}
 
 	for {
@@ -381,25 +407,10 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 				currentEvent = ""
 			} else if bytes.HasPrefix(trimmed, []byte("event:")) {
 				currentEvent = strings.TrimSpace(string(trimmed[len("event:"):]))
-			} else if lineCarriesPayload {
-				// 仅在 completed 事件上尝试提取 usage（避免解析/分配巨大 b64_json）
+			} else if lineCarriesPayload && !frameMode {
+				// frameMode 在完整帧拼好多行 data 后再统一判定终态/ID/usage。
 				payload := bytes.TrimSpace(trimmed[len("data:"):])
-				if options.ScanAllData || currentEvent == "image_generation.completed" || bytes.Contains(payload, []byte(`"type":"image_generation.completed"`)) {
-					completedScanner.Feed(payload)
-				}
-				if options.CaptureResponsesID {
-					idScanner.FeedJSONPayload(payload)
-				}
-				payloadTerminal := responsesSSETerminalPayload("", payload)
-				eventTerminal := responsesSSETerminalPayload(currentEvent, payload)
-				if responsesSSEFailedPayload(currentEvent, payload) && failedTerminalPayload == nil {
-					failedTerminalPayload = append([]byte(nil), payload...)
-				}
-				if options.StopOnResponsesTerminal && (payloadTerminal || eventTerminal) {
-					responsesTerminalSeen = true
-					stopAfterBoundary = true
-					terminalPayloadLine = payloadTerminal || eventTerminal
-				}
+				terminalPayloadLine = observePayload(currentEvent, payload)
 			}
 
 			// 报告 M2（返工 2/3）：图片链按**完整 SSE 帧**处理。
@@ -422,7 +433,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 				if len(trimmed) != 0 {
 					log.Warnf("images upstream SSE frame exceeded %d bytes without a frame boundary; terminating stream safely", imagesSSEFrameFlushBytes())
 					safeFrame := [][]byte{imagesSSESafeErrorLine("", options.clientScope()), []byte("\n")}
-					_ = emitLines(safeFrame, true)
+					_ = emitLines(safeFrame, false, true)
 					_ = respUp.Body.Close()
 					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), errImagesUpstreamErrorFrame
 				}
@@ -451,7 +462,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			outLines := pendingShell
 			pendingShell = nil
 			outLines = append(outLines, line)
-			if err := emitLines(outLines, lineCarriesPayload); err != nil {
+			if err := emitLines(outLines, lineCarriesPayload, lineCarriesPayload); err != nil {
 				// 下游已写不动（客户端断了）：这不再是「还能换家」的现场——重试只会把同一
 				// 请求再发一次上游。按已提交上报（与改动前 return true 的行为一致）。
 				return completedScanner.Usage(), true, idScanner.ID(), err

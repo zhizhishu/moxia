@@ -324,7 +324,8 @@ func rawProtocolAttemptWithGate(
 		}
 	}
 	if stream {
-		u, w, responseID, err := proxySSEWithOptions(ctx, c, respUp, firstTokenTimeOutSec, metrics, proxySSEOptions{
+		tracker := &rawStreamDeliveryTracker{metrics: metrics}
+		u, w, responseID, err := proxySSEWithOptions(ctx, c, respUp, firstTokenTimeOutSec, tracker, proxySSEOptions{
 			ScanAllData:             true,
 			CaptureResponsesID:      isResponsesCompactRawProtocol(options),
 			StopOnResponsesTerminal: isResponsesCompactRawProtocol(options),
@@ -337,13 +338,15 @@ func rawProtocolAttemptWithGate(
 			RequestModel:              requestModel,
 			Terms:                     appendAttemptTerms(nil, channel, requestModel, actualModel),
 		})
-		// Report "committed" for failover suppression only when REAL upstream content was
-		// forwarded (first token seen — set at the first upstream data line, never by a
-		// keepalive comment). proxySSEWithOptions returns c.Writer.Written() (=> w), which a
-		// pre-first-byte keepalive comment already set WITHOUT any real content; treating that
-		// as committed would wrongly skip failover to the next channel on a slow-then-empty
-		// upstream (2xx SSE that stalls/EOFs before the first token).
-		committed := w && metrics != nil && !metrics.FirstToken.IsZero()
+		// Separate "downstream committed / non-retryable" from "real model content
+		// delivered / billable". A gateway safe error frame or sanitized response.failed
+		// terminal commits the stream (must not fail over) but is not model content:
+		// an error-only first frame must never bill its usage. Keepalive comments set
+		// Written() but neither flag, so a slow-then-empty upstream still fails over.
+		if err != nil && !tracker.realContent {
+			u = nil
+		}
+		committed := w && (tracker.realContent || tracker.committed)
 		return respUp.StatusCode, committed, u, upstreamCT, responseID, err
 	}
 	if options.BinaryResponse {
@@ -354,10 +357,10 @@ func rawProtocolAttemptWithGate(
 		return respUp.StatusCode, w, u, upstreamCT, "", err
 	}
 	if isResponsesCompactRawProtocol(options) {
-		u, w, responseID, err := proxyNonStreamWithResponseID(c, respUp)
+		u, w, responseID, err := proxyNonStreamWithResponseIDT2(c, respUp)
 		return respUp.StatusCode, w, u, upstreamCT, responseID, err
 	}
-	u, w, err := proxyNonStream(c, respUp)
+	u, w, err := proxyNonStreamT2(c, respUp)
 	return respUp.StatusCode, w, u, upstreamCT, "", err
 }
 
@@ -399,7 +402,7 @@ func mergeRequestQuery(parsedURL *url.URL, requestQuery url.Values) {
 
 func proxyOpaqueResponse(c *gin.Context, respUp *http.Response) (*imagesUsage, bool, error) {
 	if identityJSONContentType(respUp.Header.Get("Content-Type")) && respUp.Header.Get("Content-Type") != "" {
-		return proxyNonStream(c, respUp)
+		return proxyNonStreamT2(c, respUp)
 	}
 	ct := respUp.Header.Get("Content-Type")
 	if ct == "" {
