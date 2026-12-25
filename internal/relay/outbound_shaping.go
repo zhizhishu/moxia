@@ -113,7 +113,6 @@ func (ra *relayAttempt) applyResolvedModelOutboundShaping(updateInboundSetter bo
 	return nil
 }
 
-
 // ApplyChannelOutboundShaping 是条件推算（hlwy derive）进入唯一出站整形编排的
 // 入口：用合成 relayAttempt 调 applyChannelOutboundShaping——生产 attempt 走的
 // 正是同一个函数（经 applyTransformOptions 委托），整形逻辑只有一份。
