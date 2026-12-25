@@ -1,5 +1,11 @@
 package model
 
+import (
+	"context"
+
+	"gorm.io/gorm"
+)
+
 // 异步归档侧通道的附件归属与状态。
 //
 // 附件依附正式分配的日志 ID + attempt + field + ordinal（见 op.RelayLogAdd /
@@ -41,4 +47,45 @@ type RelayLogAttachmentView struct {
 	Pending     []RelayLogAttachment `json:"pending"`
 	Omitted     []RelayLogAttachment `json:"omitted"`
 	Unavailable []RelayLogAttachment `json:"unavailable"`
+}
+
+// RelayLogDetailAttachmentsLoader is installed by internal/op (which owns the
+// relay_log_attachments table) so the authorized full-row detail read can attach
+// the four-state attachment view without model importing op/db (import cycle).
+var RelayLogDetailAttachmentsLoader func(ctx context.Context, logID int64) (RelayLogAttachmentView, error)
+
+func relayLogAfterFindWantsAttachments(tx *gorm.DB) bool {
+	if tx == nil || tx.Statement == nil {
+		return true
+	}
+	// List/export queries omit the bulky content columns; partial selects (cache/
+	// parent/ownership probes) only need identity columns. Only the full-row detail
+	// read wants the attachment sidecar.
+	if len(tx.Statement.Omits) > 0 {
+		return false
+	}
+	if len(tx.Statement.Selects) > 0 {
+		for _, s := range tx.Statement.Selects {
+			if s == "*" {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+func (l *RelayLog) loadDetailAttachments(tx *gorm.DB) {
+	if l == nil || l.ID <= 0 || RelayLogDetailAttachmentsLoader == nil || !relayLogAfterFindWantsAttachments(tx) {
+		return
+	}
+	ctx := context.Background()
+	if tx != nil && tx.Statement != nil && tx.Statement.Context != nil {
+		ctx = tx.Statement.Context
+	}
+	if view, err := RelayLogDetailAttachmentsLoader(ctx, l.ID); err == nil &&
+		len(view.Saved)+len(view.Pending)+len(view.Omitted)+len(view.Unavailable) > 0 {
+		v := view
+		l.Attachments = &v
+	}
 }

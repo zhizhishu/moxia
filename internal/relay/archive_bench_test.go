@@ -137,7 +137,7 @@ func runFourPostBenchmark(b *testing.B, enabled bool) {
 
 	beforeStats := logimage.AttachmentStatsSnapshot()
 	var firstSum, terminalSum, toolSum time.Duration
-	var rounds int
+	var rounds, finalAnswers int
 	b.ReportAllocs()
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {
@@ -148,6 +148,8 @@ func runFourPostBenchmark(b *testing.B, enabled bool) {
 				{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + imgB64}},
 			},
 		}}
+		iterRounds := 0
+		finalContent := ""
 		for round := 0; round < 4; round++ {
 			body, _ := json.Marshal(map[string]any{"model": modelName, "messages": messages})
 			w := &archiveTimingWriter{}
@@ -162,6 +164,7 @@ func runFourPostBenchmark(b *testing.B, enabled bool) {
 			Handler(inbound.InboundTypeOpenAIChat, c)
 			end := time.Now()
 			rounds++
+			iterRounds++
 			if w.firstByte().IsZero() {
 				firstSum += end.Sub(start)
 			} else {
@@ -190,6 +193,7 @@ func runFourPostBenchmark(b *testing.B, enabled bool) {
 			}
 			msg := resp.Choices[0].Message
 			if len(msg.ToolCalls) == 0 {
+				finalContent = msg.Content
 				break
 			}
 			call := msg.ToolCalls[0]
@@ -197,10 +201,19 @@ func runFourPostBenchmark(b *testing.B, enabled bool) {
 			var result string
 			switch call.Function.Name {
 			case "step_a":
+				if !strings.Contains(call.Function.Arguments, "A") {
+					b.Fatalf("step_a args = %s", call.Function.Arguments)
+				}
 				result = "A-result-42"
 			case "step_b":
+				if !strings.Contains(call.Function.Arguments, "A-result-42") {
+					b.Fatalf("step_b did not depend on A result: %s", call.Function.Arguments)
+				}
 				result = "B-result-84"
 			case "step_c":
+				if !strings.Contains(call.Function.Arguments, "B-result-84") {
+					b.Fatalf("step_c did not depend on B result: %s", call.Function.Arguments)
+				}
 				result = "C-result-126"
 			default:
 				b.Fatalf("unexpected tool %s", call.Function.Name)
@@ -217,6 +230,10 @@ func runFourPostBenchmark(b *testing.B, enabled bool) {
 				map[string]any{"role": "tool", "tool_call_id": call.ID, "content": result},
 			)
 		}
+		if iterRounds != 4 || finalContent != "final C-result-126" {
+			b.Fatalf("4-post dependent chain incomplete: rounds=%d final=%q", iterRounds, finalContent)
+		}
+		finalAnswers++
 		if enabled {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			if err := logimage.WaitAttachmentIdle(ctx); err != nil {
@@ -236,7 +253,10 @@ func runFourPostBenchmark(b *testing.B, enabled bool) {
 	if rounds > b.N {
 		b.ReportMetric(float64(toolSum)/float64(rounds-b.N)/1e3, "local-tool-us")
 	}
-	b.ReportMetric(1, "effective-events/post")
+	if b.N > 0 {
+		b.ReportMetric(float64(rounds)/float64(b.N), "rounds/post")
+		b.ReportMetric(float64(finalAnswers)/float64(b.N), "effective-events/post")
+	}
 	afterStats := logimage.AttachmentStatsSnapshot()
 	if enabled {
 		saved := afterStats.Saved - beforeStats.Saved
@@ -247,7 +267,7 @@ func runFourPostBenchmark(b *testing.B, enabled bool) {
 	}
 }
 
-func BenchmarkFourPostDependentTools(b *testing.B) {
+func BenchmarkArchiveFourPostDependentTools(b *testing.B) {
 	b.Run("off", func(b *testing.B) { runFourPostBenchmark(b, false) })
 	b.Run("on", func(b *testing.B) { runFourPostBenchmark(b, true) })
 }

@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -10,7 +9,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/logimage"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
-	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // 零等待异步归档侧通道（relay 侧接线）。
@@ -19,7 +17,8 @@ import (
 // beginArchiveCapture 立即返回，不构造 DTO、不复制、不序列化、不入队、不启动
 // worker、不读设置、不打新指标。开启时复用请求里已有的合法业务字段（日志副本
 // 字符串/已解码图片字节），不在前台做 decode/sniff/hash/stat/Chtimes/写盘；
-// 只把可见附件交给 logimage 有界 worker，归属写到 op.RelayLogAttachment。
+// 只把可见附件暂存在有界内存表，日志组装时再按正式 logID/attempt 交给
+// logimage 有界 worker，归属写到 op.RelayLogAttachment。
 
 const (
 	omitReasonAttachmentTooLarge = "exceeds 64KiB attachment budget"
@@ -51,7 +50,7 @@ type archiveImageCapture struct {
 	nextOrdinal int
 	total       int
 	entries     []archiveImageEntry
-	attachments []dbmodel.RelayLogAttachment
+	omitted     []archiveStagedEntry
 }
 
 // archiveSyncWriteHookForTest 只给负控测试注入「故意同步写盘」用；生产为 nil。
@@ -84,9 +83,14 @@ type ArchiveCaptureStats struct {
 	Saved                uint64
 	SaveLatencyLastNanos int64
 	SaveLatencyAvgNanos  int64
+	StagingBatches       int
+	StagingBytes         int64
+	StagingEvicted       uint64
+	StagingExpired       uint64
 }
 
 func ArchiveCaptureStatsSnapshot() ArchiveCaptureStats {
+	batches, bytes := archiveStagingSnapshot()
 	return ArchiveCaptureStats{
 		Begins:               archiveCaptureBegins.Load(),
 		ExtraReads:           archiveExtraReads.Load(),
@@ -104,6 +108,10 @@ func ArchiveCaptureStatsSnapshot() ArchiveCaptureStats {
 			}
 			return archiveSaveLatencyNanos.Load() / int64(n)
 		}(),
+		StagingBatches: batches,
+		StagingBytes:   bytes,
+		StagingEvicted: archiveStagingEvicted.Load(),
+		StagingExpired: archiveStagingExpired.Load(),
 	}
 }
 
@@ -122,7 +130,6 @@ func (m *RelayMetrics) beginArchiveCapture() {
 		logID:    m.LogID,
 		userID:   m.UserID,
 		apiKeyID: m.APIKeyID,
-		attempt:  1,
 	}
 	m.upstreamBodyLog.archive = m.archive
 	archiveCaptureBegins.Add(1)
@@ -157,19 +164,31 @@ func newLogImageCaptureFor(field string, meta *archiveCaptureMeta) *imageCapture
 		m := *meta
 		return &imageCapture{archive: &archiveImageCapture{meta: m, field: field}}
 	}
+	if p := op.ArchivePolicySnapshot(); p != nil && p.Enabled {
+		m := archiveCaptureMeta{policy: p}
+		if meta != nil {
+			m = *meta
+			m.policy = p
+		}
+		return &imageCapture{archive: &archiveImageCapture{meta: m, field: field}}
+	}
 	return newLogImageCapture()
 }
 
 func (a *archiveImageCapture) recordOmitted(kind, mime string, size int, reason string) {
 	now := time.Now().Unix()
-	desc := dbmodel.RelayLogAttachment{
-		LogID: a.meta.logID, Attempt: a.meta.attempt, Field: a.field, Ordinal: a.nextOrdinal,
-		OwnerUserID: a.meta.userID, OwnerAPIKeyID: a.meta.apiKeyID, AuthGeneration: a.meta.policy.Generation,
-		State: dbmodel.RelayLogAttachmentStateOmitted, Reason: reason, Kind: kind, Mime: mime,
-		Size: int64(size), Time: now,
-	}
+	a.omitted = append(a.omitted, archiveStagedEntry{
+		field:          a.field,
+		ordinal:        a.nextOrdinal,
+		kind:           kind,
+		mime:           strings.Clone(mime),
+		state:          dbmodel.RelayLogAttachmentStateOmitted,
+		reason:         reason,
+		decodedSize:    size,
+		time:           now,
+		omittedCounted: true,
+	})
 	a.nextOrdinal++
-	a.attachments = append(a.attachments, desc)
 	archiveAttachmentsSeen.Add(1)
 	archiveAttachmentsOmitted.Add(1)
 }
@@ -190,11 +209,18 @@ func (a *archiveImageCapture) placeholder(kind, mime string, size int, raw strin
 }
 
 func (a *archiveImageCapture) captureWithMeta(raw string, declaredSize int, kind, mime string) (inner, reason string) {
-	b64, ok := inlineBase64Payload(raw)
+	if declaredSize > logimage.MaxImageBytes || len(raw) > archiveMaxRawPayloadBytes {
+		return "", omitReasonTooLarge
+	}
+	b64, ok, tooLarge := archiveInlineBase64Payload(raw, logimage.AttachmentSlotBytes)
+	if tooLarge {
+		return "", omitReasonAttachmentTooLarge
+	}
 	if !ok {
 		return "", ""
 	}
-	if decodedBase64SizeStr(b64) > logimage.MaxImageBytes || declaredSize > logimage.MaxImageBytes {
+	decoded := decodedBase64SizeStr(b64)
+	if decoded > logimage.MaxImageBytes {
 		return "", omitReasonTooLarge
 	}
 	if len(b64) > logimage.AttachmentSlotBytes {
@@ -203,21 +229,67 @@ func (a *archiveImageCapture) captureWithMeta(raw string, declaredSize int, kind
 	if len(a.entries) >= logimage.MaxImagesPerRequest {
 		return "", omitReasonTooMany
 	}
-	decoded := decodedBase64SizeStr(b64)
 	if a.total+decoded > logimage.MaxBytesPerRequest {
 		return "", omitReasonOverBudget
 	}
 	next := fmt.Sprintf("[image pending: attachment %d]", a.nextOrdinal)
 	maxInnerLen := len(strings.TrimSpace(raw))
-	if maxInnerLen >= 0 && len(next)+2 > maxInnerLen {
+	if len(next)+2 > maxInnerLen {
 		return "", ""
 	}
 	a.entries = append(a.entries, archiveImageEntry{
 		ordinal:      a.nextOrdinal,
 		placeholder:  next,
-		payload:      b64,
+		payload:      strings.Clone(b64),
 		kind:         kind,
-		mime:         mime,
+		mime:         strings.Clone(mime),
+		declaredSize: declaredSize,
+		decodedSize:  decoded,
+	})
+	a.total += decoded
+	a.nextOrdinal++
+	archiveAttachmentsSeen.Add(1)
+	return next, ""
+}
+
+func (a *archiveImageCapture) captureDataURLPayload(u string, kind, declaredMime string, declaredSize, maxInnerLen int) (inner, reason string) {
+	payload, parsedMime, ok, tooLarge := archiveParseDataURLString(u, logimage.AttachmentSlotBytes)
+	if tooLarge {
+		return "", omitReasonAttachmentTooLarge
+	}
+	if !ok {
+		return "", ""
+	}
+	decoded := decodedBase64SizeStr(payload)
+	if decoded > logimage.MaxImageBytes || declaredSize > logimage.MaxImageBytes {
+		return "", omitReasonTooLarge
+	}
+	if len(payload) > logimage.AttachmentSlotBytes {
+		return "", omitReasonAttachmentTooLarge
+	}
+	if len(a.entries) >= logimage.MaxImagesPerRequest {
+		return "", omitReasonTooMany
+	}
+	if a.total+decoded > logimage.MaxBytesPerRequest {
+		return "", omitReasonOverBudget
+	}
+	next := fmt.Sprintf("[image pending: attachment %d]", a.nextOrdinal)
+	if maxInnerLen >= 0 && len(next)+2 > maxInnerLen {
+		return "", ""
+	}
+	mime := declaredMime
+	if strings.TrimSpace(mime) == "" {
+		mime = parsedMime
+	}
+	if strings.TrimSpace(mime) == "" {
+		mime = "unknown"
+	}
+	a.entries = append(a.entries, archiveImageEntry{
+		ordinal:      a.nextOrdinal,
+		placeholder:  next,
+		payload:      strings.Clone(payload),
+		kind:         kind,
+		mime:         strings.Clone(mime),
 		declaredSize: declaredSize,
 		decodedSize:  decoded,
 	})
@@ -228,11 +300,18 @@ func (a *archiveImageCapture) captureWithMeta(raw string, declaredSize int, kind
 }
 
 func (a *archiveImageCapture) captureDataURL(u string) string {
+	return a.captureDataURLString(u)
+}
+
+func (a *archiveImageCapture) captureDataURLString(u string) string {
 	if !strings.HasPrefix(u, "data:") {
 		return ""
 	}
-	raw := quoteLogString(u)
-	inner, reason := a.captureWithMeta(raw, 0, "image", "unknown")
+	if len(u) > archiveMaxRawPayloadBytes {
+		a.recordOmitted("image", "unknown", 0, omitReasonTooLarge)
+		return ""
+	}
+	inner, reason := a.captureDataURLPayload(u, "image", "", 0, len(u)+2)
 	if inner == "" && reason != "" {
 		a.recordOmitted("image", "unknown", 0, reason)
 	}
@@ -251,126 +330,106 @@ func (a *archiveImageCapture) registerRaw(data []byte, kind, mime string) (inner
 	if len(data) > logimage.AttachmentSlotBytes {
 		return "", omitReasonAttachmentTooLarge
 	}
+	if len(a.entries) >= logimage.MaxImagesPerRequest {
+		return "", omitReasonTooMany
+	}
+	if a.total+len(data) > logimage.MaxBytesPerRequest {
+		return "", omitReasonOverBudget
+	}
 	next := fmt.Sprintf("[image pending: attachment %d]", a.nextOrdinal)
+	raw := make([]byte, len(data))
+	copy(raw, data)
 	a.entries = append(a.entries, archiveImageEntry{
 		ordinal:     a.nextOrdinal,
 		placeholder: next,
-		raw:         data,
+		raw:         raw,
 		rawBytes:    true,
 		kind:        kind,
-		mime:        mime,
+		mime:        strings.Clone(mime),
 		decodedSize: len(data),
 	})
+	a.total += len(data)
 	a.nextOrdinal++
 	archiveAttachmentsSeen.Add(1)
 	return next, ""
 }
 
+// registerDataURLBytes 登记 multipart 文本字段里的 data URL：只解析头部与长度
+// 预算，不在前台 base64 解码。
+func (a *archiveImageCapture) registerDataURLBytes(data []byte, declaredType string, totalSize int64) (inner, reason string) {
+	if totalSize > int64(archiveMaxRawPayloadBytes) {
+		return "", omitReasonTooLarge
+	}
+	if totalSize > int64(logimage.AttachmentSlotBytes)+archiveMaxDataURLHeaderBytes {
+		return "", omitReasonAttachmentTooLarge
+	}
+	u := string(data)
+	if int64(len(u)) < totalSize {
+		return "", omitReasonAttachmentTooLarge
+	}
+	return a.captureDataURLPayload(u, "image", declaredType, int(totalSize), -1)
+}
+
+func archiveOmittedInner(kind, mime string, size int, reason string) string {
+	displayMime := mime
+	if displayMime == "" || displayMime == "unknown" {
+		displayMime = "image/unknown"
+	}
+	return fmt.Sprintf("[image omitted: %s, %s, %s]", displayMime, formatByteSize(size), reason)
+}
+
 func (a *archiveImageCapture) commit(logged string) (string, []string) {
-	if a == nil || len(a.entries) == 0 {
+	if a == nil {
 		return logged, nil
 	}
+	staged := make([]archiveStagedEntry, 0, len(a.omitted)+len(a.entries))
+	staged = append(staged, a.omitted...)
+	a.omitted = nil
 	now := time.Now().Unix()
 	for _, e := range a.entries {
 		if !strings.Contains(logged, e.placeholder) {
 			continue
 		}
-		desc := dbmodel.RelayLogAttachment{
-			LogID:          a.meta.logID,
-			Attempt:        a.meta.attempt,
-			Field:          a.field,
-			Ordinal:        e.ordinal,
-			OwnerUserID:    a.meta.userID,
-			OwnerAPIKeyID:  a.meta.apiKeyID,
-			AuthGeneration: a.meta.policy.Generation,
-			State:          dbmodel.RelayLogAttachmentStatePending,
-			Kind:           e.kind,
-			Mime:           e.mime,
-			Size:           int64(e.decodedSize),
-			Time:           now,
+		entry := archiveStagedEntry{
+			field:       a.field,
+			ordinal:     e.ordinal,
+			kind:        e.kind,
+			mime:        e.mime,
+			state:       dbmodel.RelayLogAttachmentStatePending,
+			payload:     e.payload,
+			raw:         e.raw,
+			rawBytes:    e.rawBytes,
+			decodedSize: e.decodedSize,
+			placeholder: e.placeholder,
+			time:        now,
 		}
-		if e.mime == "unknown" {
-			desc.Mime = ""
-		}
-		rowForCallback := desc
-		cb := func(res logimage.AttachmentResult) {
-			row := rowForCallback
-			row.Time = now
-			row.UpdatedAt = time.Now().Unix()
-			if res.State == logimage.AttachmentResultSaved {
-				row.State = dbmodel.RelayLogAttachmentStateSaved
-				row.Reason = ""
-				row.Hash = res.Hash
-				row.Mime = res.Mime
-				row.Size = res.Size
-			} else {
-				row.State = dbmodel.RelayLogAttachmentStateUnavailable
-				row.Reason = res.Reason
-				if res.Hash != "" {
-					row.Hash = res.Hash
-					row.Mime = res.Mime
-					row.Size = res.Size
-				}
-			}
-			if res.State == logimage.AttachmentResultSaved {
-				archiveSaveLatencyNanos.Add(int64(res.Latency))
-				archiveSaveLatencyLast.Store(int64(res.Latency))
-				archiveSaveLatencyCount.Add(1)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			if err := op.RecordArchiveAttachmentResult(ctx, row); err != nil {
-				archiveCallbackErrors.Add(1)
-				nowUnix := time.Now().Unix()
-				prev := archiveLastWarnUnix.Load()
-				if nowUnix-prev >= 10 && archiveLastWarnUnix.CompareAndSwap(prev, nowUnix) {
-					log.Warnf("archive attachment result record failed: %v", err)
-				}
-			}
-		}
-		if archiveSyncWriteHookForTest != nil {
-			archiveSyncWriteHookForTest()
-		}
-		var admitted bool
-		var reason string
+		n := int64(len(e.payload))
 		if e.rawBytes {
-			admitted, reason = logimage.SubmitAttachmentBytes(e.raw, false, cb)
-		} else {
-			admitted, reason = logimage.SubmitAttachment(e.payload, false, cb)
+			n = int64(len(e.raw))
 		}
-		if admitted {
-			desc.State = dbmodel.RelayLogAttachmentStatePending
-			a.attachments = append(a.attachments, desc)
-			archiveAttachmentsPending.Add(1)
-			continue
+		if !archiveStagingReserve(n) {
+			entry.state = dbmodel.RelayLogAttachmentStateOmitted
+			entry.reason = omitReasonStorageBusy
+			entry.payload = ""
+			entry.raw = nil
+			entry.rawBytes = false
+			entry.omittedCounted = true
+			archiveAttachmentsOmitted.Add(1)
+			logged = strings.ReplaceAll(logged, e.placeholder, archiveOmittedInner(e.kind, e.mime, e.decodedSize, omitReasonStorageBusy))
 		}
-		omitReason := omitReasonStorageBusy
-		if reason == "too_large" {
-			omitReason = omitReasonAttachmentTooLarge
-		}
-		desc.State = dbmodel.RelayLogAttachmentStateOmitted
-		desc.Reason = reason
-		if desc.Reason == "" {
-			desc.Reason = omitReason
-		}
-		a.attachments = append(a.attachments, desc)
-		archiveAttachmentsOmitted.Add(1)
-		displayMime := e.mime
-		if displayMime == "" || displayMime == "unknown" {
-			displayMime = "image/unknown"
-		}
-		omitted := fmt.Sprintf("[image omitted: %s, %s, %s]", displayMime, formatByteSize(e.decodedSize), omitReason)
-		logged = strings.ReplaceAll(logged, e.placeholder, omitted)
+		staged = append(staged, entry)
 	}
 	a.entries = nil
-	return logged, nil
+	if len(staged) == 0 {
+		return logged, nil
+	}
+	token := storeArchiveStagedBatch(a.meta, staged)
+	if token == "" {
+		return logged, nil
+	}
+	return logged, []string{token}
 }
 
 func (c *imageCapture) takeAttachments() []dbmodel.RelayLogAttachment {
-	if c == nil || c.archive == nil {
-		return nil
-	}
-	out := c.archive.attachments
-	c.archive.attachments = nil
-	return out
+	return nil
 }

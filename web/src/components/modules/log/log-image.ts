@@ -139,3 +139,47 @@ export function logImageFileName(p: Pick<SavedImagePlaceholder, 'hash' | 'mime'>
 export function shortLogImageHash(hash: string): string {
     return hash.length > 12 ? `${hash.slice(0, 12)}…` : hash;
 }
+
+export type LogAttachmentLike = {
+    hash?: string;
+    mime?: string;
+    size?: number;
+};
+
+/** Format a stored attachment byte size with the same units the backend placeholder uses. */
+export function formatLogAttachmentSize(bytes: number | undefined): string {
+    const n = typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+    if (n < 1024) return `${n}B`;
+    if (n < 1024 * 1024) return `${Math.floor(n / 1024)}KB`;
+    if (n < 1024 * 1024 * 1024) return `${Math.floor(n / (1024 * 1024))}MB`;
+    return `${Math.floor(n / (1024 * 1024 * 1024))}GB`;
+}
+
+/** Convert a saved attachment row from the detail API into the same placeholder card shape. */
+export function attachmentToSavedPlaceholder(row: LogAttachmentLike): SavedImagePlaceholder | null {
+    if (!row || !isLogImageHash(row.hash)) return null;
+    const mime = row.mime && row.mime.length > 0 ? row.mime : 'image/unknown';
+    const size = formatLogAttachmentSize(row.size);
+    return { kind: 'saved', mime, size, hash: row.hash, raw: `[image: ${mime}, ${size}, id=${row.hash}]` };
+}
+
+/** Map backend attachment reasons to the existing omitted-reason copy keys. */
+export function attachmentReasonKey(reason: string | undefined): string {
+    switch (reason) {
+        case 'too large':
+        case 'too_large':
+        case 'exceeds 64KiB attachment budget':
+            return 'omitTooLarge';
+        case 'too many images':
+            return 'omitTooMany';
+        case 'request image limit reached':
+            return 'omitOverBudget';
+        case 'queue_full':
+        case 'save queue full':
+        case 'save queue full or disk pressure':
+        case 'shutdown':
+            return 'omitQueueFull';
+        default:
+            return 'omitNotSaved';
+    }
+}

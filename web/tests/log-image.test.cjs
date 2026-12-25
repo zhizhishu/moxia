@@ -202,3 +202,19 @@ test('请求内容、响应内容、真实出站请求体三栏都把图片占�
         assert.match(src, re, `${content} 栏缺少 imagePlaceholders`);
     }
 });
+
+test('附件侧通道行转换为已保存占位符并按原因映射文案', () => {
+    const { attachmentToSavedPlaceholder, attachmentReasonKey, formatLogAttachmentSize } = loadParser();
+    assert.deepEqual(attachmentToSavedPlaceholder({ hash: HASH, mime: 'image/png', size: 2048 }), {
+        kind: 'saved',
+        mime: 'image/png',
+        size: '2KB',
+        hash: HASH,
+        raw: `[image: image/png, 2KB, id=${HASH}]`,
+    });
+    assert.equal(attachmentToSavedPlaceholder({ hash: 'bad', mime: 'image/png', size: 1 }), null);
+    assert.equal(attachmentReasonKey('queue_full'), 'omitQueueFull');
+    assert.equal(attachmentReasonKey('exceeds 64KiB attachment budget'), 'omitTooLarge');
+    assert.equal(attachmentReasonKey('policy_changed'), 'omitNotSaved');
+    assert.equal(formatLogAttachmentSize(1024 * 1024), '1MB');
+});

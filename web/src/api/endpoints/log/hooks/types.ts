@@ -105,6 +105,32 @@ export interface RelayProbeFinding {
     evidence?: Record<string, unknown>;
 }
 
+export interface RelayLogAttachment {
+    id: number;
+    log_id: number;
+    attempt: number;
+    field: string;
+    ordinal: number;
+    owner_user_id: number;
+    owner_api_key_id: number;
+    auth_generation: number;
+    state: 'pending' | 'saved' | 'omitted' | 'unavailable' | string;
+    reason?: string;
+    kind: string;
+    hash?: string;
+    mime?: string;
+    size: number;
+    time: number;
+    updated_at: number;
+}
+
+export interface RelayLogAttachmentView {
+    saved: RelayLogAttachment[];
+    pending: RelayLogAttachment[];
+    omitted: RelayLogAttachment[];
+    unavailable: RelayLogAttachment[];
+}
+
 export interface RelayLog {
     id: number;
     user_id: number;
@@ -211,6 +237,8 @@ export interface RelayLog {
     upstream_request_body?: string;
     // 调试详情：只有「日志模式 = 调试」期间的请求才有，只在详情接口返回。
     debug_info?: RelayLogDebugInfo;
+    // 异步归档侧通道的四态附件视图；仅受权管理员日志详情返回。
+    attachments?: RelayLogAttachmentView;
     response_content?: string;   // 响应内容, 仅管理员日志详情返回
     error?: string;              // 错误信息, 普通用户只接收 error_code/error_status
     error_code?: string;

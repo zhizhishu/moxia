@@ -40,8 +40,6 @@ type upstreamBodyLog struct {
 	cacheSummaryStaged  bool
 	// archive 是本请求的归档捕获上下文（关闭时 policy=nil，不参与任何分支/分配）。
 	archive archiveCaptureMeta
-	// attachments 是异步附件归属描述（pending/omitted），随日志落库写进侧表。
-	attachments []model.RelayLogAttachment
 }
 
 // set 记录一份 JSON（或其它文本）出站请求体。
@@ -70,8 +68,12 @@ func (l *upstreamBodyLog) store(logged string, totalBytes int64, capture *imageC
 		logged = truncateUTF8(logged, upstreamRequestBodyLogLimit) +
 			fmt.Sprintf("\n...[truncated: %d bytes total]", totalBytes)
 	}
+	if l.archive.logID == 0 {
+		// Non-chat callers (images/raw) have no preallocated log ID; a later retry
+		// overwrites this snapshot, so release the superseded staged batch now.
+		releaseArchiveTokens(l.upstreamImageHashes)
+	}
 	logged, l.upstreamImageHashes = capture.commit(logged)
-	l.attachments = append(l.attachments, capture.takeAttachments()...)
 	l.upstreamRequestBody = logged
 }
 
@@ -83,8 +85,11 @@ func (l *upstreamBodyLog) applyTo(relayLog *model.RelayLog) {
 	if l == nil || relayLog == nil {
 		return
 	}
+	// Promote staged archive captures with the final log ID/attempt and current
+	// owner identity; this also filters internal staging tokens out of hashes and
+	// converts queue-rejected placeholders to honest omitted text.
+	promoteArchiveStaged(l, relayLog)
 	relayLog.ImageHashes = append(relayLog.ImageHashes, l.contentImageHashes...)
-	relayLog.Attachments = append(relayLog.Attachments, l.attachments...)
 	if l.upstreamRequestBody == "" {
 		return
 	}
@@ -262,7 +267,12 @@ func summarizeMultipartPart(part *multipart.Part, capture *imageCapture) (multip
 	}
 
 	// 文件：最多读一张可保存图片的上限，多出来的只计长度，不进内存。
-	head, err := io.ReadAll(io.LimitReader(part, int64(logimage.MaxImageBytes)+1))
+	// 归档开启时单附件额度只有 64KiB，不再把 10MB 读进前台。
+	readLimit := int64(logimage.MaxImageBytes) + 1
+	if capture != nil && capture.archive != nil && capture.archive.meta.policy != nil && capture.archive.meta.policy.Enabled {
+		readLimit = int64(logimage.AttachmentSlotBytes) + 1
+	}
+	head, err := io.ReadAll(io.LimitReader(part, readLimit))
 	if err != nil {
 		return entry, err
 	}
@@ -288,11 +298,97 @@ func looksLikeInlineDataURL(b []byte) bool {
 	return comma > 0 && strings.Contains(string(head[:comma]), ";base64")
 }
 
+func dataURLMimeFromHead(head []byte) string {
+	if len(head) < len("data:") || string(head[:len("data:")]) != "data:" {
+		return ""
+	}
+	limit := len(head)
+	if limit > 512 {
+		limit = 512
+	}
+	comma := strings.IndexByte(string(head[:limit]), ',')
+	if comma <= len("data:") {
+		return ""
+	}
+	header := string(head[len("data:"):comma])
+	if semi := strings.IndexByte(header, ';'); semi >= 0 {
+		header = header[:semi]
+	}
+	return strings.TrimSpace(header)
+}
+
 // binaryPartPlaceholder 返回一个 JSON 字符串（已加引号）：能存的图片给带 id 的
 // 占位符，其余给 "[kind omitted: mime, size(, reason)]"。
 func binaryPartPlaceholder(head []byte, size int64, declaredType string, capture *imageCapture) string {
+	archiveActive := capture != nil && capture.archive != nil && capture.archive.meta.policy != nil && capture.archive.meta.policy.Enabled
+	isDataURL := looksLikeInlineDataURL(head)
+	mime := strings.TrimSpace(declaredType)
+	if i := strings.IndexByte(mime, ';'); i >= 0 {
+		mime = strings.TrimSpace(mime[:i])
+	}
+	if isDataURL && mime == "" {
+		mime = dataURLMimeFromHead(head)
+	}
+	if archiveActive {
+		kind := multipartBinaryKind(mime)
+		if isDataURL {
+			if kind == "" || kind == "file" || kind == "image" {
+				inner, reason := capture.archive.registerDataURLBytes(head, mime, size)
+				if inner != "" {
+					return quoteLogString(inner)
+				}
+				if reason != "" {
+					displayMime := mime
+					if displayMime == "" {
+						displayMime = "unknown"
+					}
+					return omittedPlaceholderJSON("image", displayMime, int(size), reason)
+				}
+				// Not an image data URL we can store (e.g. invalid base64); keep the
+				// honest non-image placeholder without decoding in the foreground.
+				if mime != "" {
+					return placeholderJSON(multipartBinaryKind(mime), mime, int(size))
+				}
+				return placeholderJSON("file", "unknown", int(size))
+			}
+			return placeholderJSON(kind, mime, int(size))
+		}
+		if kind == "image" || (kind == "" || kind == "file") {
+			if kind == "" || kind == "file" {
+				if sniffed, _, ok := logimage.Sniff(head); ok {
+					mime = sniffed
+					kind = "image"
+				}
+			}
+			if kind == "image" {
+				if size > int64(logimage.MaxImageBytes) {
+					return omittedPlaceholderJSON("image", mime, int(size), omitReasonTooLarge)
+				}
+				if size > int64(logimage.AttachmentSlotBytes) {
+					return omittedPlaceholderJSON("image", mime, int(size), omitReasonAttachmentTooLarge)
+				}
+				inner, reason := capture.archive.registerRaw(head, "image", mime)
+				if inner != "" {
+					return quoteLogString(inner)
+				}
+				if reason != "" {
+					return omittedPlaceholderJSON("image", mime, int(size), reason)
+				}
+			}
+		}
+		if kind != "" && kind != "image" {
+			return placeholderJSON(kind, mime, int(size))
+		}
+		if mime == "" {
+			mime = http.DetectContentType(head)
+			if i := strings.IndexByte(mime, ';'); i >= 0 {
+				mime = strings.TrimSpace(mime[:i])
+			}
+		}
+		return placeholderJSON(multipartBinaryKind(mime), mime, int(size))
+	}
 	data := head
-	if looksLikeInlineDataURL(head) {
+	if isDataURL {
 		raw := quoteLogString(string(head))
 		if decoded, ok := inlineBase64Payload(raw); ok {
 			if b, err := decodeLogBase64(decoded); err == nil {
@@ -303,25 +399,10 @@ func binaryPartPlaceholder(head []byte, size int64, declaredType string, capture
 			declaredType = strings.TrimSuffix(string(head[len("data:"):comma]), ";base64")
 		}
 	}
-	mime := strings.TrimSpace(declaredType)
-	if i := strings.IndexByte(mime, ';'); i >= 0 {
-		mime = strings.TrimSpace(mime[:i])
-	}
-	if capture != nil && capture.archive != nil {
-		if capture.archive.meta.policy != nil && capture.archive.meta.policy.Enabled {
-			kind := multipartBinaryKind(mime)
-			if kind == "image" {
-				if size > int64(logimage.MaxImageBytes) {
-					return omittedPlaceholderJSON("image", mime, int(size), omitReasonTooLarge)
-				}
-				inner, reason := capture.archive.registerRaw(data, "image", mime)
-				if inner != "" {
-					return quoteLogString(inner)
-				}
-				if reason != "" {
-					return omittedPlaceholderJSON("image", mime, int(size), reason)
-				}
-			}
+	if declaredType != "" && mime == "" {
+		mime = strings.TrimSpace(declaredType)
+		if i := strings.IndexByte(mime, ';'); i >= 0 {
+			mime = strings.TrimSpace(mime[:i])
 		}
 	}
 	if sniffed, _, ok := logimage.Sniff(data); ok {

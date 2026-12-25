@@ -24,6 +24,7 @@ import { AuditReportPanel } from './AuditReportPanel';
 import { DebugInfoPanel } from './DebugInfoPanel';
 import { ProbeEvidenceList } from './ProbeEvidenceList';
 import { LogImagePlaceholderText, renderLogImageJsonString } from './LogImagePlaceholder';
+import { LogAttachmentPanel } from './LogAttachmentPanel';
 import { DeferredJsonContent as DeferredJsonContentView } from './item/DeferredJsonContent';
 import { LogRouteHeader } from './item/LogRouteHeader';
 import { useLogPresentation } from './item/presentation';
@@ -131,6 +132,10 @@ function DetailDebugInfo() {
 function DetailAuditReport() {
     const { data, isLoading } = React.useContext(LogDetailQueryContext);
     return <AuditReportPanel report={isLoading ? undefined : data?.model_audit_report} />;
+}
+function DetailAttachments() {
+    const { data } = React.useContext(LogDetailQueryContext);
+    return <LogAttachmentPanel attachments={data?.attachments} />;
 }
 
 /**
@@ -279,6 +284,7 @@ export const LogCard = React.memo(function LogCard({
                 <Diagnostics log={log} p={p} t={t} isDiagnosticExpanded={isDiagnosticExpanded} setIsDiagnosticExpanded={setIsDiagnosticExpanded} />
                 <TechnicalDetails items={p.techMeta} isTechExpanded={isTechExpanded} setIsTechExpanded={setIsTechExpanded} />
                 <DetailDebugInfo />
+                <DetailAttachments />
                 <div className="overflow-hidden md:flex-[1_1_55dvh] md:min-h-[20rem]">
                     <LazyLogBodies fallbackRequest={log.request_content} fallbackResponse={log.response_content}
                         fallbackUpstreamRequest={log.upstream_request_body} requestLabel={t('requestContent')} responseLabel={t('responseContent')}

@@ -290,11 +290,8 @@ func (l *upstreamBodyLog) contentWithImagesField(field string, build func(c *ima
 	content := build(capture)
 	content = capLogColumn(content)
 	content, saved := capture.commit(content)
-	if l != nil {
-		if len(saved) > 0 {
-			l.contentImageHashes = append(l.contentImageHashes, saved...)
-		}
-		l.attachments = append(l.attachments, capture.takeAttachments()...)
+	if l != nil && len(saved) > 0 {
+		l.contentImageHashes = append(l.contentImageHashes, saved...)
 	}
 	return content
 }
@@ -303,9 +300,12 @@ func (l *upstreamBodyLog) contentWithImagesField(field string, build func(c *ima
 // 登记图片，成功返回占位符本体。认不出、存不了都返回空串（调用方退回旧占位）。
 func (c *imageCapture) captureDataURL(u string) string {
 	if c != nil && c.archive != nil {
-		return c.archive.captureDataURL(u)
+		return c.archive.captureDataURLString(u)
 	}
 	if c == nil || !strings.HasPrefix(u, "data:") {
+		return ""
+	}
+	if len(u) > archiveMaxRawPayloadBytes {
 		return ""
 	}
 	raw := quoteLogString(u)

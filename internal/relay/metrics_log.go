@@ -61,6 +61,7 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 	familyVerdict, vendorHint := evalModelFamilyVerdict(m.RequestModel, m.ActualModel, m.UpstreamDeclaredModel, mismatchCode)
 
 	relayLog := model.RelayLog{
+		ID:                    m.LogID,
 		UserID:                m.UserID,
 		APIKeyID:              m.APIKeyID,
 		RequestIP:             m.RequestIP,

@@ -104,8 +104,9 @@ var startCmd = &cobra.Command{
 		if err := server.Start(); err != nil {
 			fatal("server start error", err)
 		}
-		shutdown.Register(server.Close)
 		// 异步归档附件 worker 的退出排空必须有期限；绝不调用无超时的 WaitIdle。
+		// Registered BEFORE server.Close: shutdown runs LIFO, so HTTP stops accepting
+		// new requests first, then the bounded drain runs, then caches/DB close.
 		shutdown.Register(func() error {
 			drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
@@ -114,6 +115,7 @@ var startCmd = &cobra.Command{
 			}
 			return nil
 		})
+		shutdown.Register(server.Close)
 
 		task.Init()
 		go task.RUN()

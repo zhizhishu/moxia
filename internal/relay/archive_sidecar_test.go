@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -657,4 +658,335 @@ func TestArchiveOffStatsAndAllocsNoDelta(t *testing.T) {
 		t.Fatalf("off-path capture factory alloc delta = %v (got %v want %v)", got-want, got, want)
 	}
 
+}
+
+func archiveCreateChannel(t *testing.T, ctx context.Context, name, modelName, baseURL string, priority int, raceMode bool) {
+	t.Helper()
+	ch := dbmodel.Channel{
+		Name: name, Type: outbound.OutboundTypeOpenAIChat, Enabled: true,
+		BaseUrls: []dbmodel.BaseUrl{{URL: baseURL}},
+		Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: name + "-key"}},
+		Model:    modelName, Priority: priority, RaceMode: raceMode, RaceKeyConcurrency: 2,
+	}
+	if err := op.ChannelCreate(&ch, ctx); err != nil {
+		t.Fatalf("create channel %s: %v", name, err)
+	}
+}
+
+func archiveChatRequest(t *testing.T, modelName, imageB64 string) (*httptest.ResponseRecorder, *gin.Context) {
+	t.Helper()
+	content := `[{"type":"text","text":"go"}`
+	if imageB64 != "" {
+		content += `,{"type":"image_url","image_url":{"url":"data:image/png;base64,` + imageB64 + `"}}`
+	}
+	content += `]`
+	body := `{"model":"` + modelName + `","messages":[{"role":"user","content":` + content + `}]}`
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	c.Request = req
+	c.Set("api_key_id", 0)
+	c.Set("user_id", 0)
+	c.Set("request_ip", "127.0.0.1")
+	return rec, c
+}
+
+func TestArchiveRetryAttachmentsUseRealAttemptNumber(t *testing.T) {
+	ctx := setupArchiveRelay(t)
+	enableArchive(t)
+	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
+		t.Fatal(err)
+	}
+	failUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		http.Error(w, `{"error":{"message":"boom"}}`, http.StatusInternalServerError)
+	}))
+	t.Cleanup(failUpstream.Close)
+	okUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c1","object":"chat.completion","created":1,"model":"arch-retry-model","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
+	}))
+	t.Cleanup(okUpstream.Close)
+	archiveCreateChannel(t, ctx, "retry-fail", "arch-retry-model", failUpstream.URL, 1, false)
+	archiveCreateChannel(t, ctx, "retry-ok", "arch-retry-model", okUpstream.URL, 2, false)
+
+	img := fakeImage(t, 2048)
+	rec, c := archiveChatRequest(t, "arch-retry-model", b64(img))
+	Handler(inbound.InboundTypeOpenAIChat, c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("retry request failed: %d %s", rec.Code, rec.Body.String())
+	}
+	archiveWaitAll(t)
+	if err := op.RelayLogSaveDBTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	logs := logsByModel(t, "arch-retry-model")
+	if len(logs) != 1 {
+		t.Fatalf("logs = %d", len(logs))
+	}
+	if len(logs[0].Attempts) < 2 {
+		t.Fatalf("expected retry attempts, got %+v", logs[0].Attempts)
+	}
+	view, err := op.RelayLogAttachmentList(ctx, logs[0].ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Saved) == 0 {
+		t.Fatalf("no saved retry attachments: %+v", view)
+	}
+	fields := map[string]bool{}
+	for _, a := range view.Saved {
+		if a.Attempt != 2 {
+			t.Fatalf("retry attachment used wrong attempt: %+v", a)
+		}
+		fields[a.Field] = true
+	}
+	if !fields["request_content"] || !fields["upstream_request_body"] {
+		t.Fatalf("saved retry fields = %+v", view.Saved)
+	}
+	var attempt1Rows int64
+	if err := db.GetDB().Model(&dbmodel.RelayLogAttachment{}).
+		Where("log_id = ? AND attempt = 1", logs[0].ID).Count(&attempt1Rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if attempt1Rows != 0 {
+		t.Fatalf("stale attempt=1 attachment rows = %d", attempt1Rows)
+	}
+	full, err := op.RelayLogGetByID(ctx, logs[0].ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Attachments == nil || len(full.Attachments.Saved) != len(view.Saved) {
+		t.Fatalf("detail attachments not returned: %+v", full.Attachments)
+	}
+}
+
+func TestArchiveRaceWinnerAttachmentsRetained(t *testing.T) {
+	ctx := setupArchiveRelay(t)
+	enableArchive(t)
+	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
+		t.Fatal(err)
+	}
+	loser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		time.Sleep(80 * time.Millisecond)
+		http.Error(w, `{"error":{"message":"lose"}}`, http.StatusInternalServerError)
+	}))
+	t.Cleanup(loser.Close)
+	winner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c1","object":"chat.completion","created":1,"model":"arch-race-model","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
+	}))
+	t.Cleanup(winner.Close)
+	archiveCreateChannel(t, ctx, "race-loser", "arch-race-model", loser.URL, 1, true)
+	archiveCreateChannel(t, ctx, "race-winner", "arch-race-model", winner.URL, 1, true)
+
+	img := fakeImage(t, 2048)
+	rec, c := archiveChatRequest(t, "arch-race-model", b64(img))
+	Handler(inbound.InboundTypeOpenAIChat, c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("race request failed: %d %s", rec.Code, rec.Body.String())
+	}
+	archiveWaitAll(t)
+	if err := op.RelayLogSaveDBTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	logs := logsByModel(t, "arch-race-model")
+	if len(logs) != 1 {
+		t.Fatalf("logs = %d", len(logs))
+	}
+	view, err := op.RelayLogAttachmentList(ctx, logs[0].ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Saved) == 0 {
+		t.Fatalf("race winner lost attachments: %+v", view)
+	}
+	found := false
+	for _, a := range view.Saved {
+		if a.Field == "upstream_request_body" && a.Hash == sha(img) && a.Attempt > 0 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("race winner upstream attachment missing: %+v", view.Saved)
+	}
+	if st := ArchiveCaptureStatsSnapshot(); st.StagingBatches != 0 || st.StagingBytes != 0 {
+		t.Fatalf("staged race batches leaked: %+v", st)
+	}
+}
+
+func TestArchiveImagesMultipartUsesRawBytesEntry(t *testing.T) {
+	ctx := setupArchiveRelay(t)
+	enableArchive(t)
+	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"created":1,"data":[{"url":"https://img.example/a.png"}],"usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	archiveCreateChannel(t, ctx, "img-multipart", "arch-images-multipart", upstream.URL, 1, false)
+
+	img := fakeImage(t, 2048)
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("model", "arch-images-multipart")
+	_ = mw.WriteField("prompt", "edit this")
+	part, err := mw.CreateFormFile("image", "reference.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(img); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/edits", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	c.Request = req
+	c.Set("api_key_id", 0)
+	c.Set("user_id", 0)
+	c.Set("request_ip", "127.0.0.1")
+	ImagesHandler("/images/edits", c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("images multipart failed: %d %s", rec.Code, rec.Body.String())
+	}
+	archiveWaitAll(t)
+	if err := op.RelayLogSaveDBTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	logs := logsByModel(t, "arch-images-multipart")
+	if len(logs) != 1 {
+		t.Fatalf("logs = %d", len(logs))
+	}
+	view, err := op.RelayLogAttachmentList(ctx, logs[0].ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Saved) != 1 || view.Saved[0].Hash != sha(img) || view.Saved[0].Field != "upstream_request_body" {
+		t.Fatalf("multipart raw attachment not saved: %+v", view)
+	}
+	if len(view.Unavailable) != 0 {
+		t.Fatalf("multipart raw attachment unavailable: %+v", view.Unavailable)
+	}
+}
+
+func TestArchiveRawProtocolEntryUsesAsyncArchive(t *testing.T) {
+	ctx := setupArchiveRelay(t)
+	enableArchive(t)
+	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[],"usage":{"prompt_tokens":1,"total_tokens":1}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	createRawProtocolGroup(t, ctx, upstream.URL, "arch-raw-model", "arch-raw-model", "raw-key")
+	img := fakeImage(t, 1500)
+	body := `{"model":"arch-raw-model","image":"data:image/png;base64,` + b64(img) + `"}`
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	req := httptest.NewRequest(http.MethodPost, "/v1/rerank", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	c.Request = req
+	c.Set("api_key_id", 0)
+	c.Set("user_id", 0)
+	c.Set("request_ip", "127.0.0.1")
+	RawProtocolHandler(RawProtocolOptions{Endpoint: "/rerank", Name: "rerank"}, c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("raw protocol failed: %d %s", rec.Code, rec.Body.String())
+	}
+	archiveWaitAll(t)
+	if err := op.RelayLogSaveDBTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	logs := logsByModel(t, "arch-raw-model")
+	if len(logs) != 1 {
+		t.Fatalf("logs = %d", len(logs))
+	}
+	view, err := op.RelayLogAttachmentList(ctx, logs[0].ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]bool{}
+	for _, a := range view.Saved {
+		if a.Hash == sha(img) {
+			fields[a.Field] = true
+		}
+	}
+	if !fields["request_content"] || !fields["upstream_request_body"] {
+		t.Fatalf("raw archive fields = %+v saved=%+v", fields, view.Saved)
+	}
+}
+
+func TestArchiveDataURLBudgetBeforeSerialization(t *testing.T) {
+	ctx := setupArchiveRelay(t)
+	enableArchive(t)
+	policy := op.ArchivePolicySnapshot()
+	if policy == nil || !policy.Enabled {
+		t.Fatal("archive policy not enabled")
+	}
+	cap := &archiveImageCapture{meta: archiveCaptureMeta{policy: policy, logID: 1}, field: "response_content"}
+	huge := "data:image/png;base64," + strings.Repeat("A", 70000)
+	if inner := cap.captureDataURLString(huge); inner != "" {
+		t.Fatalf("over-budget data URL accepted: %s", inner)
+	}
+	if len(cap.omitted) != 1 || cap.omitted[0].reason != omitReasonAttachmentTooLarge {
+		t.Fatalf("over-budget omission = %+v", cap.omitted)
+	}
+	_ = ctx
+}
+
+func TestArchiveDetailJSONIncludesAttachmentsForCacheHit(t *testing.T) {
+	ctx := setupArchiveRelay(t)
+	enableArchive(t)
+	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c1","object":"chat.completion","created":1,"model":"arch-detail-cache","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	archiveCreateChannel(t, ctx, "detail-cache", "arch-detail-cache", upstream.URL, 1, false)
+	img := fakeImage(t, 2048)
+	rec, c := archiveChatRequest(t, "arch-detail-cache", b64(img))
+	Handler(inbound.InboundTypeOpenAIChat, c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("request failed: %d %s", rec.Code, rec.Body.String())
+	}
+	archiveWaitAll(t)
+	logs, err := op.RelayLogList(ctx, nil, nil, 1, 5, nil)
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("cached logs = %d err=%v", len(logs), err)
+	}
+	full, err := op.RelayLogGetByID(ctx, logs[0].ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Attachments *dbmodel.RelayLogAttachmentView `json:"attachments"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Attachments == nil || len(body.Attachments.Saved) == 0 {
+		t.Fatalf("detail JSON missing cached attachments: %s", raw)
+	}
 }
