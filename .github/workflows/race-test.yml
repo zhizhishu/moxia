@@ -90,6 +90,10 @@ jobs:
           - name: archguard-errorjudge-anthropic
             pkgs: ./internal/archguard ./internal/relay/errorjudge ./internal/transformer/inbound/anthropic
             timeout: 15m
+          - name: modelverify
+            pkgs: ./internal/modelverify/...
+            p: "1"
+            timeout: 40m
           - name: rest
             pkgs: REST
             timeout: 40m
@@ -107,12 +111,16 @@ jobs:
           set -euo pipefail
           pkgs="${{ matrix.pkgs }}"
           if [ "$pkgs" = "REST" ]; then
-            pkgs="$(go list ./... | grep -v -E '^github.com/zhizhishu/moxia/internal/(relay|op|server/handlers|relay/balancer|transformer/outbound/openai|archguard|relay/errorjudge|transformer/inbound/anthropic)$' | tr '\n' ' ')"
+            pkgs="$(go list ./... | grep -v -E '^github.com/zhizhishu/moxia/internal/(relay|op|server/handlers|relay/balancer|transformer/outbound/openai|archguard|relay/errorjudge|transformer/inbound/anthropic|modelverify|modelverify/.*)$' | tr '\n' ' ')"
           fi
           echo "packages: $pkgs"
+          extra=""
+          if [ "${{ matrix.p }}" = "1" ]; then
+            extra="-p 1"
+          fi
           if [ -n "${{ matrix.run }}" ]; then
             echo "run: ${{ matrix.run }}"
-            go test -race -count=1 -timeout ${{ matrix.timeout }} -run '${{ matrix.run }}' $pkgs
+            go test -race -count=1 $extra -timeout ${{ matrix.timeout }} -run '${{ matrix.run }}' $pkgs
           else
-            go test -race -count=1 -timeout ${{ matrix.timeout }} $pkgs
+            go test -race -count=1 $extra -timeout ${{ matrix.timeout }} $pkgs
           fi
