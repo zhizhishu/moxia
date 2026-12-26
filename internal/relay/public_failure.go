@@ -42,24 +42,12 @@ const (
 // 日志行」三处是同一个 ID（不是进程内递增的实时状态 ID）。
 const requestLogIDContextKey = "relay_request_log_id"
 
-// unifiedPublicErrors 报告「统一对外报错」档位是否生效。
-func unifiedPublicErrors() bool {
-	return upstreamErrorBodyMode() == dbmodel.UpstreamErrorBodyModeUnified
-}
-
-// resolveUpstreamErrorBodyMode 是 upstream_error_body_mode 的纯判定（便于表驱动验收）：
-// 显式设置 redacted_upstream / custom_message / moxia_standard 保持旧行为（兼容），
-// unified 是新口径；读不到设置或值非法（含旧品牌写法）一律按 unified 处理——绝不能因为
-// 一次设置读取失败就回退到「外露上游状态码」的旧策略（B03）。
+// A missing setting never enables custom rules.
 func resolveUpstreamErrorBodyMode(value string, readErr error) string {
 	if readErr != nil {
 		return dbmodel.UpstreamErrorBodyModeUnified
 	}
-	if value = strings.TrimSpace(value); value == "custom_message" || value == "redacted_upstream" ||
-		value == dbmodel.UpstreamErrorBodyModeUnified || dbmodel.IsMoxiaStandardErrorBodyMode(value) {
-		return value
-	}
-	return dbmodel.UpstreamErrorBodyModeUnified
+	return dbmodel.EffectiveUpstreamErrorMode(value)
 }
 
 // ensureRelayRequestLogID 返回本请求的持久日志 ID，没有就现在分配一个并挂到上下文。
@@ -175,10 +163,6 @@ func publicFailureProjection(requestID string) (int, string, string, string) {
 // writeRawOpenAIHTTPError is the pre-upgrade / video-create terminal response.
 // The raw metrics row already owns the ID; never mint a second one for the wire.
 func writeRawOpenAIHTTPError(c *gin.Context, err error, s clientErrorScope, gateExhausted bool) (int, string) {
-	if !unifiedPublicErrors() {
-		// Explicit legacy modes retain the original diagnostic scope and envelope.
-		s = clientErrorScope{Secrets: s.Secrets}
-	}
 	status, typ, code, message := relayErrorResponseFor(err, s)
 	if gateExhausted {
 		status, typ, code, message = http.StatusTooManyRequests, channelRateLimitedType, channelRateLimitedCode, channelRateLimitedMessage
@@ -190,14 +174,10 @@ func writeRawOpenAIHTTPError(c *gin.Context, err error, s clientErrorScope, gate
 }
 
 // writeRelayUnavailablePreStream 是「上游未被触达的 503」（无可用渠道/选路失败）的
-// 唯一写出口：统一档位下与上游 5xx 同一个投影 + 同一个 request id；旧档位保持原样。
-func writeRelayUnavailablePreStream(c *gin.Context, inboundType inbound.InboundType, message string) {
+// Unreached upstreams never match supplier rules.
+func writeRelayUnavailablePreStream(c *gin.Context, inboundType inbound.InboundType, _ string) {
 	requestID := relayRequestIDString(c)
-	if unifiedPublicErrors() {
-		status, typ, code, msg := publicFailureProjection(requestID)
-		writePublicRequestIDHeader(c, requestID)
-		writeRelayErrorPreStream(c, inboundType, status, typ, code, msg)
-		return
-	}
-	writeRelayErrorPreStream(c, inboundType, publicFailureStatus, "api_error", "no_available_channel", message)
+	status, typ, code, msg := publicFailureProjection(requestID)
+	writePublicRequestIDHeader(c, requestID)
+	writeRelayErrorPreStream(c, inboundType, status, typ, code, msg)
 }

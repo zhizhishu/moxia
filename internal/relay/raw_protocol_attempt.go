@@ -319,8 +319,8 @@ func rawProtocolAttemptWithGate(
 
 	upstreamCT = respUp.Header.Get("Content-Type")
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
-		debugCall.errorBody(b)
+		b, bodyErr := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
+		debugCall.errorBody(b, bodyErr)
 		upErr := newUpstreamError(respUp.StatusCode, b)
 		log.Warnf("raw protocol upstream returned non-2xx: protocol=%s status=%d code=%s strategy=%s", options.Name, upErr.StatusCode(), upErr.ErrorCode(), upErr.Strategy())
 		return respUp.StatusCode, false, nil, upstreamCT, "", upErr
@@ -377,19 +377,12 @@ func rawProtocolAttemptWithGate(
 // The provider replied, but its body could not be safely delivered. This is an
 // upstream failure, not bad client input. Never retry after this terminal decision.
 func writeRawIdentityFailure(c *gin.Context, m *rawProtocolRelayMetrics) {
-	code, message := "upstream_error", "invalid upstream response"
-	if unifiedPublicErrors() {
-		id := formatRelayRequestID(m.LogID)
-		status, typ, publicCode, publicMessage := publicFailureProjection(id)
-		m.setPublicError(status, publicCode)
-		if !c.Writer.Written() {
-			writePublicRequestIDHeader(c, id)
-			resp.OpenAIError(c, status, typ, publicCode, publicMessage)
-			return
-		}
-		code, message = publicCode, publicMessage
-	} else if !c.Writer.Written() {
-		resp.Error(c, http.StatusBadGateway, message)
+	id := formatRelayRequestID(m.LogID)
+	status, typ, code, message := publicFailureProjection(id)
+	m.setPublicError(status, code)
+	if !c.Writer.Written() {
+		writePublicRequestIDHeader(c, id)
+		resp.OpenAIError(c, status, typ, code, message)
 		return
 	}
 	if isResponsesInboundPath(c.Request.URL.Path) {

@@ -381,7 +381,7 @@ runIterator:
 	if h.runFallbackRequeue() {
 		goto runIterator
 	}
-	finalErr := h.lastErr
+	finalErr := h.metrics.rescueCause(h.c.Request.Context(), h.lastErr)
 	if finalErr == nil {
 		finalErr = routeSelectionErrorFromAttempts(h.allAttempts)
 	}

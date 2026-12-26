@@ -318,6 +318,10 @@ func TestWave3S2ImageTaskLateOldKeySuccessCannotClearNewGenerationProtection(t *
 	if err != nil {
 		t.Fatalf("rotate/protect: %v", err)
 	}
+	stop := balancer.ProtectionState(ch.ID)
+	if stop.State != dbmodel.ChannelProtectionRiskStop {
+		t.Fatal("fixture did not install a channel risk stop")
+	}
 	oldTaskLog.Finish(true, http.StatusOK, `{"data":[{"url":"https://example.invalid/a.png"}]}`, "")
 	wave3S2AssertNewGenerationProtected(t, ch.ID, newKey, modelName)
 
@@ -329,6 +333,9 @@ func TestWave3S2ImageTaskLateOldKeySuccessCannotClearNewGenerationProtection(t *
 	liveTaskLog.Finish(true, http.StatusOK, `{"data":[{"url":"https://example.invalid/a.png"}]}`, "")
 	if tripped, _ := balancer.IsTrippedScoped(ch.ID, newKey.ID, modelName, "", ""); tripped {
 		t.Fatal("live generation success did not clear breaker")
+	}
+	if got := balancer.ProtectionState(ch.ID); got.State != stop.State || got.UntilMs != stop.UntilMs || got.Failures != stop.Failures {
+		t.Fatal("image completion changed channel risk stop")
 	}
 	if snap := balancer.SnapshotKeyRuntime(ch.ID, newKey.ID, modelName); snap.CooldownRemainingMs != 0 {
 		t.Fatalf("live generation success did not clear cooldown: %+v", snap)

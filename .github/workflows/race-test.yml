@@ -1,0 +1,81 @@
+name: race-test
+
+on:
+  push:
+    branches:
+      - 'mw26/**'
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: race-test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: Static checks (gofmt, build, vet, project map)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt
+        run: |
+          dirty="$(gofmt -l .)"
+          if [ -n "$dirty" ]; then echo "gofmt needed:"; echo "$dirty"; exit 1; fi
+      - name: go build
+        run: go build ./...
+      - name: go vet
+        run: go vet ./...
+      - name: Project map
+        run: python3 -B scripts/gen_project_map.py --check
+
+  race:
+    name: go test -race ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: relay
+            pkgs: ./internal/relay
+            timeout: 40m
+          - name: op
+            pkgs: ./internal/op
+            timeout: 30m
+          - name: handlers
+            pkgs: ./internal/server/handlers
+            timeout: 20m
+          - name: balancer
+            pkgs: ./internal/relay/balancer
+            timeout: 15m
+          - name: outbound-openai
+            pkgs: ./internal/transformer/outbound/openai
+            timeout: 15m
+          - name: archguard-errorjudge-anthropic
+            pkgs: ./internal/archguard ./internal/relay/errorjudge ./internal/transformer/inbound/anthropic
+            timeout: 15m
+          - name: rest
+            pkgs: REST
+            timeout: 40m
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run race tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkgs="${{ matrix.pkgs }}"
+          if [ "$pkgs" = "REST" ]; then
+            pkgs="$(go list ./... | grep -v -E '^github.com/zhizhishu/moxia/internal/(relay|op|server/handlers|relay/balancer|transformer/outbound/openai|archguard|relay/errorjudge|transformer/inbound/anthropic)$' | tr '\n' ' ')"
+          fi
+          echo "packages: $pkgs"
+          go test -race -count=1 -timeout ${{ matrix.timeout }} $pkgs

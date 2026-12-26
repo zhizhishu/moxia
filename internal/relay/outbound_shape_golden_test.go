@@ -185,10 +185,8 @@ func outboundGoldenClaude(t *testing.T, profileID int) {
 			} else {
 				outboundGoldenField(t, fields, "context_management", `{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}`)
 				outboundGoldenField(t, fields, "output_config", `{"effort":"high"}`)
-				// Current production fills safeguards for plain callers; older comments
-				// saying it is never synthesized are not the executable contract.
-				if !bytes.Contains(fields["safeguards"], []byte(`"platform":"linux"`)) {
-					t.Errorf("plain safeguards missing advertised platform: %s", fields["safeguards"])
+				if _, exists := fields["safeguards"]; exists {
+					t.Error("plain caller must not acquire synthetic safeguards")
 				}
 				if got := wire.Header.Get("X-Claude-Code-Session-Id"); got != claudeSessionUUID(outboundGoldenSession) {
 					t.Errorf("header/body session mismatch: %q", got)

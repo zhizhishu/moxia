@@ -31,11 +31,6 @@ func credentialFromKey(key model.ChannelKey) (observedCredential, bool) {
 	}, true
 }
 
-func (c observedCredential) matches(key model.ChannelKey) bool {
-	return c.channelID == key.ChannelID && c.keyID == key.ID &&
-		c.generation == key.CredentialGeneration && c.material == key.ChannelKey
-}
-
 type protectionOwnership struct {
 	owner observedCredential
 	seq   uint64
@@ -141,10 +136,7 @@ func retireKeyHealth(channelID int, oldKey model.ChannelKey, hasLiveUnchangedKey
 	if p, ok := protection.rows[channelID]; ok {
 		remove := false
 		if value, hasOwner := protectionOwners.Load(channelID); hasOwner {
-			ownership := value.(protectionOwnership)
-			if hasRetired && ownership.owner == retired {
-				remove = true
-			}
+			remove = hasRetired && value.(protectionOwnership).owner == retired
 		} else if p.target.KeyID == retiredKeyID {
 			remove = true
 		}
@@ -323,6 +315,18 @@ func RecordGentleBusyFailureObserved(t CircuitProbeTarget, apiKeyID int, session
 	tagProtectionOwner(t.ChannelID, key, prevSeq, hadPrev)
 	tagRuntimeAggregateOwner(t.ChannelID, t.Model, key)
 	return true
+}
+
+// RecordObservedImageTaskSuccess updates runtime health and the key's breaker.
+// Finishing a queued task is not evidence to release a channel-wide risk stop.
+func RecordObservedImageTaskSuccess(channelID int, key model.ChannelKey, modelName string, metrics AttemptRuntimeMetrics) {
+	unlock := op.LockChannelCredentialCommit()
+	defer unlock()
+	if key.ChannelID != channelID || !op.ChannelKeyObservationCurrent(key) {
+		return
+	}
+	RecordRuntimeSuccess(channelID, key.ID, modelName, metrics)
+	recordSuccess(channelID, key.ID, modelName, "", "")
 }
 
 // RecordObservedSuccess applies success health only if the observed key

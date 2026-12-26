@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -270,21 +269,6 @@ func relayErrorResponse(err error, secrets ...string) (int, string, string) {
 	return status, code, message
 }
 
-// localErrorPublicMessage returns the user-facing message for an octopus-internal
-// (route-selection / all-channels-failed) error. The underlying error message carries
-// internal routing detail (channel names, circuit/cooldown state) that must never reach
-// the caller. Honour the admin custom message when configured so every error surface
-// (upstream + local) reads the same; otherwise return a clean generic. The detailed
-// message stays in the admin audit log and per-attempt records.
-func localErrorPublicMessage(defaultMsg string) string {
-	if upstreamErrorBodyMode() == "custom_message" {
-		if m := upstreamErrorCustomMessage(); m != "" {
-			return m
-		}
-	}
-	return defaultMsg
-}
-
 func routeSelectionErrorFromAttempts(attempts []dbmodel.ChannelAttempt) error {
 	if len(attempts) == 0 {
 		return &localRelayError{
@@ -346,45 +330,13 @@ func earliestCircuitRetryAfter(attempts []dbmodel.ChannelAttempt) time.Duration 
 }
 
 func configuredUpstreamErrorStrategy(base string) string {
-	return fmt.Sprintf("%s;status_passthrough=%t;body_mode=%s;public_code=%s", base, upstreamErrorStatusPassthrough(), upstreamErrorBodyMode(), upstreamErrorPublicCode(""))
-}
-
-func upstreamErrorStatusPassthrough() bool {
-	value, err := op.SettingGetString(dbmodel.SettingKeyUpstreamErrorStatusPass)
-	if err != nil {
-		return false
-	}
-	enabled, err := strconv.ParseBool(value)
-	if err != nil {
-		return false
-	}
-	return enabled
+	return base + ";body_mode=" + upstreamErrorBodyMode()
 }
 
 // upstreamErrorBodyMode 只负责读设置；档位判定在 resolveUpstreamErrorBodyMode（可表驱动验收）。
 func upstreamErrorBodyMode() string {
 	value, err := op.SettingGetString(dbmodel.SettingKeyUpstreamErrorBodyMode)
 	return resolveUpstreamErrorBodyMode(value, err)
-}
-
-func upstreamErrorCustomMessage() string {
-	value, err := op.SettingGetString(dbmodel.SettingKeyUpstreamErrorCustom)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(value)
-}
-
-func upstreamErrorPublicCode(fallback string) string {
-	value, err := op.SettingGetString(dbmodel.SettingKeyUpstreamErrorPublicCode)
-	if err != nil {
-		return fallback
-	}
-	code := normalizeErrorCode(value)
-	if code == "" {
-		return fallback
-	}
-	return code
 }
 
 func errSafeMessage(err error) string {

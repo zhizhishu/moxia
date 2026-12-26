@@ -25,6 +25,16 @@ func ChannelKeyUpdate(key model.ChannelKey) error {
 
 // ChannelKeyRecordUse records runtime key status and cost increments atomically.
 func ChannelKeyRecordUse(key model.ChannelKey, statusCode int, usedAt int64, costDelta float64) error {
+	return recordKeyUse(key, statusCode, usedAt, costDelta, statusCode == 401)
+}
+
+// ChannelKeyRecordFailure persists the real status. Only upstream credential
+// rejections set the cross-request auth quarantine, never a generic 403.
+func ChannelKeyRecordFailure(key model.ChannelKey, statusCode int, usedAt int64, credential bool) error {
+	return recordKeyUse(key, statusCode, usedAt, 0, credential)
+}
+
+func recordKeyUse(key model.ChannelKey, statusCode int, usedAt int64, costDelta float64, credential bool) error {
 	if key.ID == 0 || key.ChannelID == 0 {
 		return fmt.Errorf("invalid channel key")
 	}
@@ -36,8 +46,8 @@ func ChannelKeyRecordUse(key model.ChannelKey, statusCode int, usedAt int64, cos
 		// so record why + when for operator visibility (and persistence across restart).
 		// Any healthy 2xx clears it — the key self-heals after the auth re-probe.
 		switch {
-		case statusCode == 401:
-			current.DisabledReason = "auth error 401 (key likely invalid/revoked)"
+		case credential:
+			current.DisabledReason = fmt.Sprintf("auth error %d (key likely invalid/revoked)", statusCode)
 			if current.DisabledAt == 0 {
 				current.DisabledAt = usedAt
 			}

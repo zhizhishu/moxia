@@ -16,7 +16,7 @@ func nextRaceWave(queue []raceContender, metrics *RelayMetrics) (wave []raceCont
 	for _, c := range queue {
 		// The previous wave may have reported a permanent refusal after this
 		// queue was composed. Never carry that key into another wave.
-		if c.channel == nil || metrics.keyBurned(c.key.ID) {
+		if c.channel == nil || metrics.keyBurned(c.key.ID) || metrics.authRefused(c.key) {
 			continue
 		}
 		if len(wave) >= raceWaveGlobalCap {
@@ -96,7 +96,7 @@ func runGroupRace(
 		if result.RetryAfter > maxRetryAfter {
 			maxRetryAfter = result.RetryAfter
 		}
-		if result.Success || result.Written || result.Fatal {
+		if result.Success || result.Written || result.Fatal || terminalAuthRefusal(result.Err) {
 			return result, winner
 		}
 		last = result

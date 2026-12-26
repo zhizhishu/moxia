@@ -184,8 +184,8 @@ func (ra *relayAttempt) forwardImageGenerationViaImages(ctx context.Context, spa
 	defer respUp.Body.Close()
 
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
-		b, _ := readErrorBodyFromResponse(respUp)
-		ra.debugErrorBody(b)
+		b, bodyErr := readErrorBodyFromResponse(respUp)
+		ra.debugErrorBody(b, bodyErr)
 		upErr := newUpstreamError(respUp.StatusCode, b)
 		return respUp.StatusCode, upErr
 	}
@@ -268,8 +268,8 @@ func (ra *relayAttempt) forwardGeminiImageGenerationViaImages(ctx context.Contex
 	defer respUp.Body.Close()
 
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
-		b, _ := readErrorBodyFromResponse(respUp)
-		ra.debugErrorBody(b)
+		b, bodyErr := readErrorBodyFromResponse(respUp)
+		ra.debugErrorBody(b, bodyErr)
 		return respUp.StatusCode, newUpstreamError(respUp.StatusCode, b)
 	}
 

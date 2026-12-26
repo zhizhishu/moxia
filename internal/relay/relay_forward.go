@@ -135,10 +135,10 @@ retryWithAdapter:
 		// 这里的裸 ReadAll 会把整个 relay 协程挂死（连带 defer 的 UserReleaseQuota
 		// 不执行 → 用户在途额度永久占用）。见 error_body_read.go。
 		body, err := readErrorBodyFromResponse(response)
+		ra.debugErrorBody(body, err)
 		if err != nil {
 			return response.StatusCode, fmt.Errorf("failed to read response body: %w", err)
 		}
-		ra.debugErrorBody(body)
 		upErr := newUpstreamError(response.StatusCode, body)
 		if parsed := retryafter.Parse(retryafter.Input{StatusCode: response.StatusCode, Header: response.Header, Body: body, ChannelType: int(ra.channel.Type)}); parsed.Wait > 0 {
 			upErr.retryAfter = parsed.Wait

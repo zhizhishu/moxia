@@ -14,10 +14,8 @@ package relay
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +30,9 @@ import (
 // 但这个指针是同一个），所以所有写入都要加锁。所有方法都接受 nil 接收者
 // （= 调试模式关着），什么都不做。
 type debugRecorder struct {
+	failuresOnly  bool
+	richCalls     int
+	bodyBytes     int
 	mu            sync.Mutex
 	start         time.Time
 	inbound       []dbmodel.RelayLogDebugHeader
@@ -57,9 +58,11 @@ type debugRecorder struct {
 }
 
 type debugCall struct {
-	d      *debugRecorder
-	rec    dbmodel.RelayLogDebugCall
-	sentAt time.Time
+	minimal        bool
+	failureHeaders http.Header // only until errorBody; no request or body retained
+	d              *debugRecorder
+	rec            dbmodel.RelayLogDebugCall
+	sentAt         time.Time
 
 	// secrets 是这一发上游调用实际使用的渠道凭据原文（attemptSecretValues）：上游响应体/
 	// 传输错误/上游 URL 写进管理员日志前先精确替换掉它们（B01）。用户请求体不经这里。
@@ -95,7 +98,7 @@ func (m *RelayMetrics) debugRoute(stage string, group dbmodel.Group, iter *balan
 }
 
 func (d *debugRecorder) route(stage string, group dbmodel.Group, iter *balancer.Iterator, sticky bool) {
-	if d == nil {
+	if d == nil || d.failuresOnly {
 		return
 	}
 	route := dbmodel.RelayLogDebugRoute{
@@ -119,19 +122,6 @@ func (d *debugRecorder) route(stage string, group dbmodel.Group, iter *balancer.
 		d.routes = append(d.routes, route)
 	}
 	d.mu.Unlock()
-}
-
-func debugGroupModeName(mode dbmodel.GroupMode) string {
-	switch mode {
-	case dbmodel.GroupModeFillFirst:
-		return "fill_first"
-	case dbmodel.GroupModeSpread:
-		return "spread"
-	case dbmodel.GroupModeSpreadTiered:
-		return "spread_tiered"
-	default:
-		return "mode_" + strconv.Itoa(int(mode))
-	}
 }
 
 // target freezes the actual credential for this serial send, not just its DB id.
@@ -162,10 +152,15 @@ func (d *debugRecorder) begin(channelID int, channelName string, keyID int, secr
 	call.rec.ChannelKeyID = keyID
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.calls) >= dbmodel.RelayLogDebugMaxCalls {
-		d.dropped++
-		return nil
+	if d.failuresOnly || d.richCalls >= dbmodel.RelayLogDebugMaxCalls {
+		if d.scoped {
+			d.dropped++
+			return nil
+		}
+		call.minimal = true
+		return call // register only on a real HTTP failure
 	}
+	d.richCalls++
 	d.calls = append(d.calls, call)
 	return call
 }
@@ -214,9 +209,16 @@ func (c *debugCall) end(req *http.Request, resp *http.Response, err error) {
 	if c == nil {
 		return
 	}
+	if c.minimal {
+		c.endFailureOnly(req, resp)
+		return
+	}
 	if c.d.scoped {
 		c.endScoped(req, resp, err)
 		return
+	}
+	if resp != nil && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		c.failureHeaders = resp.Header
 	}
 	headerMs := time.Since(c.sentAt).Milliseconds()
 	var method, url string
@@ -255,26 +257,23 @@ func (c *debugCall) end(req *http.Request, resp *http.Response, err error) {
 	c.rec.URL = url
 	c.rec.HeaderMs = headerMs
 	c.rec.Status = status
+	if resp != nil && (status < 200 || status >= 300) {
+		c.rec.ErrorBodyState = "not_read"
+	}
 	c.rec.RequestHeaders = reqHeaders
 	c.rec.ResponseHeaders = respHeaders
 	c.rec.Error = errText
 	c.d.mu.Unlock()
 }
 
-// errorBody 记下上游非 2xx 的原文（渠道凭据遮蔽、上限 8KB）。body 是已经读出来的副本。
-func (c *debugCall) errorBody(body []byte) {
-	if c == nil || c.d.scoped || len(body) == 0 {
-		return
-	}
-	text := truncateUTF8(adminSafeUpstreamText(string(body), c.secrets...), dbmodel.RelayLogDebugMaxErrorBody)
-	c.d.mu.Lock()
-	c.rec.ErrorBody = text
-	c.d.mu.Unlock()
+// errorBody 记下上游非 2xx 的原文（管理员可见，原样不打码；限长且显式标记不可用）。body 是已经读出来的副本。
+func (c *debugCall) errorBody(body []byte, readErr ...error) {
+	c.captureFailureBody(body, readErr...)
 }
 
 // note 给这次上游调用追加一句「网关接下来做了什么」。
 func (c *debugCall) note(note string) {
-	if c == nil || c.d.scoped || note == "" {
+	if c == nil || c.minimal || c.d.scoped || note == "" {
 		return
 	}
 	c.d.mu.Lock()
@@ -304,11 +303,11 @@ func (ra *relayAttempt) debugEndCall(call *debugCall, req *http.Request, resp *h
 	call.end(req, resp, err)
 }
 
-func (ra *relayAttempt) debugErrorBody(body []byte) {
+func (ra *relayAttempt) debugErrorBody(body []byte, readErr ...error) {
 	if ra == nil {
 		return
 	}
-	ra.debugCall.errorBody(body)
+	ra.debugCall.errorBody(body, readErr...)
 }
 
 func (ra *relayAttempt) debugNote(note string) {
@@ -348,6 +347,9 @@ func (d *debugRecorder) build(duration time.Duration, firstToken time.Time) *dbm
 		rec.ResponseHeaders = append([]dbmodel.RelayLogDebugHeader(nil), c.rec.ResponseHeaders...)
 		rec.Notes = append([]string(nil), c.rec.Notes...)
 		info.Calls = append(info.Calls, rec)
+		if rec.ErrorBodyState != "" && rec.ErrorBodyState != "complete" {
+			info.Truncated = true
+		}
 	}
 	start := d.start
 	d.mu.Unlock()
@@ -384,51 +386,6 @@ func debugTiming(duration time.Duration, start, firstToken time.Time, calls []db
 		}
 	}
 	return t
-}
-
-// capDebugInfo 把整份详情压到 RelayLogDebugMaxTotalBytes 以内：先砍响应头，
-// 再砍错误原文，再砍入站头，最后只留最近的几次调用。每砍一步都标 Truncated。
-func capDebugInfo(info *dbmodel.RelayLogDebugInfo) {
-	size := func() int {
-		b, err := json.Marshal(info)
-		if err != nil {
-			return 0
-		}
-		return len(b)
-	}
-	if size() <= dbmodel.RelayLogDebugMaxTotalBytes {
-		return
-	}
-	info.Truncated = true
-	for i := range info.Calls {
-		info.Calls[i].ResponseHeaders = nil
-	}
-	if size() <= dbmodel.RelayLogDebugMaxTotalBytes {
-		return
-	}
-	for i := range info.Calls {
-		if len(info.Calls[i].ErrorBody) > 1024 {
-			info.Calls[i].ErrorBody = truncateUTF8(info.Calls[i].ErrorBody, 1024)
-		}
-	}
-	if size() <= dbmodel.RelayLogDebugMaxTotalBytes {
-		return
-	}
-	info.InboundHeaders = nil
-	for size() > dbmodel.RelayLogDebugMaxTotalBytes && len(info.Calls) > 1 {
-		info.Calls = info.Calls[1:]
-		info.DroppedCalls++
-	}
-	if size() > dbmodel.RelayLogDebugMaxTotalBytes && len(info.Calls) == 1 {
-		info.Calls[0].RequestHeaders = nil
-		info.Calls[0].ErrorBody = truncateUTF8(info.Calls[0].ErrorBody, 256)
-	}
-	for i := range info.Routes {
-		if size() <= dbmodel.RelayLogDebugMaxTotalBytes {
-			break
-		}
-		info.Routes[i].Trace = truncateUTF8(info.Routes[i].Trace, 512)
-	}
 }
 
 func debugHeaders(h http.Header) []dbmodel.RelayLogDebugHeader {

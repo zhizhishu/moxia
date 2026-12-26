@@ -35,7 +35,7 @@ const (
 	RelayLogDebugMaxCalls        = 12        // 最多记录 12 次上游调用（重试/换家/竞速）
 	RelayLogDebugMaxHeaders      = 64        // 每组请求头/响应头最多 64 个
 	RelayLogDebugMaxHeaderValue  = 512       // 单个头的值最多 512 字节
-	RelayLogDebugMaxErrorBody    = 8 * 1024  // 单次上游错误原文最多 8KB
+	RelayLogDebugMaxErrorBody    = 16 * 1024 // decoded error text; never store a partial secret
 	RelayLogDebugMaxRouteTrace   = 4 * 1024  // 选路说明最多 4KB
 	RelayLogDebugMaxNotes        = 8         // 每次调用最多 8 条备注
 	RelayLogDebugMaxRoutes       = 8         // 最多记 8 次选路（正常 / 回退 / 救援重选）
@@ -142,8 +142,9 @@ type RelayLogDebugCall struct {
 	ResponseHeaders []RelayLogDebugHeader `json:"response_headers,omitempty"`
 	// Error 是这次调用在拿到响应头之前的错误（连接失败、超时等）。
 	Error string `json:"error,omitempty"`
-	// ErrorBody 是上游非 2xx 时返回的原文（密钥打码，上限 8KB）。
-	ErrorBody string `json:"error_body,omitempty"`
+	// ErrorBody preserves a complete, credential-masked HTTP error document; ErrorBodyState explains omissions.
+	ErrorBody      string `json:"error_body,omitempty"`
+	ErrorBodyState string `json:"error_body_state,omitempty"`
 	// Notes 是这次调用之后网关做了什么（同 Key 改发、降级等）。
 	Notes []string `json:"notes,omitempty"`
 }

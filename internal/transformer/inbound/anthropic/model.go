@@ -660,24 +660,22 @@ type StreamDelta struct {
 	StopReason *string `json:"stop_reason,omitempty"`
 
 	// For "message_delta"
-	StopSequence *string `json:"stop_sequence,omitempty"`
+	StopSequence deltaStopSequence `json:"stop_sequence,omitzero"`
 
-	// IsMessageDelta marks the delta as a message_delta payload so its stop
-	// fields are emitted explicitly (null when absent), preserving the real
-	// Anthropic wire shape instead of omitting the keys. Never serialized.
+	// A message_delta always emits stop_reason, but stop_sequence is optional.
 	IsMessageDelta bool `json:"-"`
 }
 
 func (d StreamDelta) MarshalJSON() ([]byte, error) {
 	if d.IsMessageDelta {
 		return EncodeJSONNoHTMLEscape(struct {
-			Type         *string `json:"type,omitempty"`
-			Text         *string `json:"text,omitempty"`
-			PartialJSON  *string `json:"partial_json,omitempty"`
-			Thinking     *string `json:"thinking,omitempty"`
-			Signature    *string `json:"signature,omitempty"`
-			StopReason   *string `json:"stop_reason"`
-			StopSequence *string `json:"stop_sequence"`
+			Type         *string           `json:"type,omitempty"`
+			Text         *string           `json:"text,omitempty"`
+			PartialJSON  *string           `json:"partial_json,omitempty"`
+			Thinking     *string           `json:"thinking,omitempty"`
+			Signature    *string           `json:"signature,omitempty"`
+			StopReason   *string           `json:"stop_reason"`
+			StopSequence deltaStopSequence `json:"stop_sequence,omitzero"`
 		}{
 			Type: d.Type, Text: d.Text, PartialJSON: d.PartialJSON,
 			Thinking: d.Thinking, Signature: d.Signature,

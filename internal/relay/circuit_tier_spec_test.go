@@ -183,6 +183,8 @@ func TestMX16UpstreamRefusalRotatesWithinRequest(t *testing.T) {
 		}{
 			{"retry_after", `{"error":{"code":"rate_limit_exceeded","message":"Account rate limit; wait before retrying"}}`, "300", 429, true},
 			{"account_quota", `{"error":{"code":"insufficient_quota","message":"Account quota exhausted for all account keys"}}`, "", 429, true},
+			{"auth_401", `{"error":{"code":"invalid_api_key"}}`, "", 401, true},
+			{"auth_403", `{"error":{"code":"invalid_api_key"}}`, "", 403, true},
 			{"content_policy", `{"error":{"code":"content_policy_violation","message":"Request refused by policy"}}`, "", 403, false},
 		} {
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
@@ -209,8 +211,7 @@ func TestMX16UpstreamRefusalRotatesWithinRequest(t *testing.T) {
 	}
 }
 
-// 用户拍板：全关（direct）档不论 key 状态都照打——被上游判过凭据失效（401 强鉴权）或额度耗尽的
-// 那把 key，下一个请求照样派发；半关/全开对强鉴权失效会自动停用这把 key，下一个请求不再打它。
+// Direct keeps its quota behavior. Auth quarantine applies to all three modes.
 func TestMX16DirectKeepsDispatchingRefusedKey(t *testing.T) {
 	for _, mode := range mx16Tiers() {
 		for _, tc := range []struct {
@@ -231,7 +232,7 @@ func TestMX16DirectKeepsDispatchingRefusedKey(t *testing.T) {
 				}
 				rec := mx16Request(t)
 				switch {
-				case mode == dbmodel.CircuitModeDirect:
+				case mode == dbmodel.CircuitModeDirect && !tc.checkTiers:
 					if first.Load() != 2 || !mx16WireOK(rec) {
 						t.Fatalf("direct must dispatch the refused key again: calls=%d status=%d body=%s", first.Load(), rec.Code, rec.Body.String())
 					}

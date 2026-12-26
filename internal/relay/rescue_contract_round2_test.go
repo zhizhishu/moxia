@@ -160,10 +160,10 @@ func TestResolveUpstreamErrorBodyModeDefaultsToUnified(t *testing.T) {
 		{name: "unknown value", value: "whatever", want: dbmodel.UpstreamErrorBodyModeUnified},
 		{name: "missing value", value: "", want: dbmodel.UpstreamErrorBodyModeUnified},
 		{name: "explicit unified", value: "unified", want: dbmodel.UpstreamErrorBodyModeUnified},
-		{name: "explicit redacted", value: "redacted_upstream", want: "redacted_upstream"},
+		{name: "explicit redacted", value: "redacted_upstream", want: dbmodel.UpstreamErrorBodyModeUnified},
 		{name: "explicit custom message", value: "custom_message", want: "custom_message"},
-		{name: "explicit moxia standard", value: dbmodel.UpstreamErrorBodyModeMoxiaStandard, want: dbmodel.UpstreamErrorBodyModeMoxiaStandard},
-		{name: "padded explicit redacted", value: " redacted_upstream ", want: "redacted_upstream"},
+		{name: "explicit moxia standard", value: dbmodel.UpstreamErrorBodyModeMoxiaStandard, want: dbmodel.UpstreamErrorBodyModeUnified},
+		{name: "padded explicit redacted", value: " redacted_upstream ", want: dbmodel.UpstreamErrorBodyModeUnified},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -174,18 +174,17 @@ func TestResolveUpstreamErrorBodyModeDefaultsToUnified(t *testing.T) {
 	}
 }
 
-// TestExplicitLegacyBodyModeKeepsUpstreamStatus 是 B03 的 wire 侧：显式设成旧档时上游状态码
-// 照旧透出（兼容），默认档则是统一 503 + request id。
-func TestExplicitLegacyBodyModeKeepsUpstreamStatus(t *testing.T) {
+// Historical selectors no longer expose supplier status.
+func TestExplicitLegacyBodyModeUsesUnifiedStatus(t *testing.T) {
 	cases := []struct {
 		name       string
 		mode       string
 		wantStatus int
 	}{
 		{name: "unified default", wantStatus: http.StatusServiceUnavailable},
-		{name: "explicit redacted", mode: "redacted_upstream", wantStatus: http.StatusTooManyRequests},
-		{name: "explicit custom", mode: "custom_message", wantStatus: http.StatusTooManyRequests},
-		{name: "explicit standard", mode: dbmodel.UpstreamErrorBodyModeMoxiaStandard, wantStatus: http.StatusTooManyRequests},
+		{name: "explicit redacted", mode: "redacted_upstream", wantStatus: http.StatusServiceUnavailable},
+		{name: "explicit custom", mode: "custom_message", wantStatus: http.StatusServiceUnavailable},
+		{name: "explicit standard", mode: dbmodel.UpstreamErrorBodyModeMoxiaStandard, wantStatus: http.StatusServiceUnavailable},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

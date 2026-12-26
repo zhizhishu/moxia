@@ -259,12 +259,6 @@ func checkInvalidIdentityResponse(t *testing.T, legacy bool) {
 	if calls.Load() != 1 || strings.Contains(w.Body.String(), "private-C") {
 		t.Fatalf("reroute/leak: calls=%d status=%d body=%s", calls.Load(), w.Code, w.Body.String())
 	}
-	if legacy {
-		if w.Code != http.StatusBadGateway || w.Body.String() != `{"code":502,"message":"invalid upstream response"}` {
-			t.Fatalf("legacy failure changed: status=%d body=%s", w.Code, w.Body.String())
-		}
-		return
-	}
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("invalid upstream JSON must be a public 503, got %d body=%s", w.Code, w.Body.String())
 	}

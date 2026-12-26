@@ -63,6 +63,14 @@ attemptChannels:
 			h.iter.Skip(channel.ID, 0, channel.Name, responsesHostedImageUnsupportedReason)
 			continue
 		}
+		if h.req.interventionKeyID == 0 && h.internalTestChannel == nil {
+			eligible := h.metrics.withoutAuthRefusals(channel)
+			if eligible != channel && len(eligible.GetAllEnabledChannelKeys()) == 0 {
+				h.iter.Skip(channel.ID, 0, channel.Name, "no available key")
+				continue
+			}
+			channel = eligible
+		}
 		if h.protectionSkip(channel) {
 			continue
 		}
@@ -260,7 +268,7 @@ attemptChannels:
 				h.recordRoutingTryEnd("skipped", 0, result.SkipReason, skipMs, 0)
 				continue
 			}
-			if !isDeterministicClientRejection(result.Err) && h.requestState.consumeRescueRequest() && !result.Success && !result.Written {
+			if !isDeterministicClientRejection(result.Err) && !terminalAuthRefusal(result.Err) && h.requestState.consumeRescueRequest() && !result.Success && !result.Written {
 				h.operatorRescueRequested = true
 				h.lastErr = errRunningRequestRescue
 				rescueMs := time.Since(raceStartedAt).Milliseconds()
@@ -272,7 +280,7 @@ attemptChannels:
 			if !terminal {
 				// 首个可救失败由唯一 owner 钉住救援起点 S：竞速只交回「最早一次失败发生在何时」
 				// 这个事实，不让各个 racer 自己钉钟（A12）。
-				h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err, result.FirstFailureAt)
+				h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, h.metrics.rescueCause(h.c.Request.Context(), result.Err), result.FirstFailureAt)
 			}
 			if result.Err == nil {
 				h.req.releaseRescueDeadline()
@@ -414,7 +422,7 @@ attemptChannels:
 				h.recordRoutingTryEnd("skipped", 0, result.SkipReason, skipMs, 0)
 				break
 			}
-			if !isDeterministicClientRejection(result.Err) && h.requestState.consumeRescueRequest() && !result.Success && !result.Written {
+			if !isDeterministicClientRejection(result.Err) && !terminalAuthRefusal(result.Err) && h.requestState.consumeRescueRequest() && !result.Success && !result.Written {
 				h.operatorRescueRequested = true
 				h.lastErr = errRunningRequestRescue
 				rescueMs := time.Since(attemptStartTime).Milliseconds()

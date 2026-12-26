@@ -54,13 +54,12 @@ func TestRelayErrorResponsePassesDeterministicRequestInvalidFourXXThrough(t *tes
 		t.Errorf("serde rejection must carry the upstream reason, got %q", message)
 	}
 
-	// Control: a 400 with no request-invalid marker is untouched by this branch and keeps
-	// the configured public code with the upstream body hidden.
+	// An unmarked 400 is caller validation, but a credential-shaped detail is private.
 	status, code, message = relayErrorResponse(newUpstreamError(
 		http.StatusBadRequest,
 		[]byte(`{"error":{"message":"provider detail sk-live"}}`),
 	))
-	if status != http.StatusBadRequest || code != "service_busy" {
+	if status != http.StatusBadRequest || code != "invalid_request_error" {
 		t.Errorf("unmarked 400 shape changed: status=%d code=%q", status, code)
 	}
 	if strings.Contains(message, "provider detail") || strings.Contains(message, "sk-live") {
@@ -68,9 +67,8 @@ func TestRelayErrorResponsePassesDeterministicRequestInvalidFourXXThrough(t *tes
 	}
 }
 
-// The client-facing message follows the admin body-mode setting, same as every other
-// upstream error surface.
-func TestRequestInvalidUserMessageHonoursBodyMode(t *testing.T) {
+// Supplier rules do not override a deterministic caller fault.
+func TestRequestInvalidUserMessageIndependentOfBodyMode(t *testing.T) {
 	setupRelayErrorDB(t)
 
 	err := newUpstreamError(http.StatusBadRequest,
@@ -79,8 +77,8 @@ func TestRequestInvalidUserMessageHonoursBodyMode(t *testing.T) {
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "moxia_standard"); err != nil {
 		t.Fatalf("set body mode: %v", err)
 	}
-	if msg := requestInvalidUserMessage(err); strings.Contains(msg, "bad param") {
-		t.Errorf("moxia_standard must not reveal the upstream reason, got %q", msg)
+	if msg := requestInvalidUserMessage(err); msg != "bad param" {
+		t.Errorf("expected sanitized caller detail, got %q", msg)
 	}
 
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "custom_message"); err != nil {
@@ -89,8 +87,8 @@ func TestRequestInvalidUserMessageHonoursBodyMode(t *testing.T) {
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorCustom, "contact support"); err != nil {
 		t.Fatalf("set custom message: %v", err)
 	}
-	if msg := requestInvalidUserMessage(err); msg != "contact support" {
-		t.Errorf("custom_message must win, got %q", msg)
+	if msg := requestInvalidUserMessage(err); msg != "bad param" {
+		t.Errorf("supplier rule changed a caller fault: %q", msg)
 	}
 }
 
@@ -159,8 +157,8 @@ func TestStrategicSupplySuspensionFourHundredStaysDeterministic(t *testing.T) {
 	if code != "invalid_request_error" {
 		t.Errorf("expected the deterministic request code, got %q", code)
 	}
-	if !strings.Contains(message, "供应难以保证") {
-		t.Errorf("the upstream reason must reach the caller verbatim, got %q", message)
+	if message != "upstream rejected this request as invalid" {
+		t.Errorf("unscoped provider identity must stay private: %q", message)
 	}
 }
 

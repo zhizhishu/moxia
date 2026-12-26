@@ -674,8 +674,8 @@ func videoForward(ctx context.Context, c *gin.Context, method, upstreamPath stri
 
 	upstreamCT := respUp.Header.Get("Content-Type")
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
-		debugCall.errorBody(b)
+		b, bodyErr := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
+		debugCall.errorBody(b, bodyErr)
 		return respUp.StatusCode, nil, upstreamCT, newUpstreamError(respUp.StatusCode, b)
 	}
 	body, err := io.ReadAll(io.LimitReader(respUp.Body, videoResponseBodyLimit))
@@ -755,8 +755,8 @@ func videoForwardContent(ctx context.Context, c *gin.Context, upstreamPath strin
 	defer respUp.Body.Close()
 
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
-		debugCall.errorBody(b)
+		b, bodyErr := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
+		debugCall.errorBody(b, bodyErr)
 		return respUp.StatusCode, newUpstreamError(respUp.StatusCode, b)
 	}
 

@@ -193,6 +193,9 @@ func raceKeysForChannel(
 	if channel == nil {
 		return nil
 	}
+	if req != nil {
+		channel = req.metrics.withoutAuthRefusals(channel)
+	}
 	base := preset
 	if len(base) == 0 {
 		base = automaticChannelKeys(channel)

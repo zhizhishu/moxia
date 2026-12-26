@@ -176,7 +176,7 @@ func baseDecision(ev Evidence) Decision {
 		return Decision{Category: CategoryClientError, Retry: RetryNone, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: false, CountFailure: false, RuleID: "request.non_rescuable", Reason: "explicitly non-rescuable failure"}
 	}
 
-	if ev.LocalRoute || ev.CircuitOpen || ev.NoCandidates {
+	if !authStatus(ev.StatusCode) && (ev.LocalRoute || ev.CircuitOpen || ev.NoCandidates) {
 		if ev.AllowCircuitRescue && ev.RetryAfter > 0 {
 			return Decision{Category: CategoryLocalUnavailable, Retry: RetryNone, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: true, CountFailure: false, Cooldown: ev.RetryAfter, RuleID: "local.wait_for_recovery", Reason: "local route/circuit state may recover inside the rescue window"}
 		}
@@ -188,24 +188,8 @@ func baseDecision(ev Evidence) Decision {
 	// another key or channel, so the sweep must rotate candidates instead of
 	// ending as a client error. Waiting cannot fix either, so they never rescue.
 	// The relay bridge also sets CandidateRotation for exhausted quota without a retry window.
-	if ev.StatusCode == http.StatusPaymentRequired || isModelNotFoundCode(code, typ) || ev.CandidateRotation {
+	if !authStatus(ev.StatusCode) && (ev.StatusCode == http.StatusPaymentRequired || isModelNotFoundCode(code, typ) || ev.CandidateRotation) {
 		return Decision{Category: CategoryCandidateRotation, Retry: RetryNextKey, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: false, CountFailure: true, RuleID: "upstream.candidate_rotation", Reason: "credential/model unavailable; rotate candidates instead of ending the request"}
-	}
-
-	if ev.StatusCode == http.StatusUnauthorized {
-		if containsAny(text,
-			"user account is not active",
-			"account is not active",
-			"account suspended",
-			"account deactivated",
-			"account disabled",
-			"key revoked",
-			"api key revoked",
-			"invalid_api_key",
-		) {
-			return Decision{Category: CategoryStrongAuth, Retry: RetryNextKey, KeyEffect: EffectDisableKey, ChannelEffect: EffectNone, Rescue: true, CountFailure: false, RuleID: "auth.strong_disable_key", Reason: "upstream says the credential/account is dead"}
-		}
-		return Decision{Category: CategoryAuth, Retry: RetryNextKey, KeyEffect: EffectCooldownKey, ChannelEffect: EffectRecordFailure, Rescue: true, CountFailure: true, Cooldown: 15 * time.Minute, RuleID: "auth.ambiguous_credential", Reason: "ambiguous 401 may be a flaky gateway"}
 	}
 
 	terms := slices.Clone(defaultContentPolicyTerms)
@@ -221,6 +205,10 @@ func baseDecision(ev Evidence) Decision {
 		if code == term || typ == term || (term != "safety" && strings.Contains(text, term)) {
 			return Decision{Category: CategoryContentPolicy, Retry: RetryNone, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: false, CountFailure: false, RuleID: "request.content_policy", Reason: "content-policy rejection is terminal for this payload"}
 		}
+	}
+
+	if authStatus(ev.StatusCode) {
+		return authDecision(ev, code, typ, text)
 	}
 
 	// Explicit request rejections borrowed from gpt-load
@@ -272,6 +260,7 @@ func baseDecision(ev Evidence) Decision {
 // Judge applies built-in classification, then operator rules, then replay safety.
 func Judge(ev Evidence, rules []model.CircuitErrorRule) Decision {
 	d := baseDecision(ev)
+	authStop := authStatus(ev.StatusCode) && d.Retry == RetryNone
 	for i, rule := range rules {
 		if !rule.Match(ev.StatusCode, strings.ToLower(strings.Join([]string{ev.Type, ev.Code, ev.Message, ev.ErrorText}, " "))) {
 			continue
@@ -305,6 +294,9 @@ func Judge(ev Evidence, rules []model.CircuitErrorRule) Decision {
 		}
 		_ = i
 		break
+	}
+	if authStop {
+		d.Retry, d.Rescue = RetryNone, false
 	}
 	// Replay safety is always last. Once upstream has started answering, or once
 	// meaningful bytes reached the downstream, a retry would risk duplicate execution

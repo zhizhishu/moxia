@@ -114,7 +114,7 @@ func settingSetStringLocked(key model.SettingKey, value string) error {
 	if key == model.SettingKeyFingerprintInstanceID {
 		return fmt.Errorf("fingerprint instance ID is managed internally")
 	}
-	if key == model.SettingKeyUpstreamErrorBodyMode {
+	if key == model.SettingKeyUpstreamErrorBodyMode || key == model.SettingKeyUpstreamErrorRules {
 		if err := (&model.Setting{Key: key, Value: value}).Validate(); err != nil {
 			return err
 		}

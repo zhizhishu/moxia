@@ -34,8 +34,7 @@ func TestHostedImageResponsesCandidateSweep(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, profileID, _ := rpcNeutralSetup(t)
 			rpcDisableRescue(t)
-			// 本用例锁的是「同协议 hosted image 候选隔离」与 skip 审计，不是公开错误档位；
-			// 统一档位（默认）会把这条本地 503 投影成 service_unavailable，另一种契约。
+			// Even with an old selector, the route skip remains admin-only.
 			setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorBodyMode, "redacted_upstream")
 			balancer.ResetRuntimeTelemetry()
 			if err := op.RelayLogClear(ctx, nil); err != nil {
@@ -99,7 +98,7 @@ func TestHostedImageResponsesCandidateSweep(t *testing.T) {
 			} else {
 				var reply struct{ Error struct{ Code string } }
 				if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil || rec.Code != http.StatusServiceUnavailable ||
-					reply.Error.Code != "moxia_responses_hosted_image_unsupported" {
+					reply.Error.Code != publicFailureCode {
 					t.Fatalf("unexpected route error %d %s (%v)", rec.Code, rec.Body, err)
 				}
 			}

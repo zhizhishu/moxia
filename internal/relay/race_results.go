@@ -6,7 +6,6 @@ import (
 	"time"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
-	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
@@ -107,22 +106,23 @@ func recordLoserResults(
 				*bestFailStatus = recStatus
 			}
 		}
+		decision := judgeFailureEvidence(res.err, recStatus, upstreamResponded, false)
 		if !localNoDispatch {
-			op.ChannelKeyRecordUse(res.key, recStatus, usedAt, 0)
+			parentReq.metrics.recordKeyFailure(res.key, recStatus, usedAt, res.err, decision)
 		}
 		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(res.err, attemptAuditSecrets(res.channel, res.key.ChannelKey)...), res.duration)
 		// A03：这一路 racer 拿到「额度永久耗尽」按它自己渠道的熔断档位记账（direct 不记）。
 		// 只聚合这一波的真实结局：被赢得取消的输家（canceled）不算失败。
 		parentReq.metrics.burnKeyIfQuotaExhausted(res.channel, res.key.ID, res.err)
 
-		breakerCounted := !localNoDispatch && shouldRecordBreakerFailure(recStatus, res.err)
+		breakerCounted := !localNoDispatch && !upstreamAuthStatus(res.err) && shouldRecordBreakerFailure(recStatus, res.err)
 		if breakerCounted {
 			recordObservedProtection(res.channel, res.key.ID, parentReq.apiKeyID, parentReq.clientSessionKey, res.runtimeModel, endpoint, res.capabilityKey, recStatus, res.err, res.duration, res.key)
 		}
 		if breakerCounted && !res.channel.DisableCircuitBreaker {
 			applyCircuitErrorRulesForObservedKey(res.channel.ID, res.key, res.runtimeModel, recStatus, res.err, endpoint, res.capabilityKey)
 		}
-		if res.err != nil {
+		if res.err != nil && !terminalAuthRefusal(lastErr) {
 			lastErr = res.err
 		}
 	}

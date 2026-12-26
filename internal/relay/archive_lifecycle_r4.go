@@ -110,8 +110,7 @@ func archiveLifecycleMarkTerminalLocked(b *archiveStagedBatch, reason string) {
 	}
 	lb.entries = lb.entries[:0]
 	for i := range b.entries {
-		e := &b.entries[i]
-		lb.entries = append(lb.entries, archiveLifecycleEntryFromStaged(e))
+		lb.entries = append(lb.entries, archiveLifecycleEntryFromStaged(&b.entries[i]))
 	}
 }
 
@@ -179,12 +178,10 @@ func takeArchiveStagedBatchFor(token string, lc *archiveCaptureLifecycle) (*arch
 		archiveStagingMu.Unlock()
 		return b, true
 	}
-	if fb := archiveStagingFallbackLifecycles[id]; fb != nil {
-		if b, ok := archiveLifecycleTakeLocked(fb, id); ok {
-			delete(archiveStagingFallbackLifecycles, id)
-			archiveStagingMu.Unlock()
-			return b, true
-		}
+	if b, ok := archiveLifecycleTakeLocked(archiveStagingFallbackLifecycles[id], id); ok {
+		delete(archiveStagingFallbackLifecycles, id)
+		archiveStagingMu.Unlock()
+		return b, true
 	}
 	archiveStagingMu.Unlock()
 	return nil, false
@@ -213,9 +210,6 @@ func archiveTokenFieldLocked(lc *archiveCaptureLifecycle, id uint64) (string, bo
 // releaseArchiveTokensForField frees staged/terminal batches that belong to the
 // field being replaced, returning tokens for other fields untouched.
 func releaseArchiveTokensForField(tokens []string, field string, lc *archiveCaptureLifecycle) []string {
-	if len(tokens) == 0 {
-		return tokens
-	}
 	// Fast path for historical SHA hashes (archive OFF or no staged capture):
 	// return the original slice untouched without copying or taking the global
 	// staging lock.

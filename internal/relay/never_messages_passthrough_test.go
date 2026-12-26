@@ -194,3 +194,38 @@ func TestNeverMessagesPassthroughFallsBackForAuditAndReplyGuard(t *testing.T) {
 		}
 	})
 }
+
+func TestNativeMessagesPreserveOnlyActualClientUA(t *testing.T) {
+	const ua = "compat-test/1.2"
+	for _, tc := range []struct {
+		name string
+		raw  bool
+	}{{"native", true}, {"mapped", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			setupRelayChannelGateDB(t)
+			up := newMessagesCaptureUpstream(t, messagesAnthropicJSONReply)
+			const model = "claude-opus-5-5"
+			clientModel := model
+			createMessagesD4Channel(t, up.baseURL(), model, func(ch *dbmodel.Channel) {
+				if !tc.raw {
+					clientModel = "alias"
+					ch.ModelMapping = map[string]string{clientModel: model}
+				}
+			})
+			body := `{"model":"` + clientModel + `","max_tokens":16,"system":"cc_version=9.9.9.test","messages":[{"role":"user","content":"hi"}]}`
+			rec := doMessagesD4Request(t, body, map[string]string{"User-Agent": ua})
+			shots := up.captured()
+			if rec.Code != http.StatusOK || len(shots) != 1 {
+				t.Fatalf("status=%d upstream calls=%d", rec.Code, len(shots))
+			}
+			got := shots[0].header.Get("User-Agent")
+			if (got == ua) != tc.raw || strings.Contains(got, "9.9.9") {
+				t.Fatalf("raw=%v unexpected UA: %q", tc.raw, got)
+			}
+			if tc.raw && string(shots[0].body) != body {
+				t.Fatal("native body changed")
+			}
+		})
+	}
+}

@@ -40,18 +40,14 @@ func (h *relayHandlerPhases) protectionSkip(ch *dbmodel.Channel) bool {
 }
 
 func restDecision(ch *dbmodel.Channel, apiKeyID int, session string) (dbmodel.AttemptStatus, time.Duration) {
-	mode := ch.ResolveCircuitMode()
-	if mode == dbmodel.CircuitModeDirect {
-		return "", 0
-	}
-	if mode == dbmodel.CircuitModeGentle {
+	if mode := ch.ResolveCircuitMode(); mode == dbmodel.CircuitModeGentle {
 		if view, allowed := balancer.AdmitRest(ch.ID); !allowed {
 			return dbmodel.AttemptStatus(view.State), time.Until(time.UnixMilli(view.UntilMs))
 		}
-		return "", 0
-	}
-	if d := balancer.CallerBackoff(ch.ID, apiKeyID, session); d > 0 {
-		return dbmodel.AttemptResting, d
+	} else if mode != dbmodel.CircuitModeDirect {
+		if d := balancer.CallerBackoff(ch.ID, apiKeyID, session); d > 0 {
+			return dbmodel.AttemptResting, d
+		}
 	}
 	return "", 0
 }

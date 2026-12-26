@@ -271,9 +271,8 @@ func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte)
 					},
 				}
 			}
-			if streamEvent.Delta.StopSequence != nil {
-				stopSequence := *streamEvent.Delta.StopSequence
-				resp.AnthropicStopSequence = &stopSequence
+			if streamEvent.Delta.StopSequence.Present {
+				resp.AnthropicStopSequence = streamEvent.Delta.StopSequence.Value
 				resp.AnthropicStopSequencePresent = true
 			}
 		}

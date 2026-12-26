@@ -28,22 +28,22 @@ func TestBareSafetyTypeIsNotInCLIPolicyList(t *testing.T) {
 	}
 }
 
-func TestStrongAuthDisablesKeyImmediatelyAndAllowsFailover(t *testing.T) {
+func TestDisabledAccount401RotatesWithoutRescue(t *testing.T) {
 	d := Judge(Evidence{
 		StatusCode: http.StatusUnauthorized,
 		Message:    "User account is not active",
 	}, nil)
-	if d.Category != CategoryStrongAuth || d.KeyEffect != EffectDisableKey || !d.Rescue || d.CountFailure {
+	if d.Category != CategoryAuth || d.KeyEffect != EffectDisableKey || d.Rescue || d.CountFailure {
 		t.Fatalf("strong 401 decision = %+v", d)
 	}
 	if d.Retry != RetryNextKey {
-		t.Fatalf("strong 401 may fail over to another key in the same pass, got %+v", d)
+		t.Fatalf("disabled account 401 must fail over to a healthy backup key: %+v", d)
 	}
 }
 
-func TestAmbiguousAuthStillRescues(t *testing.T) {
+func TestGenericAuthChallengeRotatesButNeverRescues(t *testing.T) {
 	d := Judge(Evidence{StatusCode: http.StatusUnauthorized, Message: "authentication failed"}, nil)
-	if d.Category != CategoryAuth || !d.Rescue || d.KeyEffect != EffectCooldownKey || !d.CountFailure {
+	if d.Category != CategoryAuth || d.Retry != RetryNextKey || d.Rescue || d.KeyEffect != EffectCooldownKey || d.CountFailure {
 		t.Fatalf("ambiguous 401 decision = %+v", d)
 	}
 }
@@ -146,8 +146,8 @@ func TestRequestFaultPriority(t *testing.T) {
 		ev   Evidence
 		want Category
 	}{
-		{Evidence{StatusCode: 401, Code: "invalid_api_key", Type: "invalid_request_error"}, CategoryStrongAuth},
-		{Evidence{StatusCode: 401, Code: "cyber_policy"}, CategoryAuth},
+		{Evidence{StatusCode: 401, Code: "invalid_api_key", Type: "invalid_request_error"}, CategoryAuth},
+		{Evidence{StatusCode: 401, Code: "cyber_policy"}, CategoryContentPolicy},
 		{Evidence{StatusCode: 401, Type: "invalid_request_error"}, CategoryAuth},
 		{Evidence{StatusCode: 429, Type: "invalid_request_error"}, CategoryRateLimited},
 		{Evidence{StatusCode: 500, Code: "invalid_request_error"}, CategoryUpstreamError},
@@ -166,6 +166,34 @@ func TestRequestFaultPriority(t *testing.T) {
 		d := Judge(tc.ev, nil)
 		if d.Category != tc.want || tc.want == CategoryClientError && (d.RuleID != "request.fault" || d.Retry != RetryNone || d.CountFailure || d.Rescue) {
 			t.Fatalf("%+v: got %+v, want %s", tc.ev, d, tc.want)
+		}
+	}
+}
+
+func TestAuthFailureIsNotAnAccessGrant(t *testing.T) {
+	for _, tc := range []struct {
+		ev     Evidence
+		rotate bool
+	}{
+		{Evidence{StatusCode: 401, Code: "invalid_api_key"}, true},
+		{Evidence{StatusCode: 403, Code: "expired_token"}, true},
+		{Evidence{StatusCode: 403, Type: "authentication_error", Message: "invalid x-api-key"}, true},
+		{Evidence{StatusCode: 403, Message: "invalid x-api-key"}, false},
+		{Evidence{StatusCode: 403, Code: "permission_denied"}, false},
+		{Evidence{StatusCode: 403, Code: "model_not_found"}, false},
+		{Evidence{StatusCode: 403, Code: "content_policy_violation"}, false},
+		{Evidence{StatusCode: 401, Code: "invalid_api_key", Message: "account suspended"}, true},
+		{Evidence{StatusCode: 401, Message: "Incorrect API key provided: sk-fixture*****abcd"}, true},
+		{Evidence{StatusCode: 401, Message: "account disabled"}, true},
+		{Evidence{StatusCode: 401, Type: "invalid_request_error", Message: "API key revoked"}, true},
+		{Evidence{StatusCode: 401}, true},
+		{Evidence{StatusCode: 403, Message: "Incorrect API key provided"}, false},
+		{Evidence{StatusCode: 403, Message: "account disabled"}, false},
+		{Evidence{StatusCode: 403, Code: "expired_token", DownstreamCommitted: true}, false},
+	} {
+		d := Judge(tc.ev, nil)
+		if d.Rescue || d.ShouldRetry() != tc.rotate {
+			t.Fatalf("status=%d code=%q: got retry=%s rescue=%v", tc.ev.StatusCode, tc.ev.Code, d.Retry, d.Rescue)
 		}
 	}
 }

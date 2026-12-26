@@ -75,12 +75,6 @@ func TestNonCLICallerOutboundCarriesTheCLIShapedKeyOrder(t *testing.T) {
 	if err := op.SettingSetString(dbmodel.SettingKeyRelayClaudeCLIShapeKeys, "true"); err != nil {
 		t.Fatalf("enable switch: %v", err)
 	}
-	// The fixture's own advertised OS, so the safeguards platform below is a fixed expectation
-	// instead of whatever the instance default happens to be.
-	if err := op.SettingSetString(dbmodel.SettingKeyClaudeHeaderOS, "Linux"); err != nil {
-		t.Fatalf("set claude OS: %v", err)
-	}
-
 	ra := claudeShapeAttempt(t, "python-requests/2.31.0", outbound.OutboundTypeAnthropic)
 	ra.applyClaudeDefaultEffort() // default 默认思考强度 = high
 	ra.ensureClaudeCLIShapeTopLevelKeys()
@@ -95,13 +89,8 @@ func TestNonCLICallerOutboundCarriesTheCLIShapedKeyOrder(t *testing.T) {
 			t.Fatalf("outbound body is missing %q: %s", key, body)
 		}
 	}
-	// 2026-10-10 大领导口径更新: safeguards 也补(真 CLI 22 份抓包里 12 份带它 = 54.5%, 隔次出现;
-	// 值取黄金样本, platform 是夹具里设的 Linux 按 Node process.platform 写成 linux)。
-	// tool_choice/temperature/top_p 仍不补(0/22)。
-	if _, ok := decoded["safeguards"]; !ok {
-		t.Errorf("outbound body is missing \"safeguards\" (the golden CLI samples carry it in 12/22 captures): %s", body)
-	} else if !strings.Contains(string(body), `"platform":"linux"`) {
-		t.Errorf("safeguards.platform must be the fixture's Linux OS written as Node's \"linux\": %s", body)
+	if _, ok := decoded["safeguards"]; ok {
+		t.Error("plain request acquired synthetic safeguards")
 	}
 	for _, key := range []string{"tool_choice", "temperature", "top_p"} {
 		if _, ok := decoded[key]; ok {
@@ -110,97 +99,13 @@ func TestNonCLICallerOutboundCarriesTheCLIShapedKeyOrder(t *testing.T) {
 	}
 	// The measured CLI order, with `system` present because the relay injects the agent-identity
 	// system block for a non-CLI caller (a separate, pre-existing behaviour).
-	if got, want := topLevelKeyOrder(t, body), []string{"model", "messages", "system", "max_tokens", "thinking", "context_management", "safeguards", "output_config", "stream"}; strings.Join(got, ",") != strings.Join(want, ",") {
+	if got, want := topLevelKeyOrder(t, body), []string{"model", "messages", "system", "max_tokens", "thinking", "context_management", "output_config", "stream"}; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("outbound key order = %v, want the CLI order %v", got, want)
 	}
 }
 
-// The advertised header says MacOS / Windows / Linux, while the CLI writes Node's
-// process.platform (darwin / win32 / linux) into safeguards.classifier_context.platform, so the
-// mapping is pinned through the real emitter.
-func TestClaudeShapeSafeguardsPlatformFollowsNodeProcessPlatform(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		resolvedOS string
-		want       string
-	}{
-		{"macos", "MacOS", "darwin"},
-		{"macos-padded-lowercase", "  macos  ", "darwin"},
-		{"darwin", "Darwin", "darwin"},
-		{"windows", "Windows", "win32"},
-		{"win32", "win32", "win32"},
-		{"linux", "Linux", "linux"},
-		{"unknown-keeps-the-trimmed-lowercase", "  FreeBSD ", "freebsd"},
-		// A blank resolution falls back to the instance OS, so the expectation is derived from
-		// that constant instead of pinning today's default.
-		{"blank-falls-back-to-the-instance-os", "", testSafeguardsPlatform(dbmodel.DefaultClaudeHeaderOS)},
-		{"whitespace-falls-back-to-the-instance-os", "  ", testSafeguardsPlatform(dbmodel.DefaultClaudeHeaderOS)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := safeguardsPlatform(t, safeguardsEntry(t, claudeCLIShapeSafeguards(tc.resolvedOS))); got != tc.want {
-				t.Errorf("platform for %q = %q, want %q", tc.resolvedOS, got, tc.want)
-			}
-		})
-	}
-}
-
-// testSafeguardsPlatform is the expected mapping, written independently of production so the
-// table cannot pass by agreeing with a wrong implementation.
-func testSafeguardsPlatform(resolvedOS string) string {
-	normalized := strings.ToLower(strings.TrimSpace(resolvedOS))
-	switch normalized {
-	case "macos", "darwin":
-		return "darwin"
-	case "windows", "win32":
-		return "win32"
-	case "":
-		return "linux"
-	}
-	return normalized
-}
-
-// claudeShapeSafeguardsEntry mirrors the emitted safeguards element: type plus classifier_context,
-// which itself carries classifier_facts / refused_calls.
-type claudeShapeSafeguardsEntry struct {
-	Type              string                     `json:"type"`
-	ClassifierContext map[string]json.RawMessage `json:"classifier_context"`
-}
-
-func safeguardsEntry(t *testing.T, raw json.RawMessage) claudeShapeSafeguardsEntry {
-	t.Helper()
-	var rawEntries []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &rawEntries); err != nil {
-		t.Fatalf("decode safeguards: %v (%s)", err, raw)
-	}
-	if len(rawEntries) != 1 {
-		t.Fatalf("safeguards = %s, want exactly the one dangerous_tool_use entry", raw)
-	}
-	// classifier_facts / refused_calls belong INSIDE classifier_context; a top-level copy — even a
-	// null one — is a shape a genuine CLI never sends.
-	for _, key := range []string{"classifier_facts", "refused_calls"} {
-		if _, exists := rawEntries[0][key]; exists {
-			t.Fatalf("safeguards[0].%s must not exist at the top level (it belongs inside classifier_context): %s", key, raw)
-		}
-	}
-	var safeguards []claudeShapeSafeguardsEntry
-	if err := json.Unmarshal(raw, &safeguards); err != nil {
-		t.Fatalf("decode safeguards: %v (%s)", err, raw)
-	}
-	return safeguards[0]
-}
-
-func safeguardsPlatform(t *testing.T, entry claudeShapeSafeguardsEntry) string {
-	t.Helper()
-	var platform string
-	if err := json.Unmarshal(entry.ClassifierContext["platform"], &platform); err != nil {
-		t.Fatalf("decode safeguards platform: %v (%v)", err, entry.ClassifierContext)
-	}
-	return platform
-}
-
-// One request must not advertise two platforms: the channel's profile says macOS while the
-// instance-wide setting stays Linux, so the body must follow the profile like X-Stainless-OS does.
-func TestClaudeShapeSafeguardsFollowTheChannelsProfileOS(t *testing.T) {
+// The channel profile configures headers, not caller-owned safeguards.
+func TestClaudeShapeProfileDoesNotSynthesizeSafeguards(t *testing.T) {
 	ctx := setupRelayErrorDB(t)
 	if err := op.SettingSetString(dbmodel.SettingKeyRelayClaudeCLIShapeKeys, "true"); err != nil {
 		t.Fatalf("enable switch: %v", err)
@@ -243,39 +148,28 @@ func TestClaudeShapeSafeguardsFollowTheChannelsProfileOS(t *testing.T) {
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		t.Fatalf("outbound body is not JSON: %v (%s)", err, body)
 	}
-	entry := safeguardsEntry(t, decoded["safeguards"])
-	if entry.Type != "dangerous_tool_use" {
-		t.Errorf("safeguards type = %q, want dangerous_tool_use", entry.Type)
+	if _, exists := decoded["safeguards"]; exists {
+		t.Fatal("channel profile synthesized caller safeguards")
 	}
-	// darwin, not the "MacOS" header spelling: Node's process.platform is what the body carries.
-	if got := safeguardsPlatform(t, entry); got != "darwin" {
-		t.Errorf("safeguards.platform = %q, want \"darwin\" for the channel's macOS profile (the instance setting says Linux)", got)
+}
+
+func TestClaudeShapePreservesExplicitSafeguards(t *testing.T) {
+	setupRescueDeadlineDB(t)
+	if err := op.SettingSetString(dbmodel.SettingKeyRelayClaudeCLIShapeKeys, "true"); err != nil {
+		t.Fatal(err)
 	}
-	// Both new keys live inside classifier_context (Claude 2.1.337); safeguardsEntry already
-	// rejected a top-level copy, null included.
-	var facts map[string]json.RawMessage
-	if err := json.Unmarshal(entry.ClassifierContext["classifier_facts"], &facts); err != nil {
-		t.Fatalf("decode classifier_context.classifier_facts: %v (%s)", err, entry.ClassifierContext["classifier_facts"])
-	}
-	if got := string(facts["bashPrescreenRetry"]); got != `"true"` {
-		t.Errorf("classifier_facts.bashPrescreenRetry = %s, want the string \"true\"", got)
-	}
-	var refusedCalls []json.RawMessage
-	if err := json.Unmarshal(entry.ClassifierContext["refused_calls"], &refusedCalls); err != nil {
-		t.Fatalf("decode classifier_context.refused_calls: %v (%s)", err, entry.ClassifierContext["refused_calls"])
-	}
-	if refusedCalls == nil || len(refusedCalls) != 0 {
-		t.Errorf("refused_calls = %s, want a non-null empty array", entry.ClassifierContext["refused_calls"])
-	}
-	// The two added keys must not cost any golden classifier_context key.
-	for _, key := range []string{
-		"v", "permission_mode", "platform", "live_cwd", "home_dir", "rule_roots", "trusted_directories",
-		"rules", "auto_mode", "artifact_consent_holdback", "case_insensitive_paths", "restricted",
-		"is_remote_mode", "classify_all_shell", "user_identity", "git_state",
-		"classifier_facts", "refused_calls",
-	} {
-		if _, ok := entry.ClassifierContext[key]; !ok {
-			t.Errorf("classifier_context lost the golden key %q: %s", key, decoded["safeguards"])
+	for _, ua := range []string{"test-client/1", "claude-cli/test"} {
+		for _, raw := range []string{"null", "[]", `[{"source":"caller"}]`} {
+			ra := claudeShapeAttempt(t, ua, outbound.OutboundTypeAnthropic)
+			ra.internalRequest.AnthropicExtraTopLevel = map[string]json.RawMessage{"safeguards": json.RawMessage(raw)}
+			ra.ensureClaudeCLIShapeTopLevelKeys()
+			var body map[string]json.RawMessage
+			if err := json.Unmarshal(outboundBody(t, ra), &body); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(body["safeguards"]); got != raw {
+				t.Fatalf("client %s: got %q, want %q", ua, got, raw)
+			}
 		}
 	}
 }

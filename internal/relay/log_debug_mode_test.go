@@ -401,9 +401,15 @@ func TestLogDebugModeOutboundIsByteIdentical(t *testing.T) {
 				}
 			}
 
-			// 普通模式不落调试详情；调试模式落，并且内容对得上。
-			if offLog.DebugInfo != nil {
-				t.Fatalf("normal mode must not store debug_info, got %+v", offLog.DebugInfo)
+			// 普通模式只存真实 HTTP 失败，不存完整头或成功调用。
+			if sc.failFirst {
+				info := offLog.DebugInfo
+				if info == nil || len(info.Calls) != 1 || info.Calls[0].Status != http.StatusServiceUnavailable ||
+					!strings.Contains(info.Calls[0].ErrorBody, "overloaded") || len(info.InboundHeaders)+len(info.Routes)+len(info.Calls[0].RequestHeaders)+len(info.Calls[0].ResponseHeaders) != 0 {
+					t.Fatal("normal mode must retain only the failed HTTP call and its safe error document")
+				}
+			} else if offLog.DebugInfo != nil {
+				t.Fatal("successful calls must not activate normal-mode capture")
 			}
 			info := onLog.DebugInfo
 			if info == nil {
@@ -428,9 +434,9 @@ func TestLogDebugModeOutboundIsByteIdentical(t *testing.T) {
 			}
 			if sc.failFirst {
 				rawFail, _ := json.Marshal(info)
-				// B01：上游响应体/响应头里的渠道凭据与凭据形状在落库前就被遮蔽。
-				if strings.Contains(string(rawFail), debugTestErrSecret) {
-					t.Fatalf("B01: debug_info must not keep the upstream-echoed credential")
+				// 站长口径：管理员专用 debug_info 原样保留上游错误体，不替管理员打码。
+				if !strings.Contains(info.Calls[0].ErrorBody, debugTestErrSecret) {
+					t.Fatalf("admin debug_info must keep the raw upstream error body: %q", info.Calls[0].ErrorBody)
 				}
 				// A session cookie issued by the upstream is itself a credential.
 				if strings.Contains(string(rawFail), "should-not-be-stored") {
@@ -552,17 +558,17 @@ func TestCapDebugInfoStaysUnderTotalLimit(t *testing.T) {
 	}
 }
 
-// 调试关闭时 metrics 不挂记录器：所有钩子都是空操作。
+// 普通模式使用失败专用采集，不记录成功调用。
 func TestDebugCaptureOffByDefault(t *testing.T) {
 	setupRelayErrorDB(t)
 	m := NewRelayMetrics(0, 0, "", "m", nil)
 	m.enableDebugCapture(http.Header{"Authorization": {"Bearer x"}})
-	if m.debug != nil {
-		t.Fatal("normal (default) mode must not attach a debug recorder")
+	if m.debug == nil || !m.debug.failuresOnly {
+		t.Fatal("normal mode may attach only a failure-only observer")
 	}
 	ra := &relayAttempt{relayRequest: &relayRequest{metrics: m}}
-	if call := ra.debugBeginCall(); call != nil {
-		t.Fatal("no debug call may be recorded when debug mode is off")
+	if call := ra.debugBeginCall(); call == nil || !call.minimal {
+		t.Fatal("normal mode must not create rich debug calls")
 	}
 	if m.buildDebugInfo(0) != nil {
 		t.Fatal("no debug info may be built when debug mode is off")

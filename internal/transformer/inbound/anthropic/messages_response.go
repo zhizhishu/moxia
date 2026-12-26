@@ -233,13 +233,17 @@ func appendThinkingBlock(blocks []MessageContentBlock, message *model.Message) [
 	return append(blocks, thinkingBlock)
 }
 
-func (i *MessagesInbound) finalizeMessageEvents(usage *model.Usage) ([][]byte, error) {
+func (i *MessagesInbound) finalizeMessageEvents(usage *model.Usage, native bool) ([][]byte, error) {
+	sequence := i.stopSequence
+	if !native {
+		sequence.Present = true // Keep the existing cross-protocol terminal shape.
+	}
 	msgDeltaEvent := StreamEvent{
 		Type: "message_delta",
 		Delta: &StreamDelta{
 			IsMessageDelta: true,
 			StopReason:     i.stopReason,
-			StopSequence:   i.stopSequence,
+			StopSequence:   sequence,
 		},
 	}
 	if usage != nil {

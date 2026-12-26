@@ -174,12 +174,16 @@ func TestMessagesStopReasonSequenceAndNullFidelity(t *testing.T) {
 		delta        string
 		wantReason   any
 		wantSequence any
+		present      bool
 	}{
-		{"pause_turn", `{"stop_reason":"pause_turn"}`, "pause_turn", nil},
-		{"refusal", `{"stop_reason":"refusal"}`, "refusal", nil},
-		{"stop_sequence", `{"stop_reason":"stop_sequence","stop_sequence":"STOP"}`, "stop_sequence", "STOP"},
-		{"missing_stop", `{}`, nil, nil},
-		{"normal_end_turn", `{"stop_reason":"end_turn"}`, "end_turn", nil},
+		{"pause_turn", `{"stop_reason":"pause_turn"}`, "pause_turn", nil, false},
+		{"refusal", `{"stop_reason":"refusal"}`, "refusal", nil, false},
+		{"stop_sequence", `{"stop_reason":"stop_sequence","stop_sequence":"STOP"}`, "stop_sequence", "STOP", true},
+		{"empty_string", `{"stop_reason":"stop_sequence","stop_sequence":""}`, "stop_sequence", "", true},
+		{"explicit_null", `{"stop_reason":"end_turn","stop_sequence":null}`, "end_turn", nil, true},
+		{"sequence_only", `{"stop_sequence":"STOP"}`, nil, "STOP", true},
+		{"missing_stop", `{}`, nil, nil, false},
+		{"normal_end_turn", `{"stop_reason":"end_turn"}`, "end_turn", nil, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -211,7 +215,7 @@ func TestMessagesStopReasonSequenceAndNullFidelity(t *testing.T) {
 				t.Fatalf("stop_reason=%v (present=%v), want %v", gotReason, hasReason, tc.wantReason)
 			}
 			gotSeq, hasSeq := delta["stop_sequence"]
-			if !hasSeq || gotSeq != tc.wantSequence {
+			if hasSeq != tc.present || gotSeq != tc.wantSequence {
 				t.Fatalf("stop_sequence=%v (present=%v), want %v", gotSeq, hasSeq, tc.wantSequence)
 			}
 			if len(events["message_stop"]) != 1 {

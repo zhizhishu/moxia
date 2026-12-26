@@ -313,7 +313,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	localNoDispatch := localUndispatchedClientError(fwdErr, recordStatusCode, ra.upstreamResponded, dispatched)
 	keyCurrent := observedChannelKeyCurrent(ra.usedKey)
 	if !localNoDispatch && !committed {
-		op.ChannelKeyRecordUse(ra.usedKey, recordStatusCode, usedAt, 0)
+		ra.metrics.recordKeyFailure(ra.usedKey, recordStatusCode, usedAt, fwdErr, decision)
 	}
 	if !localNoDispatch {
 		effects := localCircuitEffects(ra.channel, decision, recordStatusCode, fwdErr)

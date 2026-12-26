@@ -43,7 +43,9 @@ func (ra *relayAttempt) prepareCodexRequestShape() error {
 	codexRawInput := len(req.ResponsesInputRaw) > 0 && responsesInputRawLooksCodexShaped(req.ResponsesInputRaw)
 	codexSelfContained := codexRawInput && messagesContainInstruction(req.Messages)
 	if !codexSelfContained {
-		ensureCodexAgentContext(req)
+		// A script that supplied tools owns their use policy; do not add the workspace-only prompt.
+		explicitTools := req.ResponsesToolsPresent && (len(req.Tools) > 0 || len(req.ResponsesToolsRaw) > 0)
+		ensureCodexAgentContext(req, explicitTools && !ra.inboundLooksLikeCodexClient())
 	}
 	if err := applyCodexStoreTriState(req); err != nil {
 		return err
@@ -690,11 +692,11 @@ func normalizeChatToolCallPairing(messages []transformerModel.Message) []transfo
 	return out
 }
 
-func ensureCodexAgentContext(req *transformerModel.InternalLLMRequest) {
+func ensureCodexAgentContext(req *transformerModel.InternalLLMRequest, skipDefaultInstructions bool) {
 	if req == nil {
 		return
 	}
-	if req.ResponsesInstructions == nil && !messagesContainInstruction(req.Messages) {
+	if !skipDefaultInstructions && req.ResponsesInstructions == nil && !messagesContainInstruction(req.Messages) {
 		content := codexDefaultInstructions
 		req.Messages = append([]transformerModel.Message{{
 			Role:    "system",

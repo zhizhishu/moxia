@@ -34,19 +34,19 @@ func TestClientErrorProjectionModes(t *testing.T) {
 			template string
 			detail   string
 		}{
-			{local, 503, "service temporarily unavailable", ""},
+			{local, 503, publicFailureMessage, ""},
 			{policy, 403, "request rejected by content policy", "request declined"},
 			{bad, 400, "upstream rejected this request as invalid", "bad parameter"},
 			{long, 400, "prompt is too long", ""},
-			{newUpstreamError(503, []byte("secret server detail")), 502, "upstream request failed", ""},
+			{newUpstreamError(503, []byte("secret server detail")), 503, publicFailureMessage, ""},
 			{stream, 400, "upstream rejected this request as invalid", "bad field"},
-			{errors.New("upstream stream ended without internal response"), 502, "empty response", ""},
+			{errors.New("upstream stream ended without internal response"), 503, publicFailureMessage, ""},
 		} {
 			status, _, code, msg := relayErrorResponseFor(tc.err, clientErrorScope{RequestModel: "public"})
 			want := tc.template
-			if mode == "custom_message" {
+			if mode == "custom_message" && upstreamErrorOf(tc.err) != nil && tc.err != local && tc.status == 503 {
 				want = "please contact support"
-			} else if mode == "redacted_upstream" && tc.detail != "" {
+			} else if tc.detail != "" {
 				want = tc.detail
 			}
 			if status != tc.status || code == "" || !strings.Contains(msg, want) || strings.Contains(msg, "secret") {
@@ -55,13 +55,13 @@ func TestClientErrorProjectionModes(t *testing.T) {
 		}
 	}
 	setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorStatusPass, "true")
-	if _, _, msg := relayErrorResponse(long); msg != "secret limit" {
-		t.Fatalf("expected explicit context detail: %q", msg)
+	if _, _, msg := relayErrorResponse(long); !strings.Contains(msg, "prompt is too long") || strings.Contains(msg, "secret limit") {
+		t.Fatalf("context detail must remain private: %q", msg)
 	}
 	if status, code, _ := relayErrorResponse(context.Canceled); status != 499 || code != "moxia_client_canceled" {
 		t.Fatalf("client abort: %d %s", status, code)
 	}
-	if status, code, _ := relayErrorResponse(errors.New("private route")); status != 502 || code != "moxia_all_channels_failed" {
+	if status, code, _ := relayErrorResponse(errors.New("private route")); status != 503 || code != publicFailureCode {
 		t.Fatalf("no channel: %d %s", status, code)
 	}
 }

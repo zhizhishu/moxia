@@ -166,6 +166,7 @@ type RelayMetrics struct {
 	// goroutine 上汇总，那里只有 parentReq.metrics；metrics 副本浅拷贝共享同一个 map，
 	// 只写方永远是 handler goroutine，不存在并发写。
 	burnedKeys map[int]struct{}
+	authSweep  authSweep
 }
 
 func NewRelayMetrics(apiKeyID int, userID int, requestIP string, requestModel string, req *transformerModel.InternalLLMRequest) *RelayMetrics {

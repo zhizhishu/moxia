@@ -445,12 +445,15 @@ runIterator:
 			finalErr = routeSelectionErrorFromAttempts(allAttempts)
 		}
 	}
-	metrics.Save(ctx, false, finalErr, allAttempts)
-	status, _, code, message := relayErrorResponseFor(finalErr, clientErrorScope{RequestModel: requestModel, Secrets: attemptSecrets, Terms: attemptTerms})
+	id := formatRelayRequestID(metrics.LogID)
+	status, _, code, message := relayErrorResponseFor(finalErr, clientErrorScope{RequestModel: requestModel, Secrets: attemptSecrets, Terms: attemptTerms, RequestID: id})
 	if gateExhausted {
 		status, code, message = http.StatusTooManyRequests, channelRateLimitedCode, channelRateLimitedMessage
 		c.Header("Retry-After", strconv.Itoa(channelRateLimitedRetryAfterSeconds))
 	}
+	metrics.setPublicError(status, code)
+	metrics.Save(ctx, false, finalErr, allAttempts)
+	writePublicRequestIDHeader(c, id)
 	if c.Writer.Written() {
 		// A pre-first-byte keepalive committed the SSE stream (only ignorable ":\n\n"
 		// comments, never real content) while we failed over across every channel. The
@@ -469,11 +472,7 @@ runIterator:
 			return
 		}
 		if isResponsesInboundPath(c.Request.URL.Path) {
-			if m := responsesStreamFailureMessage(finalErr); m != "" {
-				writeResponsesFailedSSE(c, requestModel, code, m)
-			} else {
-				writeResponsesFailedSSE(c, requestModel, code, message)
-			}
+			writeResponsesFailedSSE(c, requestModel, code, message)
 		}
 		return
 	}

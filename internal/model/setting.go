@@ -161,8 +161,7 @@ const (
 	//     and with THAT effort (never a hard-coded high);
 	//   - context_management (clear_thinking keep=all): dropped again by the outbound when the
 	//     final thinking is not enabled/adaptive, since Anthropic 400s on it otherwise;
-	//   - safeguards: filled from the golden template when absent (logged as not the caller's
-	//     real state).
+	//   - safeguards: client-owned; never synthesized.
 	// tool_choice / temperature / top_p are never added (the CLI sends them in 0% of captures).
 	// Turn this off to send exactly the members the caller sent.
 	SettingKeyRelayClaudeCLIShapeKeys SettingKey = "relay_claude_cli_shape_keys"
@@ -232,6 +231,7 @@ const (
 	SettingKeyRedTeamLabConfig        SettingKey = "redteam_lab_config"
 	SettingKeyUpstreamErrorStatusPass SettingKey = "upstream_error_status_passthrough"
 	SettingKeyUpstreamErrorBodyMode   SettingKey = "upstream_error_body_mode"
+	SettingKeyUpstreamErrorRules      SettingKey = "upstream_error_rules"
 	SettingKeyUpstreamErrorCustom     SettingKey = "upstream_error_custom_message"
 	SettingKeyUpstreamErrorPublicCode SettingKey = "upstream_error_public_code"
 	// Model audit switches (gateway model authenticity detection). Both default to FALSE: every
@@ -704,6 +704,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyRedTeamLabConfig, Value: `{"enabled":false,"cases":[]}`},
 		{Key: SettingKeyUpstreamErrorStatusPass, Value: "false"},
 		{Key: SettingKeyUpstreamErrorBodyMode, Value: UpstreamErrorBodyModeUnified},
+		{Key: SettingKeyUpstreamErrorRules, Value: ""},
 		{Key: SettingKeyUpstreamErrorCustom, Value: "Upstream request failed. Please try again later."},
 		{Key: SettingKeyUpstreamErrorPublicCode, Value: "service_busy"},
 		{Key: SettingKeyRedactEnabled, Value: "false"},             // 凭据脱敏总闸: 默认关; 开启后 redact_enabled=true 的渠道才会在出站 body 上做密钥→占位符替换+响应还原(指纹路径零改动)
@@ -1003,13 +1004,13 @@ func (s *Setting) Validate() error {
 			return fmt.Errorf("%s must be none, low, medium, high, xhigh, or max", s.Key)
 		}
 	case SettingKeyUpstreamErrorBodyMode:
-		// 在线保存只接受现行档位；旧值归一仅在迁移/导入边界执行。
-		switch {
-		case IsAcceptedUpstreamErrorBodyMode(s.Value):
-			return nil
-		default:
+		if !IsAcceptedUpstreamErrorBodyMode(s.Value) {
 			return fmt.Errorf("invalid upstream error body mode")
 		}
+		return nil
+	case SettingKeyUpstreamErrorRules:
+		_, err := ParseUpstreamErrorRules(s.Value)
+		return err
 	case SettingKeyUpstreamErrorCustom:
 		return nil
 	case SettingKeyUpstreamErrorPublicCode:

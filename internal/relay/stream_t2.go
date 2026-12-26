@@ -60,18 +60,15 @@ func (s *usageScannerT2) Feed(p []byte) {
 }
 func (s *usageScannerT2) feedByte(b byte) {
 	if s.inString {
+		if s.stringIsKey && (s.escape || b != '"') {
+			s.appendKeyByte(b)
+		}
 		if s.escape {
-			if s.stringIsKey {
-				s.appendKeyByte(b)
-			}
 			s.escape = false
 			return
 		}
 		switch b {
 		case '\\':
-			if s.stringIsKey {
-				s.appendKeyByte(b)
-			}
 			s.escape = true
 		case '"':
 			s.inString = false
@@ -79,10 +76,6 @@ func (s *usageScannerT2) feedByte(b byte) {
 				s.finishKey()
 			} else {
 				s.finishValue()
-			}
-		default:
-			if s.stringIsKey {
-				s.appendKeyByte(b)
 			}
 		}
 		return
@@ -97,9 +90,6 @@ func (s *usageScannerT2) feedByte(b byte) {
 		}
 		s.inScalar = false
 		s.finishValue()
-		if usageJSONSpace(b) {
-			return
-		}
 	}
 	if usageJSONSpace(b) {
 		return
@@ -258,8 +248,7 @@ func (s *usageScannerT2) closeContainer() {
 		if s.capturing && !s.discardCapture {
 			var u imagesUsage
 			if err := json.Unmarshal(s.captureBuf.Bytes(), &u); err == nil {
-				copied := u
-				s.usage = &copied
+				s.usage = &u
 			}
 		}
 		s.capturing, s.discardCapture = false, false
@@ -295,18 +284,15 @@ func (s *usageScannerT2) Usage() *imagesUsage {
 // ping/response.created/message_start, [DONE]).
 func ssePayloadCarriesMeaningfulContent(eventName string, payload []byte) bool {
 	trimmed := bytes.TrimSpace(payload)
-	if len(trimmed) == 0 || bytes.HasPrefix(trimmed, []byte("[DONE]")) {
-		return false
-	}
-	if ev := strings.ToLower(strings.TrimSpace(eventName)); ev == "ping" || ev == "error" {
+	if len(trimmed) == 0 || bytes.HasPrefix(trimmed, []byte("[DONE]")) || sseEventNameIsNonContent(eventName) {
 		return false
 	}
 	var p sseContentProbe
 	if err := json.Unmarshal(trimmed, &p); err != nil {
-		return !sseEventNameIsNonContent(eventName)
+		return true
 	}
 	typ := strings.ToLower(strings.TrimSpace(p.Type))
-	if typ == "ping" || typ == "error" || sseEventNameIsNonContent(eventName) {
+	if typ == "ping" || typ == "error" {
 		return false
 	}
 	if strings.HasPrefix(typ, "image_generation.") {
@@ -349,10 +335,7 @@ func ssePayloadCarriesMeaningfulContent(eventName string, payload []byte) bool {
 	if p.Response != nil && responseHasContent(p.Response) {
 		return true
 	}
-	if p.Object != nil || p.Usage != nil {
-		return false
-	}
-	return true
+	return p.Object == nil && p.Usage == nil
 }
 func sseEventNameIsNonContent(eventName string) bool {
 	switch strings.ToLower(strings.TrimSpace(eventName)) {
@@ -469,10 +452,7 @@ func rawJSONHasContent(raw json.RawMessage) bool {
 		return json.Unmarshal(t, &s) == nil && strings.TrimSpace(s) != ""
 	case '{':
 		var m sseMessageProbe
-		if json.Unmarshal(t, &m) == nil {
-			return messageHasContent(&m)
-		}
-		return false
+		return json.Unmarshal(t, &m) == nil && messageHasContent(&m)
 	case '[':
 		var items []json.RawMessage
 		if json.Unmarshal(t, &items) != nil {

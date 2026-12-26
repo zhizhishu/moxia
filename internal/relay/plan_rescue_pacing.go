@@ -41,7 +41,7 @@ type planRescuePacing struct {
 //
 // attempts 是本请求到目前为止的全部尝试记录（含跳过/熔断跳过）：只要某个成员已经被
 // 派发过或被健康检查拒过，它就不再是「没试过的成员」，不会因为「现在可用」被立刻重打。
-func planRescueNext(ctx context.Context, group dbmodel.Group, endpoint string, internalRequest *transformermodel.InternalLLMRequest, attempts []dbmodel.ChannelAttempt) planRescuePacing {
+func planRescueNext(ctx context.Context, group dbmodel.Group, endpoint string, internalRequest *transformermodel.InternalLLMRequest, attempts []dbmodel.ChannelAttempt, metrics ...*RelayMetrics) planRescuePacing {
 	if len(group.Items) == 0 {
 		return planRescuePacing{}
 	}
@@ -58,6 +58,13 @@ func planRescueNext(ctx context.Context, group dbmodel.Group, endpoint string, i
 		if err != nil || channel == nil || !channel.Enabled {
 			// 停用/取不到的成员既不能试也不能等。
 			continue
+		}
+		if len(metrics) > 0 && metrics[0] != nil {
+			eligible := metrics[0].withoutAuthRefusals(channel)
+			if eligible != channel && len(eligible.GetAllEnabledChannelKeys()) == 0 {
+				continue
+			}
+			channel = eligible
 		}
 		members = append(members, member{channel, item})
 	}

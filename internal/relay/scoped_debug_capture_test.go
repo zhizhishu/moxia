@@ -85,13 +85,13 @@ func TestScopedDebugCaptureRequiresPositiveExplicitID(t *testing.T) {
 
 	other := NewRelayMetrics(7, 1, "", "m", nil)
 	other.enableDebugCapture(inbound)
-	if other.debug != nil {
-		t.Fatal("another api key id must not attach a recorder")
+	if other.debug == nil || !other.debug.failuresOnly || other.debug.scoped {
+		t.Fatal("another api key id must not enable scoped or global debug")
 	}
 	zero := NewRelayMetrics(0, 1, "", "m", nil)
 	zero.enableDebugCapture(inbound)
-	if zero.debug != nil {
-		t.Fatal("zero api key id must not attach a recorder")
+	if zero.debug == nil || !zero.debug.failuresOnly || zero.debug.scoped {
+		t.Fatal("zero api key id must not enable scoped or global debug")
 	}
 
 	rawMetrics := newRawProtocolRelayMetrics(42, 1, "", "m", "responses", "/v1/responses")
@@ -101,8 +101,8 @@ func TestScopedDebugCaptureRequiresPositiveExplicitID(t *testing.T) {
 	}
 	rawOther := newRawProtocolRelayMetrics(0, 1, "", "m", "responses", "/v1/responses")
 	rawOther.enableDebugCapture(context.Background(), inbound)
-	if rawOther.debug != nil {
-		t.Fatal("raw protocol zero id must not attach a recorder")
+	if rawOther.debug == nil || !rawOther.debug.failuresOnly || rawOther.debug.scoped {
+		t.Fatal("raw protocol zero id must not enable scoped or global debug")
 	}
 	imgMetrics := newImagesRelayMetrics(42, 1, "", "img", "images_generations", "/v1/images/generations")
 	imgMetrics.enableDebugCapture(context.Background(), inbound)
@@ -117,8 +117,8 @@ func TestScopedDebugCaptureRequiresPositiveExplicitID(t *testing.T) {
 	}
 	afterDisable := NewRelayMetrics(42, 1, "", "m", nil)
 	afterDisable.enableDebugCapture(inbound)
-	if afterDisable.debug != nil {
-		t.Fatal("disabled scoped capture must not attach a recorder")
+	if afterDisable.debug == nil || !afterDisable.debug.failuresOnly || afterDisable.debug.scoped {
+		t.Fatal("disabled scoped capture must return to failure-only observation")
 	}
 }
 

@@ -34,7 +34,7 @@ func (h *relayHandlerPhases) runRescueRetry(finalErr error, lastErrStr string) b
 		// 档内专用（显式持有档）：档外一个候选都不许进，下一轮打谁只能看档内成员
 		// （见 plan_rescue_pacing.go）。它只报「谁可发/最早何时恢复」，节奏仍由调度器定。
 		if h.originRoute.PlanMembersOnly {
-			pacing := planRescueNext(h.c.Request.Context(), h.routeResult.Group, h.requestEndpoint, h.internalRequest, h.allAttempts)
+			pacing := planRescueNext(h.c.Request.Context(), h.routeResult.Group, h.requestEndpoint, h.internalRequest, h.allAttempts, h.metrics)
 			input.PlanMembersOnly = true
 			input.PlanRetryable = pacing.retry
 			input.PlanImmediate = pacing.immediate

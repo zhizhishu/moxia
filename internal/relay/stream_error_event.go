@@ -368,14 +368,13 @@ func flushCommittedRestoreTail(ra *relayAttempt) bool {
 // is NOT what cursor's responses parser expects — it sees an unknown shape and surfaces
 // "OpenAI Responses API failed: unknown error" to the user. Mirror new-api's types.NewAPIError
 // contract: ALWAYS emit the OpenAI shape {"error":{"message":..,"type":..,"code":..}} to
-// OpenAI-protocol inbound. Chat / Anthropic inbound keep their existing octopus-internal
-// / Anthropic error shapes; only the responses inbound changes here.
+// OpenAI-protocol inbound. Both Chat and Responses use this envelope.
 //
 // /v1/messages 也一样：Anthropic SDK 只认 {"type":"error","error":{"type",…,"message"}}，
 // 网关自己的 {code,error_code,message} 在它眼里就是 unknown error——把一次可重试的 503
 // 读成"看不懂的失败"。这是协议 bug 修复，与错误体档位无关。
 // OpenAI Chat 在统一档位下同样要发标准 OpenAI 信封（server_error + service_unavailable），
-// 旧档位保持原有网关信封一字不改。
+// 选择自定义规则也不改变协议形状。
 //
 // This is the pre-stream (no SSE prelude committed) branch counterpart of the post-stream
 // switch in relay.go (writeResponsesFailedSSE / writeChatErrorSSE / writeAnthropicErrorSSE):
@@ -389,22 +388,11 @@ func writeRelayErrorPreStream(c *gin.Context, inboundType inbound.InboundType, h
 	if c != nil && c.Writer != nil && !c.Writer.Written() {
 		c.Header("Content-Type", "application/json")
 	}
-	unified := unifiedPublicErrors()
 	switch inboundType {
-	case inbound.InboundTypeOpenAIResponse:
+	case inbound.InboundTypeOpenAIResponse, inbound.InboundTypeOpenAIChat:
 		resp.OpenAIError(c, httpStatus, errType, errCode, message)
 	case inbound.InboundTypeAnthropic:
 		writeAnthropicErrorJSON(c, httpStatus, anthropicErrorTypeFor(httpStatus, errType), message)
-	case inbound.InboundTypeOpenAIChat:
-		if unified {
-			resp.OpenAIError(c, httpStatus, errType, errCode, message)
-			return
-		}
-		if errCode == "" {
-			resp.Error(c, httpStatus, message)
-		} else {
-			resp.ErrorWithCode(c, httpStatus, errCode, message)
-		}
 	default:
 		if errCode == "" {
 			resp.Error(c, httpStatus, message)

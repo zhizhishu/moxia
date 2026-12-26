@@ -142,8 +142,8 @@ func geminiImagesAttempt(
 	defer respUp.Body.Close()
 	upstreamCT = respUp.Header.Get("Content-Type")
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
-		b, _ := readErrorBodyFromResponse(respUp)
-		debugCall.errorBody(b)
+		b, bodyErr := readErrorBodyFromResponse(respUp)
+		debugCall.errorBody(b, bodyErr)
 		return respUp.StatusCode, false, nil, upstreamCT, newUpstreamError(respUp.StatusCode, b)
 	}
 

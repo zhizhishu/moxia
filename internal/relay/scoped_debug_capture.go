@@ -65,7 +65,11 @@ func newDebugRecorderForAPIKey(apiKeyID int, start time.Time, inbound http.Heade
 	if scopedDebugCaptureActive(apiKeyID) {
 		return newScopedDebugRecorder(start, inbound)
 	}
-	return newDebugRecorder(start, inbound)
+	if d := newDebugRecorder(start, inbound); d != nil {
+		d.scopedSecrets = scopedInboundSecrets(inbound) // exact values for error-body masking only
+		return d
+	}
+	return &debugRecorder{start: start, failuresOnly: true, scopedSecrets: scopedInboundSecrets(inbound)}
 }
 
 func newScopedDebugRecorder(start time.Time, inbound http.Header) *debugRecorder {

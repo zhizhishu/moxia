@@ -51,9 +51,7 @@ func TestHandlerDisableCircuitBreakerBypassesShortCircuit(t *testing.T) {
 		if err := op.SettingSetString(dbmodel.SettingKeyRelayNoBreakerRetryBudgetSec, "0"); err != nil {
 			t.Fatalf("disable rescue budget: %v", err)
 		}
-		// 本用例锁的是「熔断短路」这条本地判定在 wire 上的可辨识性（moxia_channel_circuit_open），
-		// 所以显式选旧错误体档位；统一档位（默认）下它会被投影成 503 / service_unavailable，
-		// 由 TestUnifiedUpstreamFailuresProjectTo503 覆盖。
+		// Breaker behavior is attested by the hit count, not private response codes.
 		if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "redacted_upstream"); err != nil {
 			t.Fatalf("pin legacy body mode: %v", err)
 		}
@@ -125,8 +123,8 @@ func TestHandlerDisableCircuitBreakerBypassesShortCircuit(t *testing.T) {
 		if code != http.StatusServiceUnavailable {
 			t.Fatalf("default: expected request 3 short-circuited with 503, got %d body %s", code, body)
 		}
-		if !strings.Contains(body, "moxia_channel_circuit_open") {
-			t.Fatalf("default: expected circuit-open error code on request 3, got %s", body)
+		if !strings.Contains(body, publicFailureCode) || strings.Contains(body, "moxia_channel_circuit_open") {
+			t.Fatalf("expected a unified public failure on request 3, got %s", body)
 		}
 	})
 

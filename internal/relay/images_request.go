@@ -319,8 +319,8 @@ func imagesAttempt(
 	// stream=true：逐行解析 event/data/空行边界透传
 	if stream {
 		if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
-			b, _ := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
-			debugCall.errorBody(b)
+			b, bodyErr := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
+			debugCall.errorBody(b, bodyErr)
 			upErr := newUpstreamError(respUp.StatusCode, b)
 			log.Warnf("images upstream returned non-2xx: status=%d, code=%s, strategy=%s", upErr.StatusCode(), upErr.ErrorCode(), upErr.Strategy())
 			return respUp.StatusCode, false, nil, upstreamCT, upErr
@@ -341,8 +341,8 @@ func imagesAttempt(
 
 	// 非流式：2xx 透传，否则读取限长错误体用于错误信息与重试判定
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
-		debugCall.errorBody(b)
+		b, bodyErr := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
+		debugCall.errorBody(b, bodyErr)
 		upErr := newUpstreamError(respUp.StatusCode, b)
 		log.Warnf("images upstream returned non-2xx: status=%d, code=%s, strategy=%s", upErr.StatusCode(), upErr.ErrorCode(), upErr.Strategy())
 		return respUp.StatusCode, false, nil, upstreamCT, upErr

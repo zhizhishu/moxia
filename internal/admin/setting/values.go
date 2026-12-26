@@ -29,6 +29,9 @@ func List(ctx context.Context) ([]model.Setting, error) {
 		return nil, err
 	}
 	for i := range settings {
+		if settings[i].Key == model.SettingKeyUpstreamErrorBodyMode {
+			settings[i].Value = model.EffectiveUpstreamErrorMode(settings[i].Value)
+		}
 		if model.IsSecretSettingKey(settings[i].Key) && settings[i].Value != "" {
 			settings[i].Value = model.SettingSecretMaskValue
 		}
@@ -85,6 +88,9 @@ func Save(ctx context.Context, setting model.Setting, updateInterval func(string
 	}
 	if err := op.SettingSetString(setting.Key, setting.Value); err != nil {
 		return setting, err
+	}
+	if setting.Key == model.SettingKeyUpstreamErrorBodyMode {
+		setting.Value = model.EffectiveUpstreamErrorMode(setting.Value)
 	}
 	if setting.Key == model.SettingKeyRouteModeOverride {
 		setting.Value = model.NormalizeRouteModeOverride(setting.Value)

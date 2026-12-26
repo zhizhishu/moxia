@@ -18,7 +18,7 @@ func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.Int
 			return nil, nil
 		}
 		if i.hasFinished && !i.messageStopped {
-			events, err := i.finalizeMessageEvents(nil)
+			events, err := i.finalizeMessageEvents(nil, false)
 			if err != nil {
 				return nil, err
 			}
@@ -52,7 +52,7 @@ func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.Int
 				stopReason := "max_tokens"
 				i.stopReason = &stopReason
 			}
-			finalEvents, err := i.finalizeMessageEvents(nil)
+			finalEvents, err := i.finalizeMessageEvents(nil, false)
 			if err != nil {
 				return nil, err
 			}
@@ -453,20 +453,12 @@ func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.Int
 				}
 				i.stopReason = &stopReason
 			}
-			if stream.AnthropicStopSequencePresent || stream.AnthropicStopSequence != nil {
-				if stream.AnthropicStopSequence != nil {
-					stopSequence := *stream.AnthropicStopSequence
-					i.stopSequence = &stopSequence
-				} else {
-					i.stopSequence = nil
-				}
-			}
 		}
 	}
 
 	// Handle the real upstream message_stop. It is the only terminal that
 	// finalizes the client message; a missing stop_reason must still emit
-	// message_delta with explicit null stop fields and then message_stop.
+	// message_delta with an explicit null reason and then message_stop.
 	if stream.AnthropicMessageStop && !i.messageStopped {
 		if !i.hasFinished {
 			i.hasFinished = true
@@ -474,7 +466,7 @@ func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.Int
 				return nil, err
 			}
 		}
-		finalEvents, err := i.finalizeMessageEvents(stream.Usage)
+		finalEvents, err := i.finalizeMessageEvents(stream.Usage, true)
 		if err != nil {
 			return nil, err
 		}
@@ -484,7 +476,7 @@ func (i *MessagesInbound) TransformStream(ctx context.Context, stream *model.Int
 		// Handle a separate usage chunk after a chat-style finish_reason. A native
 		// Anthropic message_delta carries stop_reason + cumulative usage before the
 		// real message_stop; it must not synthesize a terminal on its own.
-		finalEvents, err := i.finalizeMessageEvents(stream.Usage)
+		finalEvents, err := i.finalizeMessageEvents(stream.Usage, false)
 		if err != nil {
 			return nil, err
 		}

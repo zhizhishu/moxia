@@ -22,7 +22,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
-func TestHandlerPassesThroughUpstreamStatusWithSanitizedError(t *testing.T) {
+func TestHandlerUnifiesLegacyUpstreamStatusWithSanitizedError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
 
@@ -32,8 +32,7 @@ func TestHandlerPassesThroughUpstreamStatusWithSanitizedError(t *testing.T) {
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorPublicCode, ""); err != nil {
 		t.Fatalf("clear public code: %v", err)
 	}
-	// 本用例锁的是旧档位下「保留上游状态码 + 脱敏正文」的行为；统一档位（默认）会把上游
-	// 401 投影成 503 / service_unavailable，那部分由 TestUnifiedUpstreamFailuresProjectTo503 覆盖。
+	// The old spelling must not expose provider credentials or status.
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "redacted_upstream"); err != nil {
 		t.Fatalf("pin legacy body mode: %v", err)
 	}
@@ -77,11 +76,11 @@ func TestHandlerPassesThroughUpstreamStatusWithSanitizedError(t *testing.T) {
 
 	Handler(inbound.InboundTypeOpenAIChat, c)
 
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected upstream status 401, got %d body %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected public status 503, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `"error_code":"moxia_upstream_auth_failed"`) {
+	if !strings.Contains(body, `"code":"service_unavailable"`) {
 		t.Fatalf("expected standard error code in body, got %s", body)
 	}
 	if strings.Contains(body, "sk-live-sensitive") || strings.Contains(body, "leaked by provider") {
@@ -102,7 +101,7 @@ func TestHandlerPassesThroughUpstreamStatusWithSanitizedError(t *testing.T) {
 		t.Fatalf("expected relay log standard error code, got %q", logs[0].ErrorCode)
 	}
 	if !strings.Contains(logs[0].ErrorStrategy, "preserve_status_sanitize_body_provider_code_observed") ||
-		!strings.Contains(logs[0].ErrorStrategy, "body_mode=redacted_upstream") {
+		!strings.Contains(logs[0].ErrorStrategy, "body_mode=unified") {
 		t.Fatalf("expected relay log strategy, got %q", logs[0].ErrorStrategy)
 	}
 	if strings.Contains(logs[0].Error, "sk-live-sensitive") || strings.Contains(logs[0].Error, "leaked by provider") {
@@ -235,11 +234,11 @@ func TestHandlerUsesCustomUpstreamErrorMessage(t *testing.T) {
 
 	Handler(inbound.InboundTypeOpenAIChat, c)
 
-	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("expected status passthrough disabled to return 502, got %d body %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected legacy custom message on 503, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `"error_code":"service_busy"`) ||
+	if !strings.Contains(body, `"code":"custom_upstream_error"`) ||
 		!strings.Contains(body, "Provider busy, retry later.") {
 		t.Fatalf("expected custom sanitized error body, got %s", body)
 	}
@@ -272,10 +271,9 @@ func TestRelayErrorResponseHidesRawStatusWhenPassthroughDisabled(t *testing.T) {
 		t.Fatalf("set public code: %v", err)
 	}
 
-	// Upstream 4xx always retain their status. Upstream 5xx still honor the
-	// admin passthrough toggle independently of the public body policy.
+	// Legacy status and public-code knobs cannot override the unified envelope.
 	status, code, message := relayErrorResponse(newUpstreamError(http.StatusInternalServerError, []byte(`{"error":{"code":"500","message":"cpu overloaded"}}`)))
-	if status != http.StatusBadGateway || code != "service_busy" {
+	if status != publicFailureStatus || code != publicFailureCode {
 		t.Fatalf("expected friendly public status/code, got status=%d code=%q message=%q", status, code, message)
 	}
 	if strings.Contains(message, "500") || strings.Contains(message, "cpu overloaded") {
@@ -283,11 +281,7 @@ func TestRelayErrorResponseHidesRawStatusWhenPassthroughDisabled(t *testing.T) {
 	}
 }
 
-// A 429 rate-limit must always reach the client as a 429 — even with status
-// passthrough disabled — so the caller (claude-code / codex) backs off and retries
-// exactly as it would against the upstream directly, instead of treating a masked 502
-// as a hard failure and giving up mid-session. The body/code stay redacted.
-func TestRelayErrorResponseAlwaysPassesThrough429(t *testing.T) {
+func TestRelayErrorResponseHidesSupplier429(t *testing.T) {
 	setupRelayErrorDB(t)
 
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorStatusPass, "false"); err != nil {
@@ -301,11 +295,8 @@ func TestRelayErrorResponseAlwaysPassesThrough429(t *testing.T) {
 	}
 
 	status, code, message := relayErrorResponse(newUpstreamError(http.StatusTooManyRequests, []byte(`{"error":{"code":"429","message":"cpu overloaded"}}`)))
-	if status != http.StatusTooManyRequests {
-		t.Fatalf("a 429 must pass through as 429 even with passthrough disabled, got status=%d", status)
-	}
-	if code != "service_busy" {
-		t.Fatalf("429 public code should still be the redacted admin code, got %q", code)
+	if status != publicFailureStatus || code != publicFailureCode {
+		t.Fatalf("supplier 429 was not unified: %d %q", status, code)
 	}
 	if strings.Contains(message, "cpu overloaded") {
 		t.Fatalf("429 upstream body detail must stay redacted, got %q", message)
@@ -330,7 +321,7 @@ func TestRelayErrorDetailsClassifiesLocalRouteSelection(t *testing.T) {
 	}
 
 	respStatus, respCode, message := relayErrorResponse(err)
-	if respStatus != http.StatusServiceUnavailable || respCode != "moxia_channel_circuit_open" {
+	if respStatus != http.StatusServiceUnavailable || respCode != publicFailureCode {
 		t.Fatalf("unexpected local route response: status=%d code=%q message=%q", respStatus, respCode, message)
 	}
 	// The user-facing message must NOT leak the channel name or circuit/cooldown state;
@@ -355,27 +346,15 @@ func TestRelayErrorDetailsClassifiesClientAbort(t *testing.T) {
 }
 
 func TestRelayErrorResponseClassifiesEmptyUpstreamStream(t *testing.T) {
-	// Every channel opened an SSE stream then ended it without content. The client
-	// must see a distinct, actionable code instead of the opaque generic all-failed,
-	// and the message must explain the likely cause (oversized/overloaded) so the
-	// caller shortens the request rather than blindly retrying the same payload.
+	// No concrete supplier HTTP response: custom rules cannot apply.
 	cases := []error{
 		errors.New("upstream stream ended without internal response"),
 		fmt.Errorf("channel maomao failed: %w", errors.New("upstream stream ended without internal response")),
 	}
 	for _, err := range cases {
 		status, code, message := relayErrorResponse(err)
-		if status != http.StatusBadGateway {
-			t.Fatalf("empty-stream status = %d, want 502 (err=%v)", status, err)
-		}
-		if code != "moxia_upstream_empty_response" {
-			t.Fatalf("empty-stream code = %q, want moxia_upstream_empty_response (err=%v)", code, err)
-		}
-		if code == "moxia_all_channels_failed" || strings.Contains(message, "service temporarily unavailable") {
-			t.Fatalf("empty-stream response must not fall back to the opaque generic (err=%v): code=%q msg=%q", err, code, message)
-		}
-		if !strings.Contains(message, "empty response") {
-			t.Fatalf("empty-stream message should explain the cause, got %q", message)
+		if status != publicFailureStatus || code != publicFailureCode || message != publicFailureMessage {
+			t.Fatalf("empty stream: %d %q %q", status, code, message)
 		}
 	}
 }
@@ -527,15 +506,15 @@ func TestRelayErrorResponseRedactsLocalRouteDetail(t *testing.T) {
 		}
 	}
 
-	// A configured custom message unifies upstream + local error surfaces to one line.
+	// Supplier rules must not expose local routing decisions.
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "custom_message"); err != nil {
 		t.Fatalf("set body mode: %v", err)
 	}
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorCustom, "服务繁忙，请稍后再试"); err != nil {
 		t.Fatalf("set custom message: %v", err)
 	}
-	if _, _, message = relayErrorResponse(leaky); message != "服务繁忙，请稍后再试" {
-		t.Fatalf("custom message must apply to local errors too, got %q", message)
+	if _, _, message = relayErrorResponse(leaky); message != publicFailureMessage {
+		t.Fatalf("supplier message applied to a local error: %q", message)
 	}
 }
 
@@ -604,8 +583,8 @@ func TestAuditErrorMessageDoesNotChangePublicResponse(t *testing.T) {
 		t.Fatalf("audit (admin) must carry the upstream reason, got %q", audit)
 	}
 	_, code, message := relayErrorResponse(err)
-	if code != "service_busy" {
-		t.Fatalf("expected public code service_busy, got %q", code)
+	if code != publicFailureCode {
+		t.Fatalf("expected unified public code, got %q", code)
 	}
 	if strings.Contains(message, "Claude Code clients") {
 		t.Fatalf("public message must hide the upstream reason, got %q", message)
@@ -683,12 +662,7 @@ func TestShouldReturnToOriginalGroupSpillsUnlessNone(t *testing.T) {
 	}
 }
 
-// An upstream client-error status is the provider's verdict on THIS request: bad input,
-// bad credentials, unknown model, unsupported media, rate limit. Rewriting it as a
-// gateway 502 tells the caller "the relay is broken", so clients either retry a request
-// that can never succeed or abandon a session over their own malformed call. Preserve
-// the status; the body/code redaction policy is a separate concern and stays in force.
-func TestRelayErrorResponsePreservesUpstreamClientErrorStatus(t *testing.T) {
+func TestRelayErrorResponseDistinguishesCallerAndSupplierFourXX(t *testing.T) {
 	setupRelayErrorDB(t)
 
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorStatusPass, "false"); err != nil {
@@ -713,11 +687,12 @@ func TestRelayErrorResponsePreservesUpstreamClientErrorStatus(t *testing.T) {
 		http.StatusTooManyRequests,
 	} {
 		status, code, message := relayErrorResponse(newUpstreamError(want, []byte(`{"error":{"message":"provider detail sk-live"}}`)))
-		if status != want {
-			t.Errorf("upstream %d must reach the client as %d, got %d", want, want, status)
+		wantStatus, wantCode := publicFailureStatus, publicFailureCode
+		if want == 400 || want == 422 {
+			wantStatus, wantCode = want, "invalid_request_error"
 		}
-		if code != "service_busy" {
-			t.Errorf("upstream %d should keep the configured public code, got %q", want, code)
+		if status != wantStatus || code != wantCode {
+			t.Errorf("upstream %d: got %d %q, want %d %q", want, status, code, wantStatus, wantCode)
 		}
 		if strings.Contains(message, "provider detail") || strings.Contains(message, "sk-live") {
 			t.Errorf("upstream %d leaked the upstream body: %q", want, message)
@@ -725,10 +700,7 @@ func TestRelayErrorResponsePreservesUpstreamClientErrorStatus(t *testing.T) {
 	}
 }
 
-// The admin passthrough toggle governs upstream SERVER errors only. A 5xx still reads as
-// a gateway failure by default (friendly 502) and passes through when the operator asks
-// for it; upstream 4xx never depend on this toggle.
-func TestRelayErrorResponseMasksOnlyUpstreamServerErrors(t *testing.T) {
+func TestRelayErrorResponseUnifiesSupplierFiveXXWithEitherLegacyToggle(t *testing.T) {
 	setupRelayErrorDB(t)
 
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "redacted_upstream"); err != nil {
@@ -742,8 +714,8 @@ func TestRelayErrorResponseMasksOnlyUpstreamServerErrors(t *testing.T) {
 		t.Fatalf("disable status passthrough: %v", err)
 	}
 	for _, want := range []int{http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
-		if status, _, _ := relayErrorResponse(newUpstreamError(want, []byte(`{"error":{"message":"boom"}}`))); status != http.StatusBadGateway {
-			t.Errorf("upstream %d should stay a friendly 502 with passthrough off, got %d", want, status)
+		if status, _, _ := relayErrorResponse(newUpstreamError(want, []byte(`{"error":{"message":"boom"}}`))); status != publicFailureStatus {
+			t.Errorf("upstream %d should stay a unified 503 with passthrough off, got %d", want, status)
 		}
 	}
 
@@ -751,8 +723,8 @@ func TestRelayErrorResponseMasksOnlyUpstreamServerErrors(t *testing.T) {
 		t.Fatalf("enable status passthrough: %v", err)
 	}
 	for _, want := range []int{http.StatusInternalServerError, http.StatusServiceUnavailable} {
-		if status, _, _ := relayErrorResponse(newUpstreamError(want, []byte(`{"error":{"message":"boom"}}`))); status != want {
-			t.Errorf("upstream %d should pass through with passthrough on, got %d", want, status)
+		if status, _, _ := relayErrorResponse(newUpstreamError(want, []byte(`{"error":{"message":"boom"}}`))); status != publicFailureStatus {
+			t.Errorf("upstream %d should stay unified with passthrough on, got %d", want, status)
 		}
 	}
 }
@@ -833,7 +805,7 @@ func requireUnifiedOpenAIWire(t *testing.T, status int, header http.Header, body
 	return id
 }
 
-// 未迁移的旧品牌值按 unified 处理，显式有效档位照旧保留。
+// Old rows use the effective wire mode without a database rewrite.
 func TestUpstreamErrorBodyModeRejectsLegacyBrandValue(t *testing.T) {
 	setupRelayErrorDB(t)
 
@@ -848,8 +820,8 @@ func TestUpstreamErrorBodyModeRejectsLegacyBrandValue(t *testing.T) {
 		if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, value); err != nil {
 			t.Fatalf("set body mode %q: %v", value, err)
 		}
-		if got := upstreamErrorBodyMode(); got != value {
-			t.Fatalf("current body mode %q must be preserved, got %q", value, got)
+		if got := upstreamErrorBodyMode(); got != dbmodel.EffectiveUpstreamErrorMode(value) {
+			t.Fatalf("incorrect effective mode for %q: %q", value, got)
 		}
 	}
 }

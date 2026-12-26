@@ -300,6 +300,14 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 		}
 	}
 	ra.copyHeaders(outboundRequest)
+	// Only a native body that actually passed the raw-forwarding gates uses
+	// the caller's own UA. Neither converted requests nor the body select it.
+	if nativeMessages.Active {
+		if ua := ra.c.Request.UserAgent(); ua != "" {
+			outboundRequest.Header.Set("User-Agent", ua)
+		}
+	}
+	ra.alignShapedClaudeUserAgent(outboundRequest, nativeMessages.Active)
 	if ra.channel != nil && ra.channel.Type == outbound.OutboundTypeAnthropic {
 		if err := authropicOutbound.ValidateFinalMessagesWireRequest(outboundRequest); err != nil {
 			return prepared, err

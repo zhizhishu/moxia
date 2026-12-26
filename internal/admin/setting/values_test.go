@@ -53,3 +53,58 @@ func TestSaveKeepsSecretsForBothMaskSpellings(t *testing.T) {
 		t.Fatalf("online save must reject legacy body mode, got %v", err)
 	}
 }
+
+func TestOldErrorSettingsRoundTrip(t *testing.T) {
+	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "settings.db"), false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := op.InitCache(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, tc := range []struct{ stored, effective string }{
+		{"unified", "unified"}, {"redacted_upstream", "unified"},
+		{"custom_message", "custom_message"}, {"moxia_standard", "unified"},
+	} {
+		key := model.SettingKeyUpstreamErrorBodyMode
+		out, err := Save(ctx, model.Setting{Key: key, Value: tc.stored}, nil)
+		if err != nil || out.Value != tc.effective {
+			t.Fatalf("save %s: %q, %v", tc.stored, out.Value, err)
+		}
+		if value, err := op.SettingGetString(key); err != nil || value != tc.stored {
+			t.Fatal("rollback value was lost")
+		}
+		values, err := List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, row := range values {
+			if row.Key == key {
+				found = row.Value == tc.effective
+			}
+		}
+		if !found {
+			t.Fatal("settings page cannot read back the effective mode")
+		}
+	}
+	for _, row := range []model.Setting{
+		{Key: model.SettingKeyUpstreamErrorStatusPass, Value: "true"},
+		{Key: model.SettingKeyUpstreamErrorCustom, Value: "Try later."},
+		{Key: model.SettingKeyUpstreamErrorPublicCode, Value: "service_busy"},
+		{Key: model.SettingKeyUpstreamErrorRules, Value: "[]"},
+	} {
+		out, err := Save(ctx, row, nil)
+		if err != nil || out.Value != row.Value {
+			t.Fatalf("setting %s failed round trip", row.Key)
+		}
+	}
+	key := model.SettingKeyUpstreamErrorRules
+	if _, err := Save(ctx, model.Setting{Key: key, Value: "null"}, nil); !IsInvalid(err) {
+		t.Fatal("invalid rule was accepted")
+	}
+	if stored, err := op.SettingGetString(key); err != nil || stored != "[]" {
+		t.Fatal("invalid update replaced the last valid rules")
+	}
+}
