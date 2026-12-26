@@ -13,7 +13,7 @@ import (
 )
 
 func TestU1ProxyNonStreamSettlesLatestCumulativeUsage(t *testing.T) {
-	const body = `{"data":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2},"meta":{"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}}`
+	const body = `{"data":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2},"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
@@ -41,7 +41,7 @@ func TestU1ImageTaskSettleTokenModeSettlesLatestCumulativeUsage(t *testing.T) {
 		ImageCount:      1,
 		BillingSnapshot: imageTaskSettleSnapshot(t, 10, 20),
 	}
-	body := `{"data":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2},"meta":{"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}}`
+	body := `{"data":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2},"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`
 	settlement := ImageTaskSettle(task, []byte(body))
 	if settlement.usage == nil || settlement.usage.InputTokenCount() != 10 || settlement.usage.OutputTokenCount() != 5 {
 		t.Fatalf("usage did not settle latest cumulative snapshot: %+v", settlement.usage)

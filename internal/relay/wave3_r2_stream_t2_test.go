@@ -340,7 +340,7 @@ func TestWave3R2RawNonStreamUsageScannerSettlesLatestCumulativeUsage(t *testing.
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"results":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2},"meta":{"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}}`)
+		_, _ = io.WriteString(w, `{"results":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2},"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`)
 	}))
 	t.Cleanup(upstream.Close)
 	channel := createRawProtocolGroup(t, ctx, upstream.URL, modelName, modelName, "raw-nonstream-cumulative-key")
