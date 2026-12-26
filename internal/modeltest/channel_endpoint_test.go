@@ -38,10 +38,6 @@ func TestChannelTestSelectedUpstreamEndpoint(t *testing.T) {
 						wantPath = "/v1/messages"
 					}
 					wantStream := wantType == outbound.OutboundTypeOpenAIResponse || cloak == "auto"
-					// never-mode Responses passthrough keeps the caller's explicit stream=false.
-					if cloak == "never" && selectUpstream && wantType == outbound.OutboundTypeOpenAIResponse {
-						wantStream = false
-					}
 					var calls atomic.Int32
 					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						calls.Add(1)
@@ -59,8 +55,15 @@ func TestChannelTestSelectedUpstreamEndpoint(t *testing.T) {
 						if body["model"] != direction.model {
 							t.Errorf("model changed: %v", body["model"])
 						}
-						if got := body["stream"] == true; got != wantStream {
-							t.Errorf("stream=%t want %t", got, wantStream)
+						expectStream := wantStream
+						// Call 1 is the saved-channel probe, which force-streams Responses.
+						// Call 2 is RunChannel through relay; never-mode Responses passthrough
+						// keeps the caller's explicit stream=false.
+						if calls.Load() == 2 && cloak == "never" && selectUpstream && wantType == outbound.OutboundTypeOpenAIResponse {
+							expectStream = false
+						}
+						if got := body["stream"] == true; got != expectStream {
+							t.Errorf("stream=%t want %t", got, expectStream)
 						}
 						if wantType == outbound.OutboundTypeAnthropic {
 							if lenValue(body["messages"]) == 0 || body["input"] != nil {
