@@ -101,6 +101,37 @@ func responsesOutputSlotMatches(a, b model.ResponsesOutputSlot) bool {
 	}
 }
 
+// rawJSONSemanticallyEqual reports whether two JSON documents decode to the
+// same canonical value (ignoring whitespace and object key order).
+func rawJSONSemanticallyEqual(a, b json.RawMessage) bool {
+	canonical := func(raw json.RawMessage) ([]byte, bool) {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
+			return nil, false
+		}
+		decoder := json.NewDecoder(bytes.NewReader(trimmed))
+		decoder.UseNumber()
+		var value any
+		if err := decoder.Decode(&value); err != nil {
+			return nil, false
+		}
+		out, err := json.Marshal(value)
+		if err != nil {
+			return nil, false
+		}
+		return out, true
+	}
+	ca, okA := canonical(a)
+	if !okA {
+		return false
+	}
+	cb, okB := canonical(b)
+	if !okB {
+		return false
+	}
+	return bytes.Equal(ca, cb)
+}
+
 func mergeResponsesOutputSlot(existing, snapshot model.ResponsesOutputSlot) model.ResponsesOutputSlot {
 	out := cloneResponsesOutputSlot(snapshot)
 	if out.Kind == "message" || out.Kind == "reasoning" {
@@ -125,9 +156,10 @@ func mergeResponsesOutputSlot(existing, snapshot model.ResponsesOutputSlot) mode
 	}
 	if (out.Kind == "compaction" || out.Kind == "web_search") &&
 		len(existing.Raw) > 0 && len(snapshot.Raw) > 0 &&
-		compactionItemIdentity(existing.Raw) == compactionItemIdentity(snapshot.Raw) {
+		rawJSONSemanticallyEqual(existing.Raw, snapshot.Raw) {
 		// Same opaque item already delivered in another field order: keep the
-		// original streamed bytes instead of rewriting them.
+		// original streamed bytes instead of rewriting them. A snapshot that
+		// changed any field under the same ID must keep its updated Raw.
 		out.Raw = append(json.RawMessage(nil), existing.Raw...)
 	}
 	return out

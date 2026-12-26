@@ -104,9 +104,16 @@ func (i *ResponseInbound) emitSnapshotMessageSlot(slot model.ResponsesOutputSlot
 }
 
 func snapshotOpenMessageMatches(i *ResponseInbound, slot model.ResponsesOutputSlot) bool {
+	openUpstreamID := strings.TrimSpace(i.messageOpenUpstreamID)
+	openItemID := strings.TrimSpace(i.messageItemID)
 	if id := slotItemID(slot); id != "" {
-		if id == strings.TrimSpace(i.messageOpenUpstreamID) || id == strings.TrimSpace(i.messageItemID) {
+		if (openUpstreamID != "" && id == openUpstreamID) || (openItemID != "" && id == openItemID) {
 			return true
+		}
+		if openUpstreamID != "" || openItemID != "" {
+			// Both sides carry a non-empty ID and they differ: never fall back
+			// to text matching across item identities.
+			return false
 		}
 	}
 	return slot.Text != "" && i.accumulatedText.String() == slot.Text
@@ -259,10 +266,16 @@ func (i *ResponseInbound) snapshotCompletedItemMatches(slot model.ResponsesOutpu
 			if item.Type != "message" {
 				continue
 			}
-			id := slotItemID(slot)
-			if id != "" && strings.TrimSpace(item.ID) == id {
-				state.usedCompleted[idx] = true
-				return true
+			slotID := slotItemID(slot)
+			itemID := strings.TrimSpace(item.ID)
+			if slotID != "" && itemID != "" {
+				if slotID == itemID {
+					state.usedCompleted[idx] = true
+					return true
+				}
+				// Different non-empty IDs are distinct items even when the text
+				// is identical; never match them by text fallback.
+				continue
 			}
 			if slot.Text != "" && responsesItemPlainText(item) == slot.Text {
 				state.usedCompleted[idx] = true

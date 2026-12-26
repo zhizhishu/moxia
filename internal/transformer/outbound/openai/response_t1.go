@@ -1,10 +1,63 @@
 package openai
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
+
+// streamedOutputOwnerPrefix marks internal metadata entries stored in
+// streamedTextByItemID so each output_index remembers which non-empty item IDs
+// contributed its streamed text. The NUL prefix cannot collide with a real
+// trimmed item ID.
+const streamedOutputOwnerPrefix = "\x00owner:"
+
+func streamedOutputOwnerKey(index int, id string) string {
+	return streamedOutputOwnerPrefix + strconv.Itoa(index) + "\x00" + id
+}
+
+func (o *ResponseOutbound) markStreamedOutputOwner(index int, id string) {
+	if id == "" {
+		return
+	}
+	o.streamedTextByItemID[streamedOutputOwnerKey(index, id)] = "\x00"
+}
+
+func (o *ResponseOutbound) outputIndexBelongsToDifferentID(index int, terminalID string) bool {
+	if terminalID == "" {
+		return false
+	}
+	prefix := streamedOutputOwnerPrefix + strconv.Itoa(index) + "\x00"
+	for key := range o.streamedTextByItemID {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		if owner := key[len(prefix):]; owner != "" && owner != terminalID {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *ResponseOutbound) singleStreamedItemText() (string, string, bool) {
+	key, text := "", ""
+	found := 0
+	for candidate, value := range o.streamedTextByItemID {
+		if strings.HasPrefix(candidate, streamedOutputOwnerPrefix) {
+			continue
+		}
+		key, text = candidate, value
+		found++
+		if found > 1 {
+			return "", "", false
+		}
+	}
+	if found != 1 {
+		return "", "", false
+	}
+	return key, text, true
+}
 
 func (o *ResponseOutbound) ensureStreamTextTracking() {
 	if o.streamedTextByOutputIndex == nil {
@@ -28,6 +81,9 @@ func (o *ResponseOutbound) recordStreamedText(event *ResponsesStreamEvent) {
 	if event.ItemID != nil {
 		if id := strings.TrimSpace(*event.ItemID); id != "" {
 			o.streamedTextByItemID[id] += event.Delta
+			if event.OutputIndexPresent {
+				o.markStreamedOutputOwner(event.OutputIndex, id)
+			}
 			recorded = true
 		}
 	}
@@ -40,26 +96,32 @@ func (o *ResponseOutbound) streamedTextForTerminalMessage(index int, item Respon
 	if o == nil {
 		return ""
 	}
-	if id := strings.TrimSpace(item.ID); id != "" {
-		if text, ok := o.streamedTextByItemID[id]; ok {
+	terminalID := strings.TrimSpace(item.ID)
+	if terminalID != "" {
+		if text, ok := o.streamedTextByItemID[terminalID]; ok {
 			return text
 		}
 	}
 	if text, ok := o.streamedTextByOutputIndex[index]; ok {
-		return text
-	}
-	if len(o.streamedTextByOutputIndex) == 1 {
-		for _, text := range o.streamedTextByOutputIndex {
-			if text != "" && strings.HasPrefix(fullText, text) {
-				return text
-			}
+		if !o.outputIndexBelongsToDifferentID(index, terminalID) {
+			return text
 		}
 	}
-	if len(o.streamedTextByItemID) == 1 {
-		for _, text := range o.streamedTextByItemID {
-			if text != "" && strings.HasPrefix(fullText, text) {
-				return text
+	if len(o.streamedTextByOutputIndex) == 1 {
+		for recordedIndex, text := range o.streamedTextByOutputIndex {
+			if text == "" || !strings.HasPrefix(fullText, text) {
+				continue
 			}
+			if o.outputIndexBelongsToDifferentID(recordedIndex, terminalID) {
+				continue
+			}
+			return text
+		}
+	}
+	if recordedID, text, ok := o.singleStreamedItemText(); ok {
+		if (terminalID == "" || recordedID == terminalID) &&
+			text != "" && strings.HasPrefix(fullText, text) {
+			return text
 		}
 	}
 	if o.streamedTextUnkeyed != "" && strings.HasPrefix(fullText, o.streamedTextUnkeyed) {
