@@ -286,18 +286,51 @@ func ensureStatsChannelSaveFence(handle *gorm.DB) {
 	create := handle.Callback().Create()
 	if orig := create.Get("gorm:create"); orig != nil {
 		_ = create.Replace("gorm:create", func(tx *gorm.DB) {
-			fenceStatsChannelWriteS2(tx)
-			orig(tx)
+			withStatsChannelWriteLockBodyS2(tx, orig)
 		})
 	}
 	update := handle.Callback().Update()
 	if orig := update.Get("gorm:update"); orig != nil {
 		_ = update.Replace("gorm:update", func(tx *gorm.DB) {
-			fenceStatsChannelWriteS2(tx)
-			orig(tx)
+			withStatsChannelWriteLockBodyS2(tx, orig)
 		})
 	}
 	statsChannelSaveFenceDB = handle
+}
+
+var statsChannelWriteLocks sync.Map // channel id -> *sync.Mutex
+
+// withStatsChannelWriteLockBodyS2 serializes the fence decision and the SQL
+// write for one channel, so a writer that already passed the fence cannot land
+// its SQL after a newer snapshot that was fenced and written in between.
+func withStatsChannelWriteLockBodyS2(tx *gorm.DB, orig func(*gorm.DB)) {
+	if id, ok := statsChannelWriteIDS2(tx); ok {
+		v, _ := statsChannelWriteLocks.LoadOrStore(id, &sync.Mutex{})
+		mu := v.(*sync.Mutex)
+		mu.Lock()
+		defer mu.Unlock()
+	}
+	fenceStatsChannelWriteS2(tx)
+	orig(tx)
+}
+
+func statsChannelWriteIDS2(tx *gorm.DB) (int, bool) {
+	if tx == nil || tx.Statement == nil || tx.Statement.Table != "stats_channels" {
+		return 0, false
+	}
+	switch dest := tx.Statement.Dest.(type) {
+	case *model.StatsChannel:
+		if dest == nil || dest.ChannelID <= 0 {
+			return 0, false
+		}
+		return dest.ChannelID, true
+	case model.StatsChannel:
+		if dest.ChannelID <= 0 {
+			return 0, false
+		}
+		return dest.ChannelID, true
+	}
+	return 0, false
 }
 
 func fenceStatsChannelWriteS2(tx *gorm.DB) {
