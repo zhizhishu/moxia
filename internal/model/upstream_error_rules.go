@@ -54,7 +54,7 @@ func ParseUpstreamErrorRules(raw string) ([]UpstreamErrorRule, error) {
 			return nil, invalid
 		}
 		for _, literal := range []string{r.Message, r.Keyword} {
-			if xredact.Secrets(xredact.URLSecrets(literal)) != literal {
+			if xredact.Secrets(xredact.URLSecrets(literal)) != strings.TrimSpace(literal) {
 				return nil, invalid
 			}
 		}

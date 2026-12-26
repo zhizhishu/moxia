@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -39,14 +38,12 @@ func (ra *relayAttempt) alignShapedClaudeUserAgent(req *http.Request, nativeActi
 	if !claudeOutboundUAVersion.MatchString(ua) {
 		return
 	}
+	// Prefer a cc_version the client itself sent. A cc_version synthesized later
+	// into the outbound body must not override an explicit inbound claude-cli UA.
 	version := ""
-	if req.GetBody != nil {
-		if body, err := req.GetBody(); err == nil && body != nil {
-			buf, _ := io.ReadAll(body)
-			_ = body.Close()
-			if m := claudeBodyCCVersion.FindSubmatch(buf); m != nil {
-				version = string(m[1])
-			}
+	if ra.internalRequest != nil {
+		if m := claudeBodyCCVersion.FindSubmatch(ra.internalRequest.RawRequest); m != nil {
+			version = string(m[1])
 		}
 	}
 	if version == "" && ra.c != nil && ra.c.Request != nil {
