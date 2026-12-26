@@ -8,7 +8,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"gorm.io/gorm"
 )
 
 func TestWave3S2ChannelCreateSameIDDropsOldStatsEpoch(t *testing.T) {
@@ -101,24 +100,15 @@ func TestWave3S2ChannelUpdateResetFencesStaleDirtyWriteback(t *testing.T) {
 	var once sync.Once
 	var releaseOnce sync.Once
 	openRelease := func() { releaseOnce.Do(func() { close(release) }) }
-	cbName := nextCallbackName("test:s2_stats_save_gate")
-	err = db.GetDB().Callback().Update().
-		Before("gorm:update").
-		Register(cbName, func(tx *gorm.DB) {
-			if tx.Statement == nil || tx.Statement.Table != "stats_channels" {
-				return
-			}
-			once.Do(func() {
-				close(parked)
-				<-release
-			})
+	statsChannelBeforeWriteHook = func(int) {
+		once.Do(func() {
+			close(parked)
+			<-release
 		})
-	if err != nil {
-		t.Fatalf("register stats save gate: %v", err)
 	}
 	t.Cleanup(func() {
 		openRelease()
-		_ = db.GetDB().Callback().Update().Remove(cbName)
+		statsChannelBeforeWriteHook = nil
 	})
 
 	saveDone := make(chan error, 1)

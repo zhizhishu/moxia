@@ -140,7 +140,7 @@ func terminalTextSuffix(fullText, streamedText string) string {
 	if strings.HasPrefix(fullText, streamedText) {
 		return fullText[len(streamedText):]
 	}
-	return fullText
+	return ""
 }
 
 func responsesOutputItemText(item ResponsesItem) string {

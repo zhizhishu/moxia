@@ -367,10 +367,10 @@ func rawProtocolAttemptWithGate(
 		return respUp.StatusCode, w, u, upstreamCT, "", err
 	}
 	if isResponsesCompactRawProtocol(options) {
-		u, w, responseID, err := proxyNonStreamWithResponseIDT2(c, respUp)
+		u, w, responseID, err := proxyNonStreamWithResponseID(c, respUp)
 		return respUp.StatusCode, w, u, upstreamCT, responseID, err
 	}
-	u, w, err := proxyNonStreamT2(c, respUp)
+	u, w, err := proxyNonStream(c, respUp)
 	return respUp.StatusCode, w, u, upstreamCT, "", err
 }
 
@@ -454,7 +454,7 @@ func mergeRequestQuery(parsedURL *url.URL, requestQuery url.Values) {
 
 func proxyOpaqueResponse(c *gin.Context, respUp *http.Response) (*imagesUsage, bool, error) {
 	if identityJSONContentType(respUp.Header.Get("Content-Type")) && respUp.Header.Get("Content-Type") != "" {
-		return proxyNonStreamT2(c, respUp)
+		return proxyNonStream(c, respUp)
 	}
 	ct := respUp.Header.Get("Content-Type")
 	if ct == "" {

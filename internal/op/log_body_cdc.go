@@ -1,3 +1,5 @@
+// Content-defined chunking of relay log bodies, adapted from the CDC approach
+// used by axonhub (https://github.com/looplj/axonhub), licensed under Apache-2.0.
 package op
 
 import (

@@ -74,6 +74,7 @@ func TestWave3S2ChannelUpdateDoesNotClearNewGenerationProtection(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		openRelease()
+		channelBackgroundJobs.Wait()
 		_ = db.GetDB().Callback().Query().Remove(cbName)
 		balancer.ResetChannel(ch.ID)
 	})

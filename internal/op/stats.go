@@ -135,12 +135,12 @@ func persistStatsSnapshots(
 		if id <= 0 {
 			continue
 		}
-		ch, ok := statsChannelCache.Get(id)
+		ch, epoch, rev, ok := statsChannelSnapshot(id)
 		if !ok {
 			continue
 		}
-		if result := dbConn.Save(&ch); result.Error != nil {
-			return result.Error
+		if err := saveStatsChannelSnapshot(dbConn, ch, epoch, rev); err != nil {
+			return err
 		}
 	}
 

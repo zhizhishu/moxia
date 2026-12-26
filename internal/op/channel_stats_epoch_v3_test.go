@@ -1,7 +1,6 @@
 package op
 
 import (
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -9,7 +8,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"gorm.io/gorm"
 )
 
 // Task 1: dropped stale stats writes must use SQL that is valid on PostgreSQL
@@ -34,48 +32,28 @@ func TestWave3V3StatsChannelDropSQLIsPostgresSafe(t *testing.T) {
 		t.Fatalf("persist seed stats: %v", err)
 	}
 
-	var (
-		mu          sync.Mutex
-		capturedSQL string
-	)
-	cbName := nextCallbackName("test:v3_stats_drop_sql_capture")
-	err := db.GetDB().Callback().Update().After("gorm:update").Register(cbName, func(tx *gorm.DB) {
-		if tx.Statement == nil || tx.Statement.Table != "stats_channels" {
-			return
-		}
-		mu.Lock()
-		capturedSQL = tx.Statement.SQL.String()
-		mu.Unlock()
-	})
-	if err != nil {
-		t.Fatalf("register SQL capture callback: %v", err)
-	}
-	t.Cleanup(func() { _ = db.GetDB().Callback().Update().Remove(cbName) })
 
-	// Reset advances the epoch and clears cache/snapshots, so a write carrying
-	// the old value must be dropped by the fence.
-	resetChannelStatsStateS2(ch.ID)
-	stale := model.StatsChannel{
-		ChannelID:    ch.ID,
-		StatsMetrics: model.StatsMetrics{RequestSuccess: 9, InputToken: 88},
+	// A save that read its snapshot before the reset carries the old epoch, so
+	// the explicit fence at the save site must drop it silently.
+	stale, epoch, rev, ok := statsChannelSnapshot(ch.ID)
+	if !ok {
+		t.Fatal("seed stats missing from cache")
 	}
-	if err := db.GetDB().Save(&stale).Error; err != nil {
+	resetChannelStatsStateS2(ch.ID)
+	if err := db.GetDB().WithContext(ctx).Where("channel_id = ?", ch.ID).Delete(&model.StatsChannel{}).Error; err != nil {
+		t.Fatalf("delete persisted seed row: %v", err)
+	}
+	if err := saveStatsChannelSnapshot(db.GetDB().WithContext(ctx), stale, epoch, rev); err != nil {
 		t.Fatalf("stale save must be a silent no-op, got %v", err)
 	}
 
-	mu.Lock()
-	gotSQL := capturedSQL
-	mu.Unlock()
-	if !strings.Contains(gotSQL, "SELECT 1 WHERE 1 = 0") {
-		t.Fatalf("dropped stats write SQL = %q, want PostgreSQL-safe SELECT 1 WHERE 1 = 0", gotSQL)
+	var rows int64
+	if err := db.GetDB().WithContext(ctx).Model(&model.StatsChannel{}).
+		Where("channel_id = ?", ch.ID).Count(&rows).Error; err != nil {
+		t.Fatalf("count stats rows: %v", err)
 	}
-	if strings.Contains(gotSQL, "WHERE 0") {
-		t.Fatalf("dropped stats write SQL still contains PostgreSQL-invalid WHERE 0: %q", gotSQL)
-	}
-
-	var one int
-	if err := db.GetDB().Raw("SELECT 1 WHERE 1 = 0").Scan(&one).Error; err != nil {
-		t.Fatalf("PostgreSQL-safe no-op SQL must also execute on SQLite: %v", err)
+	if rows != 0 {
+		t.Fatalf("stale snapshot from before reset was persisted (%d row(s))", rows)
 	}
 }
 
@@ -110,33 +88,19 @@ func TestWave3V3StatsChannelOutOfOrderSnapshotDoesNotOverwriteNewer(t *testing.T
 	parkedOnce := false
 	var releaseOnce sync.Once
 	openRelease := func() { releaseOnce.Do(func() { close(release) }) }
-	cbName := nextCallbackName("test:v3_stats_out_of_order_gate")
-	err := db.GetDB().Callback().Update().
-		Before("gorm:update").
-		Register(cbName, func(tx *gorm.DB) {
-			if tx.Statement == nil || tx.Statement.Table != "stats_channels" {
-				return
-			}
-			shouldPark := false
-			gateMu.Lock()
-			if !parkedOnce {
-				if dest, ok := tx.Statement.Dest.(*model.StatsChannel); ok && dest != nil && dest.RequestSuccess == 9 {
-					parkedOnce = true
-					shouldPark = true
-				}
-			}
-			gateMu.Unlock()
-			if shouldPark {
-				close(parked)
-				<-release
-			}
-		})
-	if err != nil {
-		t.Fatalf("register stats save gate: %v", err)
+	statsChannelBeforeWriteHook = func(int) {
+		gateMu.Lock()
+		first := !parkedOnce
+		parkedOnce = true
+		gateMu.Unlock()
+		if first {
+			close(parked)
+			<-release
+		}
 	}
 	t.Cleanup(func() {
 		openRelease()
-		_ = db.GetDB().Callback().Update().Remove(cbName)
+		statsChannelBeforeWriteHook = nil
 	})
 
 	olderDone := make(chan error, 1)
