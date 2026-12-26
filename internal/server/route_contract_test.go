@@ -523,6 +523,7 @@ func TestRouteContractAllRegistrationSourcesAndAuthAttachment(t *testing.T) {
 	routeContractStatements(t, registerAll.Body.List, `if err := Validate(); err != nil {
  return err
  }
+ engine.Use(middleware.RawHeaderNames())
  for _, router := range registeredRouters {
  group := engine.Group(router.Path, router.Middlewares...)
  for _, route := range router.Routes {

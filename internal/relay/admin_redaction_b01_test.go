@@ -140,19 +140,21 @@ func TestAdminAuditMasksTransportErrorURLSecrets(t *testing.T) {
 	}
 }
 
-// TestDebugCaptureMasksUpstreamErrorBody 钉调试详情：上游响应体、传输错误、上游 URL
-// 三处都按同一份渠道凭据遮蔽。
+// TestDebugCaptureMasksUpstreamErrorBody keeps the administrator debug error body
+// verbatim, and checks the downstream client projection does not expose the channel key.
 func TestDebugCaptureMasksUpstreamErrorBody(t *testing.T) {
 	secrets := attemptSecretValues(&dbmodel.Channel{
 		BaseUrls: []dbmodel.BaseUrl{{URL: "https://upstream-fake.example.internal/v1"}},
 	}, b01ChannelKey)
+	raw := `{"error":{"message":"bad key ` + b01ChannelKey + `"}}`
 	call := &debugCall{d: &debugRecorder{start: time.Now()}, secrets: secrets}
-	call.errorBody([]byte(`{"error":{"message":"bad key ` + b01ChannelKey + `"}}`))
-	if strings.Contains(call.rec.ErrorBody, b01ChannelKey) {
-		t.Fatalf("debug ErrorBody leaked channel key: %q", call.rec.ErrorBody)
+	call.errorBody([]byte(raw))
+	if call.rec.ErrorBody != raw {
+		t.Fatalf("admin debug ErrorBody = %q, want raw upstream body %q", call.rec.ErrorBody, raw)
 	}
-	if strings.Contains(call.rec.ErrorBody, "upstream-fake.example.internal") {
-		t.Fatalf("debug ErrorBody leaked channel host: %q", call.rec.ErrorBody)
+	_, _, _, msg := relayErrorResponseFor(newUpstreamError(http.StatusUnauthorized, []byte(raw)), clientErrorScope{})
+	if strings.Contains(msg, b01ChannelKey) {
+		t.Fatalf("downstream error leaked channel key: %q", msg)
 	}
 }
 

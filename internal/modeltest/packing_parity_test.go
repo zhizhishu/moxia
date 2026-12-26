@@ -430,6 +430,10 @@ func checkClaudeCLIShapeParity(t *testing.T, name string, official, direct []byt
 	for _, member := range packingParityClaudeShapeMembers {
 		officialRaw, officialOK := officialMembers[member]
 		directRaw, directOK := directMembers[member]
+		// Phase 2 no longer synthesizes safeguards; both sides missing is the shared result.
+		if member == "safeguards" && !officialOK && !directOK {
+			continue
+		}
 		switch {
 		case !officialOK && !directOK:
 			t.Errorf("%s：%s 两侧都没有——非 CLI 调用方走 cloaked Anthropic 渠道时这四项应由共用整形补齐，两侧都缺说明探针绕开了共用准备", name, member)

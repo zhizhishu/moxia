@@ -29,6 +29,10 @@ func TestProbeWireReasoningUsage(t *testing.T) {
 			} {
 				t.Run(decoder.name+"/"+field+"/"+tc.name, func(t *testing.T) {
 					body := fmt.Sprintf(`{"usage":{"%s":%s}}`, field, tc.details)
+					if decoder.name == "responses" {
+						// Responses decoding rejects a body with neither status nor output.
+						body = fmt.Sprintf(`{"status":"completed","output":[],"usage":{"%s":%s}}`, field, tc.details)
+					}
 					resp, err := decoder.decode(context.Background(), &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))})
 					if err != nil {
 						t.Fatal(err)

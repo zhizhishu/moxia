@@ -63,8 +63,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: relay
+          - name: relay-a
             pkgs: ./internal/relay
+            run: '^Test[A-Ga-g]'
+            timeout: 40m
+          - name: relay-b
+            pkgs: ./internal/relay
+            run: '^Test[H-Ph-p]'
+            timeout: 40m
+          - name: relay-c
+            pkgs: ./internal/relay
+            run: '^Test[Q-Zq-z]'
             timeout: 40m
           - name: op
             pkgs: ./internal/op
@@ -101,4 +110,9 @@ jobs:
             pkgs="$(go list ./... | grep -v -E '^github.com/zhizhishu/moxia/internal/(relay|op|server/handlers|relay/balancer|transformer/outbound/openai|archguard|relay/errorjudge|transformer/inbound/anthropic)$' | tr '\n' ' ')"
           fi
           echo "packages: $pkgs"
-          go test -race -count=1 -timeout ${{ matrix.timeout }} $pkgs
+          if [ -n "${{ matrix.run }}" ]; then
+            echo "run: ${{ matrix.run }}"
+            go test -race -count=1 -timeout ${{ matrix.timeout }} -run '${{ matrix.run }}' $pkgs
+          else
+            go test -race -count=1 -timeout ${{ matrix.timeout }} $pkgs
+          fi

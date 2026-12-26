@@ -83,7 +83,7 @@ func TestPublishedOpWritesAndSynchronousAuditRecorder(t *testing.T) {
 		t.Fatal(err)
 	}
 	channel := &model.Channel{Name: "snapshot test", Enabled: true, Type: model.ChannelTypeOpenAIChat,
-		Model: "test-model", Cloak: model.ChannelCloak{ProfileID: profile.ID}, Keys: []model.ChannelKey{{Enabled: true, ChannelKey: "test-key"}}}
+		Model: "test-model", BaseUrls: []model.BaseUrl{{URL: "https://test.invalid"}}, Cloak: model.ChannelCloak{ProfileID: profile.ID}, Keys: []model.ChannelKey{{Enabled: true, ChannelKey: "test-key"}}}
 	if err := op.ChannelCreate(channel, ctx); err != nil {
 		t.Fatal(err)
 	}

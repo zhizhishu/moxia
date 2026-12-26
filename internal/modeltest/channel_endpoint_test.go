@@ -38,6 +38,10 @@ func TestChannelTestSelectedUpstreamEndpoint(t *testing.T) {
 						wantPath = "/v1/messages"
 					}
 					wantStream := wantType == outbound.OutboundTypeOpenAIResponse || cloak == "auto"
+					// never-mode Responses passthrough keeps the caller's explicit stream=false.
+					if cloak == "never" && selectUpstream && wantType == outbound.OutboundTypeOpenAIResponse {
+						wantStream = false
+					}
 					var calls atomic.Int32
 					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						calls.Add(1)

@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
@@ -55,13 +54,15 @@ func TestMX10UpstreamObservationHasAttemptIdentity(t *testing.T) {
 			t.Errorf("incorrect projection for %s", h.Name)
 		}
 	}
-	raw, err := json.Marshal(call)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, s := range []string{key, custom, cookie, wire} {
-		if strings.Contains(string(raw), s) {
-			t.Fatal("persisted upstream call contains fixture credential")
+		if !strings.Contains(call.ErrorBody, s) {
+			t.Fatalf("admin error body lost fixture credential %q: %q", s, call.ErrorBody)
+		}
+	}
+	_, _, _, msg := relayErrorResponseFor(newUpstreamError(http.StatusUnauthorized, []byte(call.ErrorBody)), clientErrorScope{})
+	for _, s := range []string{key, custom, cookie, wire} {
+		if strings.Contains(msg, s) {
+			t.Fatalf("downstream error leaked fixture credential %q: %q", s, msg)
 		}
 	}
 	if !reflect.DeepEqual(reqBefore, req.Header) || !reflect.DeepEqual(resBefore, res.Header) {
