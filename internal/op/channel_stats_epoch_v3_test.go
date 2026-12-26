@@ -32,7 +32,6 @@ func TestWave3V3StatsChannelDropSQLIsPostgresSafe(t *testing.T) {
 		t.Fatalf("persist seed stats: %v", err)
 	}
 
-
 	// A save that read its snapshot before the reset carries the old epoch, so
 	// the explicit fence at the save site must drop it silently.
 	stale, epoch, rev, ok := statsChannelSnapshot(ch.ID)
