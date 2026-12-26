@@ -179,7 +179,14 @@ func archiveAttemptProvesDispatch(a dbmodel.ChannelAttempt) bool {
 	msg := a.Msg
 	if strings.HasPrefix(msg, "Upstream request failed (status ") ||
 		strings.HasPrefix(msg, "failed to send ") ||
-		strings.HasPrefix(msg, "upstream returned status ") {
+		strings.HasPrefix(msg, "upstream returned status ") ||
+		// sendRequest's response-header budget only fires after dispatchUpstream
+		// started the real Do; the attempt really crossed the wire.
+		strings.HasPrefix(msg, "upstream did not send response headers") ||
+		strings.HasPrefix(msg, "upstream returned no response body") ||
+		// Post-header stream deadlines also require a real upstream response.
+		strings.HasPrefix(msg, "upstream stream timed out waiting for SSE event") ||
+		strings.HasPrefix(msg, "first token timeout (") {
 		return true
 	}
 	// attemptAuditMessage notes written once an upstream response was received.

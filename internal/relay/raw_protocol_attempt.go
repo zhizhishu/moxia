@@ -200,9 +200,16 @@ func rawProtocolAttemptWithGate(
 	}
 	// 真实出站请求体快照（开关关闭时不读 body，零影响）。JSON 按发出去的字节原样记；
 	// multipart（音频转写等）只记摘要，二进制不落库。
+	//
+	// 先拍进本次尝试私有的临时 sink，只有真正越过 beginStandaloneSend 发送门禁后才
+	// 提交到共享 metrics。这样后续尝试在本地门禁（如救援方案撤销）被拒时，不会覆盖
+	// 先前已发出尝试已经捕获的归档请求体/暂存附件快照。
+	bodyLog := metrics.bodyLog()
+	attemptBodyLog := newRawAttemptBodyLog(bodyLog)
 	if isMultipart {
-		captureOutboundMultipartBody(metrics.bodyLog(), bc, boundary, outBoundary, actualModel)
-	} else if err := captureOutboundJSONBody(req, metrics.bodyLog()); err != nil {
+		captureOutboundMultipartBody(attemptBodyLog, bc, boundary, outBoundary, actualModel)
+	} else if err := captureOutboundJSONBody(req, attemptBodyLog); err != nil {
+		discardRawAttemptBodyLog(attemptBodyLog)
 		return 0, false, nil, "", "", err
 	}
 	if rawCompact {
@@ -254,6 +261,7 @@ func rawProtocolAttemptWithGate(
 	}
 	httpClient, err := helper.ChannelHttpClientContext(req.Context(), channel)
 	if err != nil {
+		discardRawAttemptBodyLog(attemptBodyLog)
 		return 0, false, nil, "", "", err
 	}
 
@@ -266,8 +274,10 @@ func rawProtocolAttemptWithGate(
 	// guards in the caller).
 	finish, err := beginStandaloneSend(req, channel.ID, options.dispatchModel(actualModel, isMultipart, jsonPayload), gateTicket)
 	if err != nil {
+		discardRawAttemptBodyLog(attemptBodyLog)
 		return 0, false, nil, "", "", err
 	}
+	commitRawAttemptBodyLog(bodyLog, attemptBodyLog)
 	defer finish()
 	var stopFirstByteKeepalive func()
 	// Scope the keepalive to responses-family SSE streaming ONLY:
@@ -385,6 +395,48 @@ func writeRawIdentityFailure(c *gin.Context, m *rawProtocolRelayMetrics) {
 	if isResponsesInboundPath(c.Request.URL.Path) {
 		writeResponsesFailedSSE(c, m.RequestModel, code, message)
 	}
+}
+
+func newRawAttemptBodyLog(sink *upstreamBodyLog) *upstreamBodyLog {
+	if sink == nil {
+		return nil
+	}
+	return &upstreamBodyLog{archive: sink.archive}
+}
+
+func discardRawAttemptBodyLog(staged *upstreamBodyLog) {
+	if staged == nil {
+		return
+	}
+	if len(staged.upstreamImageHashes) > 0 {
+		releaseArchiveTokens(staged.upstreamImageHashes)
+		staged.upstreamImageHashes = nil
+	}
+	staged.upstreamRequestBody = ""
+}
+
+func commitRawAttemptBodyLog(sink, staged *upstreamBodyLog) {
+	if sink == nil || staged == nil {
+		return
+	}
+	if staged.upstreamRequestBody == "" && len(staged.upstreamImageHashes) == 0 {
+		discardRawAttemptBodyLog(staged)
+		return
+	}
+	if sink.archive.logID == 0 {
+		releaseArchiveTokens(sink.upstreamImageHashes)
+	}
+	sink.upstreamRequestBody = staged.upstreamRequestBody
+	sink.upstreamImageHashes = staged.upstreamImageHashes
+	if !sink.archive.snapshotted && staged.archive.snapshotted {
+		sink.archive.snapshotted = true
+		sink.archive.policy = staged.archive.policy
+	}
+	if sink.archive.lifecycle == nil && staged.archive.lifecycle != nil {
+		sink.archive.lifecycle = staged.archive.lifecycle
+	}
+	staged.upstreamRequestBody = ""
+	staged.upstreamImageHashes = nil
 }
 
 func mergeRequestQuery(parsedURL *url.URL, requestQuery url.Values) {

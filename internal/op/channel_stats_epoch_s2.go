@@ -11,8 +11,14 @@ import (
 )
 
 type statsChannelSnapshotEpoch struct {
-	value model.StatsChannel
-	epoch uint64
+	value    model.StatsChannel
+	epoch    uint64
+	revision uint64
+}
+
+type statsChannelCommittedWrite struct {
+	epoch    uint64
+	revision uint64
 }
 
 const statsChannelSnapshotHistoryMax = 64
@@ -27,6 +33,11 @@ type epochStatsChannelCache struct {
 	epochs    map[int]uint64
 	tags      map[int]uint64
 	snapshots map[int][]statsChannelSnapshotEpoch
+	// revisions advances on every in-epoch cache mutation; snapshots remember
+	// the revision they were read at so an out-of-order writer cannot overwrite
+	// a newer snapshot that already committed in the same epoch.
+	revisions map[int]uint64
+	committed map[int]statsChannelCommittedWrite
 }
 
 var statsChannelEpochCache *epochStatsChannelCache
@@ -37,6 +48,8 @@ func init() {
 		epochs:    make(map[int]uint64),
 		tags:      make(map[int]uint64),
 		snapshots: make(map[int][]statsChannelSnapshotEpoch),
+		revisions: make(map[int]uint64),
+		committed: make(map[int]statsChannelCommittedWrite),
 	}
 	statsChannelCache = wrapped
 	statsChannelEpochCache = wrapped
@@ -57,6 +70,8 @@ func (c *epochStatsChannelCache) bumpLocked(id int) {
 	c.base.Del(id)
 	delete(c.tags, id)
 	delete(c.snapshots, id)
+	delete(c.revisions, id)
+	delete(c.committed, id)
 }
 
 // rememberSnapshotLocked records the epoch of a value read by Get. A later
@@ -67,13 +82,18 @@ func (c *epochStatsChannelCache) rememberSnapshotLocked(id int, value model.Stat
 	if epoch == 0 {
 		return
 	}
+	revision := c.revisions[id]
 	list := c.snapshots[id]
-	for _, snap := range list {
-		if snap.epoch == epoch && snap.value == value {
+	for i := range list {
+		if list[i].epoch == epoch && list[i].value == value {
+			if revision > list[i].revision {
+				list[i].revision = revision
+				c.snapshots[id] = list
+			}
 			return
 		}
 	}
-	list = append(list, statsChannelSnapshotEpoch{value: value, epoch: epoch})
+	list = append(list, statsChannelSnapshotEpoch{value: value, epoch: epoch, revision: revision})
 	if len(list) > statsChannelSnapshotHistoryMax {
 		list = append([]statsChannelSnapshotEpoch(nil), list[len(list)-statsChannelSnapshotHistoryMax:]...)
 	}
@@ -81,12 +101,23 @@ func (c *epochStatsChannelCache) rememberSnapshotLocked(id int, value model.Stat
 }
 
 func (c *epochStatsChannelCache) snapshotInEpochLocked(id int, value model.StatsChannel, epoch uint64) bool {
+	_, ok := c.snapshotRevisionInEpochLocked(id, value, epoch)
+	return ok
+}
+
+func (c *epochStatsChannelCache) snapshotRevisionInEpochLocked(id int, value model.StatsChannel, epoch uint64) (uint64, bool) {
+	var best uint64
+	found := false
 	for _, snap := range c.snapshots[id] {
-		if snap.epoch == epoch && snap.value == value {
-			return true
+		if snap.epoch != epoch || snap.value != value {
+			continue
+		}
+		if !found || snap.revision > best {
+			best = snap.revision
+			found = true
 		}
 	}
-	return false
+	return best, found
 }
 
 func (c *epochStatsChannelCache) Set(k int, v model.StatsChannel) {
@@ -95,6 +126,7 @@ func (c *epochStatsChannelCache) Set(k int, v model.StatsChannel) {
 	defer c.mu.Unlock()
 	c.base.Set(k, v)
 	c.tags[k] = c.epochs[k]
+	c.revisions[k]++
 }
 
 func (c *epochStatsChannelCache) Get(k int) (model.StatsChannel, bool) {
@@ -124,11 +156,23 @@ func (c *epochStatsChannelCache) ReplaceAll(items map[int]model.StatsChannel) {
 	ensureStatsChannelSaveFence(db.GetDB())
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	oldIDs := make([]int, 0, len(c.tags))
+	for id := range c.tags {
+		oldIDs = append(oldIDs, id)
+	}
 	c.base.ReplaceAll(items)
 	c.tags = make(map[int]uint64, len(items))
+	for _, id := range oldIDs {
+		c.revisions[id]++
+	}
 	for id := range items {
 		c.tags[id] = c.epochs[id]
+		c.revisions[id]++
 	}
+	// A full reload from persisted storage invalidates in-flight snapshots read
+	// before the reload; the next Get records fresh snapshots at the new revision.
+	c.snapshots = make(map[int][]statsChannelSnapshotEpoch)
+	c.committed = make(map[int]statsChannelCommittedWrite)
 }
 
 func (c *epochStatsChannelCache) Update(k int, fn func(current model.StatsChannel, exists bool) (model.StatsChannel, bool)) (model.StatsChannel, bool) {
@@ -140,10 +184,12 @@ func (c *epochStatsChannelCache) Update(k int, fn func(current model.StatsChanne
 	if !keep {
 		c.base.Del(k)
 		delete(c.tags, k)
+		c.revisions[k]++
 		return next, false
 	}
 	c.base.Set(k, next)
 	c.tags[k] = c.epochs[k]
+	c.revisions[k]++
 	return next, true
 }
 
@@ -152,6 +198,7 @@ func (c *epochStatsChannelCache) Del(keys ...int) int {
 	defer c.mu.Unlock()
 	for _, k := range keys {
 		delete(c.tags, k)
+		c.revisions[k]++
 	}
 	return c.base.Del(keys...)
 }
@@ -182,6 +229,9 @@ func (c *epochStatsChannelCache) Clear() {
 	defer c.mu.Unlock()
 	c.base.Clear()
 	c.tags = make(map[int]uint64)
+	c.snapshots = make(map[int][]statsChannelSnapshotEpoch)
+	c.revisions = make(map[int]uint64)
+	c.committed = make(map[int]statsChannelCommittedWrite)
 }
 
 // resetChannelStatsStateS2 invalidates the current stats epoch for id and drops
@@ -275,18 +325,50 @@ func fenceStatsChannelWriteS2(tx *gorm.DB) {
 	}
 	cacheRef.mu.Lock()
 	epoch := cacheRef.epochs[value.ChannelID]
-	current, ok := cacheRef.getLocked(value.ChannelID)
-	allowedSnapshot := cacheRef.snapshotInEpochLocked(value.ChannelID, value, epoch)
-	cacheRef.mu.Unlock()
 	if epoch == 0 {
+		cacheRef.mu.Unlock()
 		return
 	}
-	if !ok || (current != value && !allowedSnapshot) {
+	current, ok := cacheRef.getLocked(value.ChannelID)
+	allowedSnapshot := cacheRef.snapshotInEpochLocked(value.ChannelID, value, epoch)
+	snapshotRevision, _ := cacheRef.snapshotRevisionInEpochLocked(value.ChannelID, value, epoch)
+	currentRevision := cacheRef.revisions[value.ChannelID]
+	committed, hasCommitted := cacheRef.committed[value.ChannelID]
+	allow := false
+	effectiveRevision := uint64(0)
+	switch {
+	case !ok:
+		allow = false
+	case current == value:
+		allow = true
+		effectiveRevision = currentRevision
+		if allowedSnapshot && snapshotRevision > effectiveRevision {
+			effectiveRevision = snapshotRevision
+		}
+	case allowedSnapshot:
+		// A legitimate in-flight save read this exact snapshot in the current
+		// epoch. It may still be allowed even if the cache has since advanced,
+		// but never when a newer snapshot already committed in this epoch.
+		effectiveRevision = snapshotRevision
+		if hasCommitted && committed.epoch == epoch && committed.revision > effectiveRevision {
+			allow = false
+		} else {
+			allow = true
+		}
+	default:
+		allow = false
+	}
+	if allow && (!hasCommitted || committed.epoch != epoch || effectiveRevision > committed.revision) {
+		cacheRef.committed[value.ChannelID] = statsChannelCommittedWrite{epoch: epoch, revision: effectiveRevision}
+	}
+	cacheRef.mu.Unlock()
+	if !allow {
 		// Drop the stale write without failing StatsSaveDB: GORM skips SQL building
 		// when Statement.SQL is already populated, so this executes as a no-op.
+		// WHERE 1 = 0 is valid on both SQLite and PostgreSQL (bare WHERE 0 is not).
 		tx.Statement.AddClause(clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "1 = 0"}}})
 		tx.Statement.SQL.Reset()
-		tx.Statement.SQL.WriteString("SELECT 1 WHERE 0")
+		tx.Statement.SQL.WriteString("SELECT 1 WHERE 1 = 0")
 		tx.Statement.Vars = nil
 	}
 }
