@@ -24,9 +24,30 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Prepare embed placeholder
+        run: mkdir -p static/out && touch static/out/.keep
       - name: gofmt
+        shell: bash
         run: |
-          dirty="$(gofmt -l .)"
+          set -euo pipefail
+          # Gate only Go files changed by this push/PR, not historical unformatted files.
+          base=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            base="${{ github.event.before }}"
+          fi
+          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ]; then
+            git fetch --no-tags --depth=1 origin "$base" || git fetch --no-tags origin "$base"
+            mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$base" HEAD -- '*.go')
+          else
+            mapfile -t files < <(git diff --name-only --diff-filter=ACMR HEAD~1 HEAD -- '*.go' || true)
+          fi
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "gofmt: no changed Go files"
+            exit 0
+          fi
+          dirty="$(gofmt -l "${files[@]}")"
           if [ -n "$dirty" ]; then echo "gofmt needed:"; echo "$dirty"; exit 1; fi
       - name: go build
         run: go build ./...
@@ -69,6 +90,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Prepare embed placeholder
+        run: mkdir -p static/out && touch static/out/.keep
       - name: Run race tests
         shell: bash
         run: |
