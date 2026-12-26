@@ -97,6 +97,33 @@ func recordDownstreamCommitIfSupported(metrics firstTokenMetrics) {
 	}
 }
 
+// rawStreamDeliveryTracker separates "the downstream stream is committed and
+// must not be retried" from "real model content was delivered and may be
+// billed". A synthesized/sanitized upstream error frame commits the stream but
+// is not model content, so an error-only first frame never bills its usage.
+type rawStreamDeliveryTracker struct {
+	metrics     *rawProtocolRelayMetrics
+	committed   bool
+	realContent bool
+}
+
+func (t *rawStreamDeliveryTracker) SetFirstTokenTime(at time.Time) {
+	if t == nil {
+		return
+	}
+	t.committed = true
+	t.realContent = true
+	if t.metrics != nil {
+		t.metrics.SetFirstTokenTime(at)
+	}
+}
+func (t *rawStreamDeliveryTracker) recordDownstreamCommit() {
+	if t == nil {
+		return
+	}
+	t.committed = true
+}
+
 // imagesStreamCommit 是图片流式尝试的两件事的合并接收方：
 //   - SetFirstTokenTime：首字时间（日志 Ftut / 运行时健康），转给 imagesRelayMetrics；
 //   - recordDownstreamCommit：真内容已经写给下游（本次尝试的 DownstreamCommitted）。

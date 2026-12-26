@@ -302,6 +302,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		if frameMode && carriesPayload {
 			payload := frame.payload()
 			observePayload(frame.event, payload)
+			emitContent = ssePayloadCarriesMeaningfulContent(frame.event, payload)
 			if responsesSSEFailedPayload(frame.event, payload) {
 				failedTerminalPayload = payload
 				stopAfterBoundary = options.StopOnResponsesTerminal
@@ -402,6 +403,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			trimmed := bytes.TrimRight(line, "\r\n")
 			terminalPayloadLine := false
 			lineCarriesPayload := bytes.HasPrefix(trimmed, []byte("data:"))
+			lineCarriesContent := false
 			if len(trimmed) == 0 {
 				// 空行：事件边界
 				currentEvent = ""
@@ -410,6 +412,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			} else if lineCarriesPayload && !frameMode {
 				// frameMode 在完整帧拼好多行 data 后再统一判定终态/ID/usage。
 				payload := bytes.TrimSpace(trimmed[len("data:"):])
+				lineCarriesContent = ssePayloadCarriesMeaningfulContent(currentEvent, payload)
 				terminalPayloadLine = observePayload(currentEvent, payload)
 			}
 
@@ -462,7 +465,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			outLines := pendingShell
 			pendingShell = nil
 			outLines = append(outLines, line)
-			if err := emitLines(outLines, lineCarriesPayload, lineCarriesPayload); err != nil {
+			if err := emitLines(outLines, lineCarriesContent, lineCarriesPayload); err != nil {
 				// 下游已写不动（客户端断了）：这不再是「还能换家」的现场——重试只会把同一
 				// 请求再发一次上游。按已提交上报（与改动前 return true 的行为一致）。
 				return completedScanner.Usage(), true, idScanner.ID(), err
