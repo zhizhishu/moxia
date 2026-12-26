@@ -105,7 +105,7 @@ test('actual card refreshes keys on every Edit, including the previously empty p
     const entered = h.render(updated);
     assert.deepEqual(h.form(entered).formData.keys.map((row) => row.id), [11]);
     h.submit(entered);
-    assert.deepEqual(h.writes[0].req, { id: 7 });
+    assert.deepEqual(h.writes[0].req, { id: 7, expected_revision: 0 });
     h.form(entered).onCancel();
     const later = channel([key(11), key(12)]);
     h.edit(h.render(later));
@@ -126,6 +126,7 @@ test('actual card merges concurrent addition while preserving and diffing only t
     h.submit(polled);
     assert.deepEqual(h.writes[0].req, {
         id: 7,
+        expected_revision: 0,
         keys_to_add: [{ enabled: true, channel_key: 'synthetic-new', remark: '' }],
         keys_to_update: [{ id: 11, remark: 'local note' }],
         keys_to_delete: [12],
@@ -161,7 +162,7 @@ test('actual card blocks observed deletion/rotation/configuration conflict; canc
         assert.equal(h.alert(reopened), '');
         assert.deepEqual(h.form(reopened).formData.keys.filter((row) => row.id).map((row) => row.channel_key), changedKeys.map((item) => item.channel_key));
         h.submit(reopened);
-        assert.deepEqual(h.writes[0].req, { id: 7 }, 'do not revive or overwrite a removed/rotated key');
+        assert.deepEqual(h.writes[0].req, { id: 7, expected_revision: 0 }, 'do not revive or overwrite a removed/rotated key');
     }
 });
 

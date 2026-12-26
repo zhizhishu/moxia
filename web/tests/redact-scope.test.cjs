@@ -214,7 +214,7 @@ test('channel card: detector rules stay, per-channel redact_enabled and its grou
     assert.doesNotMatch(card, /role="tablist"|groupActive|groupInactive/, '按开关分组的分段条随开关一起下掉');
     assert.match(card, /<DetectorPicker[\s\S]*?scope="channel"/);
     assert.match(card, /const channelFlags = \(raw\.redact_flags \?\? ''\)\.trim\(\);/);
-    assert.match(card, /onChange=\{\(next\) => patchChannel\(\{ id: raw\.id, redact_flags: next \}\)\}/);
+    assert.match(card, /onChange=\{\(next\) => patchChannel\(\{ id: raw\.id, expected_revision: raw\.config_revision \?\? 0, redact_flags: next \}\)\}/);
     assert.match(card, /redact_flags: ''/, '恢复继承全局默认仍在');
     assert.match(card, /channelScopeCoverage\(/, '覆盖状态必须来自已保存范围');
     assert.match(card, /if \(!savedScope \|\| !channels \|\| !planList\) return map;/,

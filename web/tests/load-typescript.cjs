@@ -23,8 +23,13 @@ const TS_EXTENSIONS = new Set(['.ts', '.tsx']);
  * (bare specifier, alias) and therefore has to go to the real resolver.
  */
 function resolveRelativeFile(id, fromFile) {
-    if (!id.startsWith('.')) return null;
-    const base = path.resolve(path.dirname(fromFile), id);
+    // '@/x' is the tsconfig paths alias for '<web>/src/x'. Resolve it here so the
+    // target goes through this loader (and the caller's mocks) like a relative import.
+    const aliased = id.startsWith('@/');
+    if (!aliased && !id.startsWith('.')) return null;
+    const base = aliased
+        ? path.resolve(__dirname, '..', 'src', id.slice(2))
+        : path.resolve(path.dirname(fromFile), id);
     if (path.extname(id) !== '' && existsSync(base)) return { file: base };
     for (const ext of EXTENSIONS) {
         const candidate = base + ext;

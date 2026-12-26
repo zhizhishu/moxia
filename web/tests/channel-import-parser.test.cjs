@@ -274,19 +274,19 @@ test('initial/create payload retains Debian fingerprint, mapping, capabilities a
 
 test('key append payload contains only key diff; duplicate-only update is no-op', () => {
     const update = payloads.buildKeyUpdatePayload(existing(), fixture({ keys: [' ' + KEY + ' ', KEY2, KEY2] }), false);
-    assert.deepEqual(Object.keys(update.payload).sort(), ['id', 'keys_to_add']);
+    assert.deepEqual(Object.keys(update.payload).sort(), ['expected_revision', 'id', 'keys_to_add']);
     assert.deepEqual(update.payload.keys_to_add, [{ enabled: true, channel_key: KEY2, remark: 'Clipboard import' }]);
     assert.equal(update.addedCount, 1);
     assert.equal(update.deletedCount, 0);
     assert.equal(update.skippedDuplicates, 2);
     const skipped = payloads.buildKeyUpdatePayload(existing(), fixture(), false);
-    assert.deepEqual(skipped.payload, { id: 42 });
+    assert.deepEqual(skipped.payload, { id: 42, expected_revision: 0 });
     assert.equal(skipped.addedCount, 0);
 });
 
 test('key replacement deletes only persisted ids and adds every unique valid draft key', () => {
     const update = payloads.buildKeyUpdatePayload(existing({ keys: [...existing().keys, { id: 0, channel_key: 'unsaved' }] }), fixture({ keys: [KEY, KEY2, KEY] }), true);
-    assert.deepEqual(Object.keys(update.payload).sort(), ['id', 'keys_to_add', 'keys_to_delete']);
+    assert.deepEqual(Object.keys(update.payload).sort(), ['expected_revision', 'id', 'keys_to_add', 'keys_to_delete']);
     assert.deepEqual(update.payload.keys_to_delete, [7]);
     assert.deepEqual(update.payload.keys_to_add.map((key) => key.channel_key), [KEY, KEY2]);
     assert.equal(update.deletedCount, 1);

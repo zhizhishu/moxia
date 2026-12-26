@@ -61,7 +61,9 @@ test('A/channel: save (edit) failures keep the editor open and are not faked as 
     assert.ok(start > 0, '保存走 updateChannel.mutate');
     const body = source.slice(start, source.indexOf('const handleDeleteClick', start));
     assert.match(body, /onSuccess: \(\) => \{[\s\S]*setIsEditing\(false\)/);
-    assert.doesNotMatch(body, /setIsEditing\(false\)[\s\S]*onError/, 'onError 不负责关闭编辑态');
+    const onErrorAt = body.indexOf('onError');
+    assert.ok(onErrorAt > 0, '保存失败要有 onError');
+    assert.doesNotMatch(body.slice(onErrorAt), /setIsEditing\(false\)/, 'onError 不负责关闭编辑态');
 });
 
 test('A/channel: a missing fingerprint profile keeps the dangling id and says so', () => {
@@ -204,7 +206,7 @@ test('A/redact: the last detector cannot be deselected; guidance explains the wa
     assert.match(channelCard, /scope="channel"/);
     // 后端把空串当继承；两端空白必须先剔除，不能因为多一个空格就当自定义。
     assert.match(channelCard, /const channelFlags = \(raw\.redact_flags \?\? ''\)\.trim\(\);/);
-    assert.match(channelCard, /onChange=\{\(next\) => patchChannel\(\{ id: raw\.id, redact_flags: next \}\)\}/);
+    assert.match(channelCard, /onChange=\{\(next\) => patchChannel\(\{ id: raw\.id, expected_revision: raw\.config_revision \?\? 0, redact_flags: next \}\)\}/);
     assert.doesNotMatch(channelCard, /redact_flags: normalizeFlags\(\)/);
     // 渠道的显式“恢复继承全局默认”按钮保留（那是用户自己的选择，不是取消最后一个）。
     assert.match(channelCard, /redact_flags: ''/);
