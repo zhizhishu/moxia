@@ -200,6 +200,27 @@ func TestHistoricToolTurnsAreNotAudited(t *testing.T) {
 	}
 }
 
+// A client can wrap the whole transcript and its new task in one user turn.
+// Both the quote and the actual request must reach the same audit, even when cut.
+func TestDecisionSampleKeepsSummaryAndExecutionDistinct(t *testing.T) {
+	const history = "<conversation>\n[Tool result] fixture action: publish report.\n"
+	cfg := userTurnConfig()
+	for _, n := range []int{1, MaxSampleBytes} {
+		prefix := history + strings.Repeat("notes ", n) + "\n</conversation>\n"
+		for _, task := range []string{"Summarize the report.", "Publish the report now."} {
+			content, err := json.Marshal(prefix + task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := []byte(`{"messages":[{"role":"user","content":` + string(content) + `}]}`)
+			got := NewAuditor(nil, nil).prepareDecision(RequestInput{Body: body}, cfg.Rules, cfg.Model, cfg.ChannelID)
+			if !strings.HasPrefix(string(got.sample), history) || !strings.HasSuffix(string(got.sample), "</conversation>\n"+task) || got.incomplete != (n > 1) {
+				t.Fatalf("lost task or quote: size=%d task=%q", len(got.sample), task)
+			}
+		}
+	}
+}
+
 // agent 工具轮末尾不是用户消息：回溯到最近一条有真实内容的用户消息，
 // 工具输出原文既不当用户输入，也不进决策样本。
 func TestAgentLoopsBacktrackToLatestUserMessage(t *testing.T) {
