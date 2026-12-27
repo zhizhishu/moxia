@@ -16,6 +16,8 @@ func RelayLogRedact(relayLog model.RelayLog) model.RelayLog {
 	relayLog.UpstreamRequestBody = ""
 	// 调试详情含请求头、上游地址、错误原文：同样只给管理员。
 	relayLog.DebugInfo = nil
+	relayLog.Attachments = nil
+	relayLog.PendingAttachments = nil
 	relayLog.RequestIP = ""
 	// 先算再清: Attempts 一旦置空就再也算不出输出完整性, 而非管理员只看得到摘要。
 	relayLog.OutputIncomplete = relayLog.OutputIncomplete || model.RelayLogOutputIncomplete(relayLog.Attempts)
@@ -47,6 +49,8 @@ func RelayLogOmitContent(relayLog model.RelayLog) model.RelayLog {
 	relayLog.UpstreamRequestBody = ""
 	// 调试详情（最多 48KB）同理：只在详情弹窗里取。
 	relayLog.DebugInfo = nil
+	relayLog.Attachments = nil
+	relayLog.PendingAttachments = nil
 	// 出站缓存断点摘要（cache_summary）只在管理员详情里看：列表/实时流每行都带
 	// 8 个槽的位置字符串纯属浪费。🔴 attempts 切片可能与缓存/调用方共享，必须先
 	// 复制再逐条清；原地改就是拿读取副作用去污染别人的对象。

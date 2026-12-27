@@ -1059,11 +1059,17 @@ func TestArchiveDetailJSONIncludesAttachmentsForCacheHit(t *testing.T) {
 		t.Fatalf("request failed: %d %s", rec.Code, rec.Body.String())
 	}
 	archiveWaitAll(t)
-	logs, err := op.RelayLogList(ctx, nil, nil, 1, 5, nil)
-	if err != nil || len(logs) != 1 {
-		t.Fatalf("cached logs = %d err=%v", len(logs), err)
+	// The pending ring is process-wide, even when each test opens its own DB.
+	// Check this request's ID, not the number of unrelated rows still in the ring.
+	id := relayRequestLogID(c)
+	if id == 0 {
+		t.Fatal("request did not receive a log ID")
 	}
-	full, err := op.RelayLogGetByID(ctx, logs[0].ID, nil)
+	var stored int64
+	if err := db.GetDB().Model(&dbmodel.RelayLog{}).Where("id = ?", id).Count(&stored).Error; err != nil || stored != 0 {
+		t.Fatalf("expected an unflushed log, stored=%d err=%v", stored, err)
+	}
+	full, err := op.RelayLogGetByID(ctx, id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1078,6 +1084,11 @@ func TestArchiveDetailJSONIncludesAttachmentsForCacheHit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if body.Attachments == nil || len(body.Attachments.Saved) == 0 {
-		t.Fatalf("detail JSON missing cached attachments: %s", raw)
+		t.Fatal("detail JSON missing cached attachments")
+	}
+	for _, a := range body.Attachments.Saved {
+		if a.LogID != id || a.Hash != sha(img) {
+			t.Fatal("detail JSON returned another request's attachment")
+		}
 	}
 }

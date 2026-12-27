@@ -81,6 +81,11 @@ func TestRelayLogAttachmentCacheHitDetailIncludesDeferredSavedBeforeFlush(t *tes
 	if full.Attachments == nil || len(full.Attachments.Saved) != 1 || full.Attachments.Saved[0].Hash != saved.Hash {
 		t.Fatalf("cache-hit detail attachments = %+v", full.Attachments)
 	}
+	for _, summary := range []model.RelayLog{RelayLogRedact(*full), RelayLogOmitContent(*full)} {
+		if summary.Attachments != nil || len(summary.PendingAttachments) != 0 || detailJSONAttachmentView(t, &summary) != nil {
+			t.Fatal("detail attachments leaked into a restricted or summary view")
+		}
+	}
 	jsonView := detailJSONAttachmentView(t, full)
 	if jsonView == nil || len(jsonView.Saved) != 1 || jsonView.Saved[0].Hash != saved.Hash {
 		t.Fatalf("cache-hit detail JSON attachments = %+v", jsonView)
@@ -313,7 +318,7 @@ func TestRelayLogAttachmentOverlayDedupesAndMatchesFlushUpsert(t *testing.T) {
 }
 
 func TestRelayLogAttachmentAckKeepsNewerDeferredResult(t *testing.T) {
-	ctx := setupRelayLogTest(t)
+	setupRelayLogTest(t)
 	enableArchiveAttachmentTest(t)
 	const logID = int64(920401)
 	oldRow := model.RelayLogAttachment{
@@ -342,5 +347,4 @@ func TestRelayLogAttachmentAckKeepsNewerDeferredResult(t *testing.T) {
 	if st := RelayLogAttachmentDeferredStatsSnapshot(); st.Size != 0 {
 		t.Fatalf("matching ack did not clear entry: %+v", st)
 	}
-	_ = ctx
 }
