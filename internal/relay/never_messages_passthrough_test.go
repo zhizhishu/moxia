@@ -42,6 +42,64 @@ func TestNeverMessagesPassthroughKeepsRawBodyByteExact(t *testing.T) {
 	}
 }
 
+func TestNeverMessagesPassthroughPreservesClientProtocolHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupRelayChannelGateDB(t)
+	up := newMessagesCaptureUpstream(t, messagesAnthropicJSONReply)
+	createMessagesD4Channel(t, up.baseURL(), "claude-opus-5.5", nil)
+	const body = `{"model":"claude-opus-5.5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
+	headers := map[string]string{
+		"User-Agent":                  "claude-cli/2.1.358 (external, sdk-cli)",
+		"Anthropic-Beta":              "claude-code-20250219,interleaved-thinking-2025-05-14,effort-2025-11-24",
+		"X-Stainless-Lang":            "js",
+		"X-Stainless-Arch":            "x64",
+		"X-Stainless-OS":              "Linux",
+		"X-Stainless-Package-Version": "0.128.0",
+		"X-Stainless-Retry-Count":     "0",
+		"X-Stainless-Runtime":         "node",
+		"X-Stainless-Runtime-Version": "v26.12.1",
+	}
+	in := http.Header{}
+	for k, v := range headers {
+		in.Set(k, v)
+	}
+	for _, k := range []string{"Cookie", "X-Stainless-Secret", "Authorization", "X-Api-Key"} {
+		headers[k] = "private-test-marker"
+	}
+	rec := doMessagesD4Request(t, body, headers)
+	shots := up.captured()
+	if rec.Code != http.StatusOK || len(shots) != 1 || string(shots[0].body) != body {
+		t.Fatalf("native messages status=%d calls=%d", rec.Code, len(shots))
+	}
+	for k := range in {
+		if shots[0].header.Get(k) != in.Get(k) {
+			t.Fatalf("protocol header changed: %s", k)
+		}
+	}
+	for name, values := range shots[0].header {
+		if strings.Contains(strings.Join(values, ","), "private-test-marker") {
+			t.Fatalf("sensitive header forwarded: %s", name)
+		}
+	}
+}
+
+func TestNeverMessagesPassthroughRespectsConfiguredBetaRemoval(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupRelayChannelGateDB(t)
+	up := newMessagesCaptureUpstream(t, messagesAnthropicJSONReply)
+	createMessagesD4Channel(t, up.baseURL(), "claude-opus-5.5", nil)
+	if err := op.SettingSetString(dbmodel.SettingKeyClaudeBetaStripFlags, "drop-test"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = op.SettingSetString(dbmodel.SettingKeyClaudeBetaStripFlags, "") })
+	const body = `{"model":"claude-opus-5.5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
+	rec := doMessagesD4Request(t, body, map[string]string{"Anthropic-Beta": "one,drop-test,two"})
+	shots := up.captured()
+	if rec.Code != http.StatusOK || len(shots) != 1 || shots[0].header.Get("Anthropic-Beta") != "one,two" {
+		t.Fatal("explicit operator beta filter was not respected")
+	}
+}
+
 func TestNeverMessagesPassthroughFallsBackForMapping(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setupRelayChannelGateDB(t)

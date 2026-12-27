@@ -2,14 +2,54 @@ package relay
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 
+	"github.com/zhizhishu/moxia/internal/client"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	authropicOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/authropic"
 )
+
+// The generic cloak-off filter drops SDK metadata and beta capabilities.
+// Restore only client-declared protocol headers for a byte-preserved Messages
+// request. Authentication, cookies, proxy and internal headers stay filtered.
+func (ra *relayAttempt) restoreNativeMessagesHeaders(out *http.Request) {
+	in := ra.c.Request
+	if ua := in.UserAgent(); ua != "" {
+		out.Header.Set("User-Agent", ua)
+	}
+	for _, name := range []string{
+		"X-Stainless-Arch", "X-Stainless-Lang", "X-Stainless-OS", "X-Stainless-Package-Version",
+		"X-Stainless-Retry-Count", "X-Stainless-Runtime", "X-Stainless-Runtime-Version",
+	} {
+		if values := in.Header.Values(name); len(values) > 0 {
+			out.Header[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
+		}
+	}
+	if values := in.Header.Values("Anthropic-Beta"); len(values) > 0 {
+		// Preserve the original field values unless a channel or administrator
+		// explicitly changes the capability set. Avoid quadratic per-flag appends.
+		oneMillion := out.Header.Get("Anthropic-Beta") == model.AnthropicOneMillionBeta
+		strip := settingString(dbmodel.SettingKeyClaudeBetaStripFlags, "")
+		out.Header["Anthropic-Beta"] = append([]string(nil), values...)
+		if oneMillion || strip != "" {
+			flags := strings.Split(strings.Join(values, ","), ",")
+			out.Header.Del("Anthropic-Beta")
+			if kept := model.StripClaudeBetaFlags(flags, strip); len(kept) > 0 {
+				out.Header.Set("Anthropic-Beta", strings.Join(kept, ","))
+			}
+			if oneMillion {
+				addAnthropicBetaHeader(out.Header, model.AnthropicOneMillionBeta)
+			}
+		}
+	}
+	if names := rawInboundHeaderNames(ra.c); len(names) > 0 {
+		*out = *out.WithContext(client.WithClientHeaderOrder(out.Context(), names))
+	}
+}
 
 // nativeMessagesPlan is the decision for a same-protocol Claude Messages
 // request under cloak=never. Active means the original client body can be sent
