@@ -142,7 +142,7 @@ func (ra *relayAttempt) shouldRecoverSynthesizedCodexResponsesCursor(statusCode 
 }
 
 func (ra *relayAttempt) responsesRequestSafeForSynthesizedCursorRecovery() bool {
-	if ra == nil || ra.internalRequest == nil {
+	if ra == nil || ra.internalRequest == nil || ra.internalRequest.IsResponsesCompactionTrigger() {
 		return false
 	}
 	if ra.responsesRequestSafeForCursorRecovery() {
@@ -159,7 +159,8 @@ func (ra *relayAttempt) responsesRequestSafeForSynthesizedCursorRecovery() bool 
 }
 
 func (ra *relayAttempt) responsesRequestSafeForCursorRecovery() bool {
-	if ra == nil || ra.internalRequest == nil {
+	// Retrying without the cursor would compact a different conversation.
+	if ra == nil || ra.internalRequest == nil || ra.internalRequest.IsResponsesCompactionTrigger() {
 		return false
 	}
 	for _, message := range ra.internalRequest.Messages {

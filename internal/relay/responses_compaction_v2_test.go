@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
@@ -54,25 +55,63 @@ func compactTestReply(w http.ResponseWriter) {
 	_, _ = io.WriteString(w, compactTestStream(compactTestItem))
 }
 
+func TestCompactionV2MustNotRetryWithoutPreviousContext(t *testing.T) {
+	previous := "resp_parent"
+	req := &model.InternalLLMRequest{
+		Model:              "gpt-5.5",
+		RawAPIFormat:       model.APIFormatOpenAIResponse,
+		PreviousResponseID: &previous,
+		Messages:           []model.Message{{Role: "user"}},
+	}
+	ra := &relayAttempt{
+		relayRequest: &relayRequest{inboundType: inbound.InboundTypeOpenAIResponse, internalRequest: req},
+		channel:      &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIResponse},
+	}
+	err := newUpstreamError(400, []byte(`{"error":{"code":"previous_response_not_found","message":"previous response not found"}}`))
+	if !ra.shouldRecoverOpenAIResponsesPreviousResponseNotFound(400, err) || !ra.shouldRecoverSynthesizedCodexResponsesCursor(400, err) {
+		t.Fatal("fixture must exercise both recovery paths on ordinary turns")
+	}
+	req.ResponsesCompactionTrigger = true
+	if ra.shouldRecoverOpenAIResponsesPreviousResponseNotFound(400, err) || ra.shouldRecoverSynthesizedCodexResponsesCursor(400, err) {
+		t.Fatal("compaction must not silently drop previous_response_id")
+	}
+}
+
 func TestCompactionV2CompletedRequiresOneUsableDone(t *testing.T) {
 	const done = `{"type":"response.output_item.done","output_index":0,"item":` + compactTestItem + `}`
 	const added = `{"type":"response.output_item.added","output_index":0,"item":{"id":"cmp_47","type":"compaction","encrypted_content":""}}`
 	const metadata = `{"type":"response.metadata","response":{"id":"resp_47"}}`
+	const anonymous = `{"type":"response.output_item.done","sequence_number":17,"item":{"type":"compaction","encrypted_content":"fixture-47","extension":74}}`
+	unidentified := strings.Replace(anonymous, `"sequence_number":17,`, "", 1)
+	zero := strings.Replace(anonymous, ":17,", ":0,", 1)
+	indexed := strings.Replace(anonymous, `"item":`, `"output_index":0,"item":`, 1)
 	for _, tc := range []struct {
-		name, wire string
-		wantOK     bool
+		name, wire, terminal string
 	}{
-		{"native", compactTestStream(compactTestItem, added, done), true},
-		{"repeatedDone", compactTestStream(compactTestItem, done, done), true},
-		{"rebuilt", compactTestStream(compactTestItem, metadata, done), true},
-		{"terminal", compactTestStream(compactTestItem), true},
-		{"terminalAfterAdded", compactTestStream(compactTestItem, added), true},
-		{"doneOnly", compactTestStream("", done), true},
-		{"empty", compactTestStream(""), false},
-		{"addedOnly", compactTestStream("", added), false},
-		{"missingState", compactTestStream(`{"type":"compaction"}`), false},
-		{"multiple", compactTestStream(compactTestItem + "," + strings.ReplaceAll(compactTestItem, "47", "48")), false},
-		{"truncated", sseDataLines(done, "[DONE]"), false},
+		{"native", compactTestStream(compactTestItem, added, done), "response.completed"},
+		{"repeatedDone", compactTestStream(compactTestItem, done, done), "response.completed"},
+		{"rebuilt", compactTestStream(compactTestItem, metadata, done), "response.completed"},
+		{"terminal", compactTestStream(compactTestItem), "response.completed"},
+		{"terminalAfterAdded", compactTestStream(compactTestItem, added), "response.completed"},
+		{"doneOnly", compactTestStream("", done), "response.completed"},
+		{"empty", compactTestStream(""), "response.failed"},
+		{"addedOnly", compactTestStream("", added), "response.failed"},
+		{"missingState", compactTestStream(`{"type":"compaction"}`), "response.failed"},
+		{"multiple", compactTestStream(compactTestItem + "," + strings.ReplaceAll(compactTestItem, "47", "48")), "response.failed"},
+		{"truncated", sseDataLines(done, "[DONE]"), "response.failed"},
+		{"wrongProtocolStop", sseDataLines(done, `{"type":"message_stop"}`, "[DONE]"), "response.failed"},
+		{"cancelled", strings.Replace(compactTestStream("", done), `"status":"completed"`, `"status":"cancelled"`, 1), "response.failed"},
+		{"incomplete", strings.Replace(compactTestStream("", done), `"status":"completed"`, `"status":"incomplete"`, 1), "response.failed"},
+		{"conflictingSnapshot", compactTestStream(strings.Replace(compactTestItem, "fixture-47", "other", 1), done), "response.failed"},
+		{"emptySnapshotState", compactTestStream(strings.Replace(compactTestItem, "fixture-47", "", 1), done), "response.failed"},
+		{"incompleteEvent", sseDataLines(done, `{"type":"response.incomplete","response":{"status":"incomplete"}}`, "[DONE]"), "response.incomplete"},
+		{"changedStateReplay", compactTestStream("", done, strings.Replace(done, "fixture-47", "different", 1)), "response.failed"},
+		{"noIdentityReplay", compactTestStream("", unidentified, unidentified), "response.failed"},
+		{"sameSequenceReplay", compactTestStream("", anonymous, anonymous), "response.completed"},
+		{"zeroSequenceReplay", compactTestStream("", zero, zero), "response.completed"},
+		{"missingThenZero", compactTestStream("", unidentified, zero), "response.failed"},
+		{"differentIndex", compactTestStream("", indexed, strings.Replace(indexed, `"output_index":0`, `"output_index":1`, 1)), "response.failed"},
+		{"distinctSequences", compactTestStream("", anonymous, strings.Replace(anonymous, ":17,", ":18,", 1)), "response.failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gin.SetMode(gin.TestMode)
@@ -85,7 +124,8 @@ func TestCompactionV2CompletedRequiresOneUsableDone(t *testing.T) {
 			createNeverPassthroughChannel(t, up.baseURL(), "compact-fixture", nil)
 			body := strings.Replace(mixedCompactionTriggerBody("compact-fixture"), `"stream":false`, `"stream":true`, 1)
 			rec := wave3P2Post(t, inbound.InboundTypeOpenAIResponse, "/v1/responses", body, nil, key.ID, user.ID)
-			var items, complete, failed int
+			var items int
+			var terminal string
 			for _, event := range parseNativeSSE(t, rec.Body.String()) {
 				if event.data == "[DONE]" {
 					continue
@@ -94,18 +134,19 @@ func TestCompactionV2CompletedRequiresOneUsableDone(t *testing.T) {
 				switch data["type"] {
 				case "response.output_item.done":
 					item, _ := data["item"].(map[string]any)
-					if complete != 0 || item["type"] != "compaction" || item["encrypted_content"] != "fixture-47" || item["extension"] != float64(74) {
+					if terminal != "" || item["type"] != "compaction" || item["encrypted_content"] != "fixture-47" || item["extension"] != float64(74) {
 						t.Fatalf("invalid or late item: %v", item)
 					}
 					items++
-				case "response.completed":
-					complete++
-				case "response.failed":
-					failed++
+				case "response.completed", "response.failed", "response.incomplete":
+					if terminal != "" {
+						t.Fatalf("duplicate terminal after %s: %v", terminal, data["type"])
+					}
+					terminal = data["type"].(string)
 				}
 			}
-			if len(up.captured()) != 1 || (tc.wantOK && (items != 1 || complete != 1 || failed != 0)) || (!tc.wantOK && (complete != 0 || failed != 1)) {
-				t.Fatalf("calls=%d done=%d complete=%d failed=%d: %s", len(up.captured()), items, complete, failed, rec.Body.String())
+			if len(up.captured()) != 1 || terminal != tc.terminal || (terminal == "response.completed" && items != 1) {
+				t.Fatalf("calls=%d done=%d terminal=%s want=%s: %s", len(up.captured()), items, terminal, tc.terminal, rec.Body.String())
 			}
 		})
 	}

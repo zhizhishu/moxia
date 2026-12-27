@@ -167,7 +167,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 	requireResponsesCompleted := ra.requiresUpstreamResponsesCompleted(outAdapter)
 	nativeState := newNativeResponsesStreamState(ra, outAdapter)
 	compacting := requireResponsesCompleted && ra.internalRequest.IsResponsesCompactionTrigger()
-	compactionCount := 0
+	var compactResult compactionStreamResult
 	messagesTerm := newMessagesTerminal(ra, outAdapter)
 	streamTerminalSeen := func() bool {
 		if messagesTerm.active {
@@ -486,7 +486,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			if eventType == "response.completed" {
 				upstreamResponsesCompletedSeen = true
 			}
-			isTerminalEvent := eventClass.isTerminal(r.eventType)
+			isTerminalEvent := eventClass.isTerminal(r.eventType) || (compacting && eventType == "response.incomplete")
 			if messagesTerm.active {
 				isTerminalEvent = eventClass.eventType == "message_stop"
 			}
@@ -521,6 +521,26 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				}
 			}
 
+			compactEnd := completedNow || eventType == "response.cancelled" || eventType == "response.canceled"
+			if compacting && (compactEnd || eventClass.isCompactionDone()) {
+				hadResult := compactResult.content != ""
+				replay, valid := compactResult.observe(r.data, compactEnd)
+				if !valid {
+					if err := commitPendingPrelude(); err != nil {
+						return err
+					}
+					if !completedNow {
+						return fmt.Errorf("invalid remote compaction result: %s", eventType)
+					}
+					return errors.New("invalid remote compaction result: expected one completed item")
+				}
+				if replay {
+					continue // Do not advance either adapter twice.
+				}
+				if completedNow && !hadResult {
+					nativeState.disable() // Rebuild done from the terminal-only snapshot.
+				}
+			}
 			data, internalStream, err := ra.transformStreamChunk(ctx, r.data, outAdapter)
 			meaningfulNow := internalStream != nil && internalStream.Object != "[DONE]" && internalStreamHasMeaningfulResponse(internalStream)
 			if meaningfulNow {
@@ -546,25 +566,6 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 					strategy: "stream_transform_error;upstream_forwarded=true",
 					message:  fmt.Sprintf("failed to transform stream event: %v", err),
 					cause:    err,
-				}
-			}
-			if compacting && (completedNow || eventType == "response.output_item.done") {
-				// The adapter discards duplicate done events; the native wire must agree.
-				if internalStream == nil && !completedNow && (eventClass.itemType == "compaction" || eventClass.itemType == "compaction_summary") {
-					continue
-				}
-				n, valid := compactionResults(internalStream)
-				compactionCount += n
-				if !valid || compactionCount > 1 || (completedNow && compactionCount != 1) {
-					// Commit the failure, not a successful empty terminal or a replay.
-					if err := commitPendingPrelude(); err != nil {
-						return err
-					}
-					return errors.New("invalid remote compaction result: expected one completed item")
-				}
-				if completedNow && n == 1 {
-					// Snapshot only: use the existing adapter's done + completed events.
-					nativeState.disable()
 				}
 			}
 			// 凭据脱敏: 在调用端格式产出后、写下游前逐事件还原占位符。占位符跨事件被缓冲时

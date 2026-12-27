@@ -242,36 +242,63 @@ func (ra *relayAttempt) requiresUpstreamResponsesCompleted(outAdapter model.Outb
 	if ra == nil || ra.inboundType != inbound.InboundTypeOpenAIResponse {
 		return false
 	}
-	switch outAdapter.(type) {
-	case *openaiOutbound.ResponseOutbound:
-		return true
-	default:
-		return false
-	}
+	_, ok := outAdapter.(*openaiOutbound.ResponseOutbound)
+	return ok
 }
 
-// The Responses adapter already removes streamed items from the final snapshot.
-// Count only complete opaque items, not added events or arbitrary model text.
-func compactionResults(chunk *model.InternalLLMResponse) (count int, valid bool) {
-	if chunk == nil {
-		return 0, true
+func (c streamEventClass) isCompactionDone() bool {
+	return c.eventType == "response.output_item.done" && (c.itemType == "compaction" || c.itemType == "compaction_summary")
+}
+
+// Check the single V2 result before adapter deduplication can hide conflicts.
+type compactionStreamResult struct {
+	id, content string
+	seq, index  *int
+}
+
+func (c *compactionStreamResult) observe(data string, terminal bool) (replay, valid bool) {
+	var event struct {
+		Type     string                            `json:"type"`
+		Sequence *int                              `json:"sequence_number"`
+		Index    *int                              `json:"output_index"`
+		Item     *openaiOutbound.ResponsesItem     `json:"item"`
+		Response *openaiOutbound.ResponsesResponse `json:"response"`
 	}
-	for _, choice := range chunk.Choices {
-		if choice.Delta == nil {
-			continue
+	if json.Unmarshal([]byte(data), &event) != nil {
+		return false, false
+	}
+	item := event.Item
+	if terminal {
+		r := event.Response
+		if (event.Type != "response.completed" && event.Type != "response.done") || r == nil || r.Error != nil || (r.Status != nil && *r.Status != "completed") {
+			return false, false
 		}
-		for _, raw := range choice.Delta.ResponsesCompactionItems {
-			var item struct {
-				Content string `json:"encrypted_content"`
-				Status  string `json:"status"`
+		item = nil
+		for i := range r.Output {
+			if typ := r.Output[i].Type; typ == "compaction" || typ == "compaction_summary" {
+				if item != nil {
+					return false, false
+				}
+				item = &r.Output[i]
 			}
-			if json.Unmarshal(raw, &item) != nil || strings.TrimSpace(item.Content) == "" || (item.Status != "" && item.Status != "completed") {
-				return count, false
-			}
-			count++
+		}
+		if item == nil {
+			return false, c.content != "" // Some providers omit the streamed item.
 		}
 	}
-	return count, true
+	if item == nil || item.EncryptedContent == nil || strings.TrimSpace(*item.EncryptedContent) == "" || (item.Status != nil && *item.Status != "completed") {
+		return false, false
+	}
+	if c.content == "" {
+		c.id, c.content = item.ID, *item.EncryptedContent
+		c.seq, c.index = event.Sequence, event.Index
+		return false, true
+	}
+	same := c.id == item.ID && c.content == *item.EncryptedContent
+	// Sequence is only a fallback when both frames lack an item ID and slot.
+	sameSlot := c.index != nil && event.Index != nil && *c.index == *event.Index
+	sameSeq := c.index == nil && event.Index == nil && c.seq != nil && event.Sequence != nil && *c.seq >= 0 && *c.seq == *event.Sequence
+	return !terminal, same && (terminal || c.id != "" || sameSlot || sameSeq)
 }
 
 func responsesStreamEventIsPrelude(eventType string) bool {
@@ -395,12 +422,7 @@ func classifyStreamEvent(data string) streamEventClass {
 }
 
 func (ra *relayAttempt) shouldTreatResponsesToolCallDoneAsTerminal(outAdapter model.Outbound, class streamEventClass) bool {
-	if ra == nil || ra.internalRequest == nil || ra.inboundType != inbound.InboundTypeOpenAIResponse {
-		return false
-	}
-	switch outAdapter.(type) {
-	case *openaiOutbound.ResponseOutbound:
-	default:
+	if !ra.requiresUpstreamResponsesCompleted(outAdapter) || ra.internalRequest == nil {
 		return false
 	}
 	if ra.internalRequest.IsResponsesCompactionTrigger() || ra.internalRequest.ParallelToolCalls == nil || *ra.internalRequest.ParallelToolCalls {
