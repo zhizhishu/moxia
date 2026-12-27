@@ -41,10 +41,79 @@ func decodeUpstreamInputItems(t *testing.T, body []byte) []map[string]any {
 	return payload.Input
 }
 
+const compactTestItem = `{"id":"cmp_47","type":"compaction","encrypted_content":"fixture-47","extension":74}`
+
+func compactTestStream(output string, events ...string) string {
+	start := `{"type":"response.created","response":{"id":"resp_47","object":"response","created_at":1,"status":"in_progress","output":[]}}`
+	end := `{"type":"response.completed","response":{"id":"resp_47","object":"response","created_at":1,"status":"completed","output":[` + output + `],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}}`
+	return sseDataLines(append(append([]string{start}, events...), end, "[DONE]")...)
+}
+
+func compactTestReply(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = io.WriteString(w, compactTestStream(compactTestItem))
+}
+
+func TestCompactionV2CompletedRequiresOneUsableDone(t *testing.T) {
+	const done = `{"type":"response.output_item.done","output_index":0,"item":` + compactTestItem + `}`
+	const added = `{"type":"response.output_item.added","output_index":0,"item":{"id":"cmp_47","type":"compaction","encrypted_content":""}}`
+	const metadata = `{"type":"response.metadata","response":{"id":"resp_47"}}`
+	for _, tc := range []struct {
+		name, wire string
+		wantOK     bool
+	}{
+		{"native", compactTestStream(compactTestItem, added, done), true},
+		{"rebuilt", compactTestStream(compactTestItem, metadata, done), true},
+		{"terminal", compactTestStream(compactTestItem), true},
+		{"terminalAfterAdded", compactTestStream(compactTestItem, added), true},
+		{"doneOnly", compactTestStream("", done), true},
+		{"empty", compactTestStream(""), false},
+		{"addedOnly", compactTestStream("", added), false},
+		{"missingState", compactTestStream(`{"type":"compaction"}`), false},
+		{"multiple", compactTestStream(compactTestItem + "," + strings.ReplaceAll(compactTestItem, "47", "48")), false},
+		{"truncated", sseDataLines(done, "[DONE]"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			setupRelayChannelGateDB(t)
+			key, user := seedRelayTestPrincipal(t)
+			up := newProdWireUpstream(t, func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, tc.wire)
+			})
+			createNeverPassthroughChannel(t, up.baseURL(), "compact-fixture", nil)
+			body := strings.Replace(mixedCompactionTriggerBody("compact-fixture"), `"stream":false`, `"stream":true`, 1)
+			rec := wave3P2Post(t, inbound.InboundTypeOpenAIResponse, "/v1/responses", body, nil, key.ID, user.ID)
+			var items, complete, failed int
+			for _, event := range parseNativeSSE(t, rec.Body.String()) {
+				if event.data == "[DONE]" {
+					continue
+				}
+				data := decodeNativeEvent(t, event.data)
+				switch data["type"] {
+				case "response.output_item.done":
+					item, _ := data["item"].(map[string]any)
+					if complete != 0 || item["type"] != "compaction" || item["encrypted_content"] != "fixture-47" || item["extension"] != float64(74) {
+						t.Fatalf("invalid or late item: %v", item)
+					}
+					items++
+				case "response.completed":
+					complete++
+				case "response.failed":
+					failed++
+				}
+			}
+			if len(up.captured()) != 1 || (tc.wantOK && (items != 1 || complete != 1 || failed != 0)) || (!tc.wantOK && (complete != 0 || failed != 1)) {
+				t.Fatalf("calls=%d done=%d complete=%d failed=%d: %s", len(up.captured()), items, complete, failed, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestCodexAutoConversionPreservesV2CompactionTrigger(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setupRelayChannelGateDB(t)
-	upstream := newProdWireUpstream(t, prodWireResponsesSSEReply)
+	upstream := newProdWireUpstream(t, compactTestReply)
 	createNeverPassthroughChannel(t, upstream.baseURL(), "gpt-6.2-sol", func(ch *dbmodel.Channel) {
 		ch.Cloak = dbmodel.ChannelCloak{Mode: "auto"}
 	})
@@ -91,7 +160,7 @@ func TestCodexAutoConversionPreservesCompactionTriggerOnlyInput(t *testing.T) {
 	}
 	gin.SetMode(gin.TestMode)
 	setupRelayChannelGateDB(t)
-	upstream := newProdWireUpstream(t, prodWireResponsesSSEReply)
+	upstream := newProdWireUpstream(t, compactTestReply)
 	createNeverPassthroughChannel(t, upstream.baseURL(), "gpt-6.2-sol", func(ch *dbmodel.Channel) {
 		ch.Cloak = dbmodel.ChannelCloak{Mode: "auto"}
 	})

@@ -166,6 +166,8 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 	responsesToolCallTerminalSeen := false
 	requireResponsesCompleted := ra.requiresUpstreamResponsesCompleted(outAdapter)
 	nativeState := newNativeResponsesStreamState(ra, outAdapter)
+	compacting := requireResponsesCompleted && ra.internalRequest.IsResponsesCompactionTrigger()
+	compactionCount := 0
 	messagesTerm := newMessagesTerminal(ra, outAdapter)
 	streamTerminalSeen := func() bool {
 		if messagesTerm.active {
@@ -477,9 +479,8 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			// business events are ignored without resetting timers or progress).
 			eventClass := classifyStreamEvent(r.data)
 			messagesTerm.Observe(r.eventType, eventClass)
-			if messagesTerm.active && eventClass.isDone {
-				// A Messages producer must end with message_stop; a transport
-				// [DONE] sentinel is not a substitute.
+			if eventClass.isDone && (messagesTerm.active || (compacting && !sawUpstreamCompletion)) {
+				// A transport sentinel cannot replace message_stop or the V2 completion.
 				continue
 			}
 			if nativeState != nil && nativeState.terminalSeen && !eventClass.isDone {
@@ -550,6 +551,21 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 					strategy: "stream_transform_error;upstream_forwarded=true",
 					message:  fmt.Sprintf("failed to transform stream event: %v", err),
 					cause:    err,
+				}
+			}
+			if compacting && (completedNow || eventType == "response.output_item.done") {
+				n, valid := compactionResults(internalStream)
+				compactionCount += n
+				if !valid || compactionCount > 1 || (completedNow && compactionCount != 1) {
+					// Commit the failure, not a successful empty terminal or a replay.
+					if err := commitPendingPrelude(); err != nil {
+						return err
+					}
+					return errors.New("invalid remote compaction result: expected one completed item")
+				}
+				if completedNow && n == 1 {
+					// Snapshot only: use the existing adapter's done + completed events.
+					nativeState.disable()
 				}
 			}
 			// 凭据脱敏: 在调用端格式产出后、写下游前逐事件还原占位符。占位符跨事件被缓冲时

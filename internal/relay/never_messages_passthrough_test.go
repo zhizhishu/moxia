@@ -81,7 +81,11 @@ func TestClaudeCodeClientRequestedSummaryThenToolContinuationContract(t *testing
 					t.Fatalf("turn %d: status=%d calls=%d answer=%q", turn, rec.Code, len(shots), answer.String())
 				}
 				shot := shots[turn]
-				if shot.method != http.MethodPost || shot.requestURI != "/v1/messages" || mode == "never" && string(shot.body) != body {
+				wantURI := "/v1/messages"
+				if mode == "auto" {
+					wantURI += "?beta=true"
+				}
+				if shot.method != http.MethodPost || shot.requestURI != wantURI || mode == "never" && string(shot.body) != body {
 					t.Fatalf("turn %d: unexpected upstream request %s %s", turn, shot.method, shot.requestURI)
 				}
 				var want, got map[string]any

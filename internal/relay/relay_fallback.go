@@ -89,7 +89,7 @@ func (ra *relayAttempt) shouldRecoverOpenAIResponsesInvalidEncryptedContent(stat
 	if ra.inboundType != inbound.InboundTypeOpenAIResponse || ra.channel == nil || ra.channel.Type != outbound.OutboundTypeOpenAIResponse {
 		return false
 	}
-	if !requestHasResponsesEncryptedContent(ra.internalRequest) {
+	if ra.internalRequest.IsResponsesCompactionTrigger() || !requestHasResponsesEncryptedContent(ra.internalRequest) {
 		return false
 	}
 	var upErr *upstreamError

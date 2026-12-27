@@ -250,6 +250,30 @@ func (ra *relayAttempt) requiresUpstreamResponsesCompleted(outAdapter model.Outb
 	}
 }
 
+// The Responses adapter already removes streamed items from the final snapshot.
+// Count only complete opaque items, not added events or arbitrary model text.
+func compactionResults(chunk *model.InternalLLMResponse) (count int, valid bool) {
+	if chunk == nil {
+		return 0, true
+	}
+	for _, choice := range chunk.Choices {
+		if choice.Delta == nil {
+			continue
+		}
+		for _, raw := range choice.Delta.ResponsesCompactionItems {
+			var item struct {
+				Content string `json:"encrypted_content"`
+				Status  string `json:"status"`
+			}
+			if json.Unmarshal(raw, &item) != nil || strings.TrimSpace(item.Content) == "" || (item.Status != "" && item.Status != "completed") {
+				return count, false
+			}
+			count++
+		}
+	}
+	return count, true
+}
+
 func responsesStreamEventIsPrelude(eventType string) bool {
 	switch strings.TrimSpace(eventType) {
 	case "response.created", "response.in_progress":
@@ -379,7 +403,7 @@ func (ra *relayAttempt) shouldTreatResponsesToolCallDoneAsTerminal(outAdapter mo
 	default:
 		return false
 	}
-	if ra.internalRequest.ParallelToolCalls == nil || *ra.internalRequest.ParallelToolCalls {
+	if ra.internalRequest.IsResponsesCompactionTrigger() || ra.internalRequest.ParallelToolCalls == nil || *ra.internalRequest.ParallelToolCalls {
 		return false
 	}
 	return class.isToolCallDone()
