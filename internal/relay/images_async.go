@@ -715,9 +715,7 @@ func ImageTaskRunUpstream(
 		}
 	}()
 
-	// 响应关闭点就在上面：读完（或被限制截断）后由 defer 关闭，然后在函数返回时上面的
-	// Release 归还在途并发位。两个 defer 的登记顺序保证 body 先关、并发位后还。
-
+	// 两个 defer 的登记顺序保证先关响应体，再归还在途并发位。
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
 		respBody, readErr := readErrorBodyFromResponse(respUp, imageTaskUpstreamReadLimit+1)
 		debugCall.errorBody(respBody, readErr)

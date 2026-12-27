@@ -32,54 +32,57 @@ var errorBodyReadBudget = 10 * time.Second
 // errErrorBodyReadTimeout 表示错误响应体没能在预算内读完。
 var errErrorBodyReadTimeout = errors.New("upstream error body read timed out")
 
-// readErrorBodyLimited 在预算内读取至多 limit 字节的错误响应体。
-//
-// 返回 error 非 nil 时调用方应当把 body 当作不完整/不可用：按状态码归类即可，
-// 绝不能因此把这次尝试当成成功。
-//
-// 【为什么是"独立协程 + 到点放弃"，而不是"到点关 Body"】实测过两条都不行：
-//   - `body.Close()`：Body 还没读干净时，Close 会先把剩余内容排空，于是它自己
-//     阻塞在读上 —— 定时器关不掉这次读（实测仍然卡满包超时）。
-//   - 取消 context：确实能立刻中断（实测 300ms 返回），但这个 Body 绑的是**父请求**
-//     的 context，取消它等于把整次请求杀掉，代价不可接受。
-//
-// 所以唯一可靠的做法是把读放到独立协程，到点就**放弃等待**并返回。代价是那个
-// 协程要等上游关闭/TCP 超时才退出，属于"泄漏一个协程"换取"请求一定按时返回"——
-// 对一个已经坏了的上游，这个交换是值得的，而卡死整个请求不是。
-func readErrorBodyLimited(body io.ReadCloser, limit int64) ([]byte, error) {
-	if body == nil {
+// Decode against a private response. gzip.NewReader itself can block on the
+// first bytes, so it must share the read deadline. Only the original transport
+// is closed on timeout; its decoder belongs to the reader goroutine.
+func readErrorBodyFromResponse(resp *http.Response, limit int64) ([]byte, error) {
+	if resp == nil || resp.Body == nil {
 		return nil, nil
 	}
-	if limit <= 0 {
-		limit = upstreamErrorBodyLimit
-	}
-	// 预算 <= 0 表示禁用等待上限，只保留字节上限（测试里可临时关掉）。
-	if errorBodyReadBudget <= 0 {
-		return io.ReadAll(io.LimitReader(body, limit))
-	}
-
+	body := resp.Body
+	local := &http.Response{Header: resp.Header.Clone(), Body: io.NopCloser(body)}
 	type result struct {
 		data []byte
 		err  error
 	}
-	// 带缓冲：即使我们超时走了，迟到的结果也不会把协程永久堵在发送上。
-	done := make(chan result, 1)
+	done := make(chan result, 2)
 	go func() {
-		data, err := io.ReadAll(io.LimitReader(body, limit))
-		done <- result{data, err}
+		if err := unwrapResponseEncoding(local); err != nil {
+			done <- result{nil, err}
+			return
+		}
+		defer local.Body.Close()
+		prefix, err := io.ReadAll(io.LimitReader(local.Body, min(limit, upstreamErrorBodyLimit)))
+		done <- result{prefix, err}
+		if err != nil || len(prefix) < upstreamErrorBodyLimit || limit <= upstreamErrorBodyLimit {
+			return
+		}
+		tail, err := io.ReadAll(io.LimitReader(local.Body, limit-upstreamErrorBodyLimit))
+		done <- result{tail, err}
 	}()
-
 	timer := time.NewTimer(errorBodyReadBudget)
 	defer timer.Stop()
+	var first result
 	select {
-	case got := <-done:
-		return got.data, got.err
+	case first = <-done:
 	case <-timer.C:
-		// 放弃这次读取。异步关一次 Body，尽最大努力释放连接；它自己可能阻塞，
-		// 所以必须放在独立协程里，绝不能在这里等它。
 		go func() { _ = body.Close() }()
 		return nil, errErrorBodyReadTimeout
 	}
+	if first.err != nil || len(first.data) < upstreamErrorBodyLimit || limit <= upstreamErrorBodyLimit {
+		return first.data, first.err
+	}
+	// A slow diagnostic tail must not consume another full failover budget.
+	tailTimer := time.NewTimer(300 * time.Millisecond)
+	defer tailTimer.Stop()
+	select {
+	case tail := <-done:
+		return append(first.data, tail.data...), tail.err
+	case <-timer.C:
+	case <-tailTimer.C:
+	}
+	go func() { _ = body.Close() }()
+	return first.data, errErrorBodyReadTimeout
 }
 
 // Keep the existing 16 KiB classification input independent from admin evidence.
@@ -96,21 +99,10 @@ func (c *debugCall) readErrorResponse(resp *http.Response) ([]byte, error) {
 	}
 	b, err := readErrorBodyFromResponse(resp, int64(limit))
 	c.errorBody(b, err)
-	// The rest is strictly for authorized diagnostics, not policy, retries or clients.
-	return b[:min(len(b), upstreamErrorBodyLimit)], err
-}
-
-func readErrorBodyFromResponse(resp *http.Response, limit int64) ([]byte, error) {
-	if resp == nil {
-		return nil, nil
+	// Do not let incomplete evidence beyond the classification prefix change
+	// the retry decision or the public response.
+	if len(b) >= upstreamErrorBodyLimit {
+		return b[:upstreamErrorBodyLimit], nil
 	}
-	// 错误体一样可能是压缩的（claude 出站广告 gzip,deflate,br,zstd 且共享 transport
-	// DisableCompression=true，上游按错误页也不换编码）。不解压就归类，upstream_error.go
-	// 看到的是压缩字节：request-invalid 判不出来、审计日志里全是乱码——运营商完全
-	// 看不到上游真正的拒绝原因。与四条成功路径（relay.go unwrapResponseEncoding）
-	// 同一处理方式。
-	if err := unwrapResponseEncoding(resp); err != nil {
-		return nil, err
-	}
-	return readErrorBodyLimited(resp.Body, limit)
+	return b, err
 }

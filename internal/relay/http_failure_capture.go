@@ -67,11 +67,13 @@ func (c *debugCall) captureFailureBody(b []byte, readErr ...error) {
 		return
 	}
 	state := "complete"
-	enc := strings.TrimSpace(c.failureHeaders.Get("Content-Encoding"))
+	enc := strings.ToLower(strings.TrimSpace(c.failureHeaders.Get("Content-Encoding")))
 	switch {
+	case len(readErr) != 0 && readErr[0] != nil && len(b) >= upstreamErrorBodyLimit:
+		state = "incomplete"
 	case len(readErr) != 0 && readErr[0] != nil:
 		state = "read_error"
-	case enc != "" && !strings.EqualFold(enc, "identity"):
+	case enc != "" && enc != "identity" && enc != "gzip" && enc != "deflate" && enc != "br" && enc != "zstd":
 		state = "unsupported_encoding"
 	case len(b) > maxFailureDocumentBytes:
 		state = "size_limit"
@@ -82,7 +84,7 @@ func (c *debugCall) captureFailureBody(b []byte, readErr ...error) {
 	defer c.d.mu.Unlock()
 	c.failureHeaders = nil
 	var text string
-	if state == "complete" || state == "size_limit" {
+	if state == "complete" || state == "size_limit" || state == "incomplete" {
 		remaining := maxFailureDocumentBytes - c.d.bodyBytes
 		if len(b) > remaining {
 			if state == "complete" {

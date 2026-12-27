@@ -112,9 +112,7 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 					// 因此: 把 LIKE 放进带 ORDER+LIMIT 的投影表查询(能早停),
 					// 再把它给出的 id 作为普通 IN 列表交给主表。
 					var ids []int64
-					// 按 id 排序而不是 time: id 由 snowflake.GenerateID 发号, 本身就是严格单调
-					// 递增的毫秒时间戳, 而 time 只有秒级精度。同一秒内 time 相等会让排序退化,
-					// 快速失败的请求(几百毫秒就结束)拿到连续大 id 后会整批压在慢成功请求上方。
+					// 取窗口前的排序需与缓存合并一致，ID 仅用于同秒内打破平局。
 					if ready {
 						newIDQuery := func() *gorm.DB {
 							q := tx.Model(&model.RelayLog{})
@@ -135,7 +133,7 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 						if search != "" {
 							idQuery = relayLogApplySearchOnMainTable(idQuery, search, relayLogUserProjection(scope))
 						}
-						if err := idQuery.Order("id DESC").Limit(dbLimit).Pluck("id", &ids).Error; err != nil {
+						if err := idQuery.Order("time DESC, id DESC").Limit(dbLimit).Pluck("id", &ids).Error; err != nil {
 							return err
 						}
 					}
@@ -252,7 +250,7 @@ func relayLogFetchWindow(ctx context.Context, build func(*gorm.DB) *gorm.DB, cac
 	var out []model.RelayLog
 	err := db.GetReadDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var keys []pageKey
-		if err := build(tx).Select("id, time").Order("id DESC").Limit(dbLimit).Scan(&keys).Error; err != nil {
+		if err := build(tx).Select("id, time").Order("time DESC, id DESC").Limit(dbLimit).Scan(&keys).Error; err != nil {
 			return err
 		}
 		entries := make([]entry, 0, len(cached)+len(keys))

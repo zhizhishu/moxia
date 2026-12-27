@@ -1,6 +1,8 @@
 package relay
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -99,6 +101,41 @@ func TestReadErrorBodyReadsNormalErrorBody(t *testing.T) {
 	}
 	if string(body) != payload {
 		t.Fatalf("error body = %q, want %q", string(body), payload)
+	}
+}
+
+func TestReadErrorBodySilentGzipHeaderAndSlowTail(t *testing.T) {
+	previous := errorBodyReadBudget
+	errorBodyReadBudget = 2 * time.Second
+	t.Cleanup(func() { errorBodyReadBudget = previous })
+	for _, compressed := range []bool{true, false} {
+		reader, writer := io.Pipe()
+		t.Cleanup(func() { _ = writer.Close() })
+		resp := &http.Response{StatusCode: 502, Header: make(http.Header), Body: reader}
+		if compressed {
+			resp.Header.Set("Content-Encoding", "gzip")
+			errorBodyReadBudget = 100 * time.Millisecond
+		} else {
+			errorBodyReadBudget = 2 * time.Second
+			go func() { _, _ = io.WriteString(writer, strings.Repeat("x", upstreamErrorBodyLimit)) }()
+		}
+		d := &debugRecorder{start: time.Now(), failuresOnly: true}
+		call := d.begin(1, "", 1, nil, nil)
+		call.end(nil, resp, nil)
+		guard := time.AfterFunc(3*time.Second, func() { _ = writer.Close() })
+		start := time.Now()
+		prefix, err := call.readErrorResponse(resp)
+		guard.Stop()
+		if time.Since(start) > time.Second {
+			t.Fatal("diagnostics blocked retry")
+		}
+		if compressed {
+			if !errors.Is(err, errErrorBodyReadTimeout) || resp.Header.Get("Content-Encoding") != "gzip" {
+				t.Fatal("gzip header outside budget or shared response was modified")
+			}
+		} else if err != nil || len(prefix) != upstreamErrorBodyLimit || call.rec.ErrorBodyState != "incomplete" || call.rec.ErrorBody != string(prefix) {
+			t.Fatal("slow tail changed classification or hid the prefix")
+		}
 	}
 }
 

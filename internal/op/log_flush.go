@@ -55,7 +55,21 @@ func relayLogFlushToDB(ctx context.Context) error {
 			if tx.Dialector.Name() != "mysql" {
 				insert = tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true})
 			}
-			result := insert.Create(&rows)
+			// Avoid combining several large, JSON-escaped failure documents in
+			// one SQL packet. Keep the same outer transaction and ID check.
+			batchSize := len(rows)
+			var errorBytes int
+			for i := range rows {
+				if info := rows[i].DebugInfo; info != nil {
+					for j := range info.Calls {
+						errorBytes += len(info.Calls[j].ErrorBody)
+					}
+				}
+			}
+			if errorBytes > 4<<20 {
+				batchSize = 1
+			}
+			result := insert.CreateInBatches(&rows, batchSize)
 			if result.Error != nil {
 				return result.Error
 			}

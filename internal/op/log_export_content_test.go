@@ -79,6 +79,50 @@ func TestRelayLogExportIncludesContentWhenRequested(t *testing.T) {
 	}
 }
 
+func TestRelayLogExportRetainsOutOfOrderDocuments(t *testing.T) {
+	ctx := setupRelayLogTest(t)
+	admin := model.User{Username: "fixture-export-order", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	if err := db.GetDB().Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	viewer := RelayLogExportViewer{ActorUserID: admin.ID, IsAdmin: true}
+	// The ingress ID can precede a wait, even though the recorded start is later.
+	doc := strings.Repeat("long-error-", 13000) + "tail-marker"
+	for _, v := range []struct{ id, timestamp int64 }{{200, 100}, {100, 200}} {
+		row := model.RelayLog{ID: v.id, Time: v.timestamp, UserID: admin.ID, DebugInfo: &model.RelayLogDebugInfo{
+			Calls: []model.RelayLogDebugCall{{Status: 503, ErrorBody: doc}},
+		}}
+		if err := RelayLogAdd(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, flush := range []bool{false, true} {
+		if flush {
+			if err := relayLogFlushToDB(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var buf bytes.Buffer
+		if err := RelayLogStreamExportNDJSON(ctx, &buf, nil, nil, 1, nil, false, viewer); err != nil {
+			t.Fatal(err)
+		}
+		dec := json.NewDecoder(&buf)
+		var header RelayLogExportHeader
+		if err := dec.Decode(&header); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []int64{100, 200} {
+			var row model.RelayLog
+			if err := dec.Decode(&row); err != nil || row.ID != id || row.DebugInfo == nil || len(row.DebugInfo.Calls) != 1 || row.DebugInfo.Calls[0].ErrorBody != doc {
+				t.Fatalf("flush=%v: missing, reordered or truncated id=%d (got %d, err=%v)", flush, id, row.ID, err)
+			}
+		}
+		if dec.More() {
+			t.Fatal("duplicate export record")
+		}
+	}
+}
+
 // 列表页（默认 scope）仍然不能把正文取出来：一次几千行 × 几十 KB 会吃光内存，
 // 而且列表根本不显示正文。这条防的是"修导出时顺手把列表也打开了"。
 func TestRelayLogListStillOmitsContentByDefault(t *testing.T) {
