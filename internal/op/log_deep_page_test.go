@@ -10,10 +10,11 @@ import (
 )
 
 // 深翻页 / 导出(dbLimit 超过两段式上限)改成"先只取 (id, time) 定位窗口, 再取这一页整行"之后,
-// 结果必须与旧算法逐行一致: 把前 dbLimit 行整行读出来、缓存在前合并去重(缓存副本优先)、
-// 按 time 降序 / id 降序稳定排序、再切片。这里用旧算法在测试里算一遍期望值逐页比对。
+// 结果必须与全量合并一致: 全部构造行 + 缓存, 缓存在前按 ID 去重(缓存副本优先)、
+// 按 time 降序 / id 降序排序、再切片。这里在测试里独立算一遍全量期望值逐页比对,
+// 不复用生产的截窗查询或比较器。
 //
-// 数据刻意制造了旧算法里所有会影响顺序的情形: time 与 id 不同序(慢请求 id 小 time 大)、
+// 数据刻意制造了会影响顺序的情形: time 与 id 不同序(慢请求 id 小 time 大)、
 // 同一秒多条、缓存里有一条与库里同 id 但字段不同(必须用缓存副本)、缓存里还有库里没有的行。
 func TestRelayLogDeepPageMatchesFullMergeSort(t *testing.T) {
 	ctx := setupRelayLogTest(t)
@@ -33,7 +34,7 @@ func TestRelayLogDeepPageMatchesFullMergeSort(t *testing.T) {
 	}
 
 	cached := []model.RelayLog{
-		// 与库里 50003 同 id, 字段不同: 旧算法保留缓存这一份。
+		// 与库里 50003 同 id, 字段不同: 合并时保留缓存这一份。
 		{ID: 50003, Time: logs[2].Time, RequestModelName: "cache-copy-of-50003"},
 		// 只在缓存里(还没落库)的两条。
 		{ID: 60001, Time: 10100, RequestModelName: "cache-only-1"},
@@ -49,30 +50,39 @@ func TestRelayLogDeepPageMatchesFullMergeSort(t *testing.T) {
 		relayLogCacheLock.Unlock()
 	})
 
-	// 旧算法的期望值。
+	// 独立全量基准: 全部构造行 + 缓存, 缓存在前按 ID 去重, 再按 time 降序 / id 降序排序切片。
 	expected := func(page, pageSize int) []model.RelayLog {
 		offset := (page - 1) * pageSize
-		var all []model.RelayLog
+		all := make([]model.RelayLog, 0, len(cached)+len(logs))
 		for i := len(cached) - 1; i >= 0; i-- { // RelayLogList 把缓存反转成新的在前
 			all = append(all, cached[i])
 		}
-		dbLimit := offset + pageSize + len(cached)
-		var dbLogs []model.RelayLog
-		if err := db.GetDB().Order("id DESC").Limit(dbLimit).
-			Omit("request_content", "response_content", "upstream_request_body", "model_audit_report").
-			Find(&dbLogs).Error; err != nil {
-			t.Fatalf("reference query: %v", err)
+		all = append(all, logs...)
+		seen := make(map[int64]bool, len(all))
+		merged := all[:0]
+		for _, row := range all {
+			if row.ID != 0 {
+				if seen[row.ID] {
+					continue
+				}
+				seen[row.ID] = true
+			}
+			merged = append(merged, row)
 		}
-		all = relayLogDedupe(append(all, dbLogs...))
-		sort.SliceStable(all, relayLogPageLess(all))
-		if offset >= len(all) {
+		sort.SliceStable(merged, func(i, j int) bool {
+			if merged[i].Time != merged[j].Time {
+				return merged[i].Time > merged[j].Time
+			}
+			return merged[i].ID > merged[j].ID
+		})
+		if offset >= len(merged) {
 			return nil
 		}
 		end := offset + pageSize
-		if end > len(all) {
-			end = len(all)
+		if end > len(merged) {
+			end = len(merged)
 		}
-		return all[offset:end]
+		return merged[offset:end]
 	}
 
 	pageSize := relayLogTwoPhaseMaxIDs + 1 // 强制走大 limit 分支
