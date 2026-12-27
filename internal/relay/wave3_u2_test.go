@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -261,19 +260,30 @@ func TestArchiveWave3U2RaceWinnerFailureAttributesWinnerAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	const modelName = "wave3-u2-race-winner-fail"
+	// Both attempts must reach the fixture before the winner can cancel its peer.
+	loserArrived := make(chan struct{})
+	var once sync.Once
 	winner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
+		select {
+		case <-loserArrived:
+		case <-time.After(5 * time.Second):
+			t.Error("loser racer never reached upstream")
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: {\"id\":\"chatcmpl_u2_trunc\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\""+modelName+"\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"partial\"}}]}\n\n")
 		_, _ = io.WriteString(w, "data: {\"id\":\"chatcmpl_u2_trunc\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\""+modelName+"\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\n")
 	}))
 	t.Cleanup(winner.Close)
-	var loserHits atomic.Int32
 	loser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		loserHits.Add(1)
 		_, _ = io.ReadAll(r.Body)
-		time.Sleep(150 * time.Millisecond)
-		http.Error(w, `{"error":{"message":"lose"}}`, http.StatusInternalServerError)
+		once.Do(func() { close(loserArrived) })
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			t.Error("winner did not cancel losing attempt")
+		}
 	}))
 	t.Cleanup(loser.Close)
 
@@ -305,9 +315,6 @@ func TestArchiveWave3U2RaceWinnerFailureAttributesWinnerAttempt(t *testing.T) {
 	Handler(inbound.InboundTypeOpenAIChat, c)
 	if !strings.Contains(rec.Body.String(), "moxia_upstream_stream_truncated") {
 		t.Fatalf("truncated race stream missing failure frame: %d %s", rec.Code, rec.Body.String())
-	}
-	if loserHits.Load() == 0 {
-		t.Fatal("loser racer never reached upstream")
 	}
 	archiveWaitAll(t)
 	if err := op.RelayLogSaveDBTask(ctx); err != nil {
