@@ -667,7 +667,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				return err
 			}
 			if len(nativeChunk) > 0 {
-				nativeState.markEmitted(nativeKey)
+				nativeState.markEmitted(nativeKey, nativeChunk)
 			}
 			if meaningfulNow {
 				ra.noteMeaningfulContent()

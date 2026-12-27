@@ -23,6 +23,7 @@ import (
 const nativeResponsesDoneGracePeriod = 500 * time.Millisecond
 
 type nativeResponsesStreamState struct {
+	observer     interface{ ObserveNativeOutput([]byte) }
 	active       bool
 	terminalSeen bool
 	emittedKeys  map[string]bool
@@ -39,7 +40,8 @@ func newNativeResponsesStreamState(ra *relayAttempt, outAdapter model.Outbound) 
 	if !ra.nativeResponsesStreamPassthroughEligible(outAdapter) {
 		return nil
 	}
-	return &nativeResponsesStreamState{active: true, emittedKeys: make(map[string]bool)}
+	observer, _ := ra.inAdapter.(interface{ ObserveNativeOutput([]byte) })
+	return &nativeResponsesStreamState{active: true, emittedKeys: make(map[string]bool), observer: observer}
 }
 
 func (ra *relayAttempt) nativeResponsesStreamPassthroughEligible(outAdapter model.Outbound) bool {
@@ -70,7 +72,7 @@ func (s *nativeResponsesStreamState) disable() {
 	s.pendingBytes = 0
 }
 
-func (s *nativeResponsesStreamState) markEmitted(key string) {
+func (s *nativeResponsesStreamState) markEmitted(key string, chunk []byte) {
 	if s == nil || key == "" {
 		return
 	}
@@ -78,6 +80,10 @@ func (s *nativeResponsesStreamState) markEmitted(key string) {
 		s.emittedKeys = make(map[string]bool)
 	}
 	s.emittedKeys[key] = true
+	if s.observer != nil && strings.HasPrefix(key, "response.output_item.") {
+		_, payload := parseClientSseEvent(string(chunk))
+		s.observer.ObserveNativeOutput([]byte(payload))
+	}
 }
 
 func (s *nativeResponsesStreamState) bufferPrelude(chunk []byte, key string, limit int, closeBody func()) error {
@@ -102,7 +108,7 @@ func (s *nativeResponsesStreamState) takePendingPrelude() []byte {
 	var out []byte
 	for _, chunk := range s.pending {
 		out = append(out, chunk.data...)
-		s.markEmitted(chunk.key)
+		s.markEmitted(chunk.key, chunk.data)
 	}
 	s.pending = nil
 	s.pendingBytes = 0
