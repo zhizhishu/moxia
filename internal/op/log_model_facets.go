@@ -185,6 +185,9 @@ func relayLogModelFacetQuery(ctx context.Context, conn *gorm.DB, startTime, endT
 			column = "actual_model_name"
 		}
 		sub := relayLogModelFacetBase(ctx, conn, startTime, endTime, scoped)
+		if !useActual {
+			sub = sub.Where("COALESCE(" + userRequestModelSQL + ", '') <> ''")
+		}
 		if pattern == "" {
 			return sub
 		}
@@ -285,6 +288,9 @@ func relayLogModelFacetsMemory(startTime, endTime *int, scoped *model.RelayLogSc
 		}
 		if !relayLogMatchScope(row, scoped) {
 			continue
+		}
+		if !useActual {
+			row.RequestModelName = userRequestModel(&row)
 		}
 		relayLogModelFacetAccumulate(counts, sources, row, needle, useActual)
 	}

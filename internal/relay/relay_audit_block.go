@@ -59,6 +59,12 @@ func (h *relayHandlerPhases) finishLocalBlock(reason string) bool {
 	row := buildPreUpstreamRelayLog(ctx, h.c, h.inboundType, h.internalRequest,
 		dbmodel.RelayLogErrorCodeRequestAuditBlocked, preUpstreamErrorStrategy("local_request_audit", reason),
 		h.routingLastHTTPStatus, "request blocked by local audit")
+	// The candidate already carries the mapped model. Only the frozen ingress
+	// name belongs in the request column, including on policy replay.
+	row.RequestModelName = h.requestModel
+	if row.ActualModelName == h.requestModel {
+		row.ActualModelName = "" // No distinct target and no dispatch.
+	}
 	row.ID = h.metrics.LogID
 	if err := op.RelayLogAdd(ctx, row); err != nil {
 		log.Warnf("failed to save blocked relay log: %v", err)

@@ -283,6 +283,41 @@ func assertAuditRelayRecords(t *testing.T, expected ...auditRelayRecord) {
 	}
 }
 
+func TestRequestAuditMappedBlockKeepsClientModel(t *testing.T) {
+	const alias, target = "public-a", "internal-b"
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			f := newAuditRelayFixture(t, auditRelayModerationReply(auditRelayPass), 0.95)
+			up := newProdWireUpstream(t, prodWireChatReply)
+			createPathTestChannel(t, t.Context(), "mapped-audit", outbound.OutboundTypeOpenAIChat, up.baseURL(), target, func(ch *dbmodel.Channel) {
+				ch.ModelMapping = map[string]string{alias: target}
+			})
+			body := fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[{"role":"user","content":"fixture request"}]}`, alias, stream)
+			rec := f.serve(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, body)
+			wire := rec.Body.String()
+			if rec.Code != 200 || len(up.captured()) != 0 || !strings.Contains(wire, `"model":"public-a"`) || !strings.Contains(wire, "content_filter") {
+				t.Fatalf("unexpected refusal: %d %s", rec.Code, wire)
+			}
+			for _, private := range []string{target, auditRelayDecisionsModel, auditRelayOpenAIModel, f.config.Rules[0].ID} {
+				if strings.Contains(wire, private) {
+					t.Fatalf("private value %q in refusal", private)
+				}
+			}
+			if err := op.RelayLogSaveDBTask(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			rows := logsByModel(t, alias)
+			if len(rows) != 1 || rows[0].ActualModelName != target || rows[0].ErrorCode != dbmodel.RelayLogErrorCodeRequestAuditBlocked {
+				t.Fatalf("lost requested or mapped model: %+v", rows)
+			}
+			view := op.RelayLogUserSummary(rows[0])
+			if view.RequestModelName != alias || view.ActualModelName != alias || view.BillingModel != alias {
+				t.Fatalf("wrong user-facing model: %+v", view)
+			}
+		})
+	}
+}
+
 func TestRequestAuditRelayCallCounts(t *testing.T) {
 	localPass := auditRelayRecord{requestaudit.MethodLocal, "pass", false}
 	openaiPass := auditRelayRecord{requestaudit.MethodOpenAI, "pass", true}

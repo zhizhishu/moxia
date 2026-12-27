@@ -252,7 +252,7 @@ func mcpStatsUntil(ctx context.Context, user model.User, days int, until int64) 
 		q := query().Where("id IN ?", recentIDs)
 		if scope.UserProjection {
 			q = q.Select("id, user_id, api_key_id, time, request_endpoint, request_path, request_source, image_count, " +
-				"request_user_agent, request_model_name, request_api_key_name, input_tokens, output_tokens, cache_hit_tokens, " +
+				"request_user_agent, " + userRequestModelSQL + " AS request_model_name, request_api_key_name, input_tokens, output_tokens, cache_hit_tokens, " +
 				"cache_write_tokens, cache_input_tokens, cache_hit_rate, ftut, use_time, cost, error, error_code, error_status, " +
 				"total_attempts, session_key, session_source, route_sticky_hit, is_stream, usage_source, usage_missing_reason, " +
 				"access_plan_slug, access_plan_name, base_input_price, base_output_price")

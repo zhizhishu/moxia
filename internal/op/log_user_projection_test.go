@@ -63,7 +63,8 @@ func TestRelayLogUserProjectionPaths(t *testing.T) {
 	yes, no := true, false
 	rows := []model.RelayLog{
 		{ID: 8101, Time: 8101, UserID: 1, RequestModelName: "A", ActualModelName: "B", UpstreamResponseModel: "C", BillingModel: "B", ChannelId: 991, ChannelName: "hidden-channel", UserName: "hidden-user", Error: "hidden-error", UpstreamModelMismatch: &yes, Cost: 0.37, RequestUserAgent: "ua-test"},
-		{ID: 8102, Time: 8102, UserID: 1, RequestModelName: "", ActualModelName: "B", UpstreamResponseModel: "C", BillingModel: "B", UpstreamModelMismatch: &no},
+		// Before the alias fix an audit denial copied the internal target into both names.
+		{ID: 8102, Time: 8102, UserID: 1, RequestModelName: "anthropic/B", ActualModelName: "anthropic/B", ErrorCode: model.RelayLogErrorCodeRequestAuditBlocked, ErrorStatus: 200, UpstreamModelMismatch: &no},
 		{ID: 8103, Time: 8103, UserID: 2, RequestModelName: "A", ActualModelName: "B"},
 		{ID: 8104, Time: 8104, UserID: 1, RequestModelName: "openai/A", ActualModelName: "anthropic/B", UpstreamResponseModel: "C"},
 	}
@@ -78,6 +79,7 @@ func TestRelayLogUserProjectionPaths(t *testing.T) {
 		{"all", model.RelayLogScope{}, []int64{8101, 8102, 8104}},
 		{"request", model.RelayLogScope{Model: "A"}, []int64{8101}},
 		{"actual", model.RelayLogScope{Model: "B"}, nil},
+		{"legacy-audit-target", model.RelayLogScope{Model: "anthropic/B"}, nil},
 		{"search-request", model.RelayLogScope{Search: "A"}, []int64{8101, 8104}},
 		{"search-actual", model.RelayLogScope{Search: "B"}, nil},
 		{"search-echo", model.RelayLogScope{Search: "C"}, nil},
@@ -175,6 +177,18 @@ func TestRelayLogUserProjectionPaths(t *testing.T) {
 						t.Fatalf("replay got %v want %v", got, tc.want)
 					}
 				})
+			}
+			user := &model.RelayLogScope{UserID: 1, UserProjection: true, Redact: true}
+			legacy, err := RelayLogGetByID(ctx, 8102, user)
+			if err != nil || legacy.RequestModelName != "" || RelayLogUserSummary(*legacy).ActualModelName != "" {
+				t.Fatalf("unsafe historical detail: %+v %v", legacy, err)
+			}
+			facets, err := RelayLogModelFacets(ctx, nil, nil, user, "anthropic", 20, false)
+			if err != nil || len(facets.Items) != 0 {
+				t.Fatalf("hidden model in facets: %+v %v", facets, err)
+			}
+			if RelayLogExportSummary(rows[1], true).RequestModelName != "" || RelayLogExportSummary(rows[1], false).RequestModelName != "anthropic/B" {
+				t.Fatal("historical export crossed user/admin boundary")
 			}
 			adminScope := model.RelayLogScope{UserID: 1, Search: "hidden-channel"}
 			adminRows, err := RelayLogList(ctx, nil, nil, 1, 20, &adminScope)

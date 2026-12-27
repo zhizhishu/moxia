@@ -29,6 +29,7 @@ func RelayLogRedact(relayLog model.RelayLog) model.RelayLog {
 	}
 	// 错误码/状态也必须降级成统一公开值：受限 key 与普通用户拿不到原始上游状态
 	// （例如 429）——否则把 attempts 藏了等于白藏，一个 error_status 就把真相漏完。
+	relayLog.RequestModelName = userRequestModel(&relayLog)
 	status, code := relayLogPublicFailure(relayLog)
 	relayLog.ErrorStatus, relayLog.ErrorCode = status, code
 	// 轮次/等待属于调度诊断，与非管理员摘要同口径。
@@ -214,6 +215,7 @@ func relayLogPublicFailure(relayLog model.RelayLog) (int, string) {
 
 func RelayLogUserSummary(relayLog model.RelayLog) model.RelayLogUserSummary {
 	publicStatus, publicCode := relayLogPublicFailure(relayLog)
+	requested := userRequestModel(&relayLog)
 	return model.RelayLogUserSummary{
 		ID:                relayLog.ID,
 		UserID:            relayLog.UserID,
@@ -222,11 +224,11 @@ func RelayLogUserSummary(relayLog model.RelayLog) model.RelayLogUserSummary {
 		RequestEndpoint:   relayLog.RequestEndpoint,
 		RequestPath:       relayLog.RequestPath,
 		RequestSource:     relayLog.RequestSource,
-		RequestModelName:  relayLog.RequestModelName,
+		RequestModelName:  requested,
 		RequestUserAgent:  relayLog.RequestUserAgent,
 		RequestAPIKeyName: relayLog.RequestAPIKeyName,
 		// Compatibility identity fields use the requested name, including empty historical names.
-		ActualModelName:  relayLog.RequestModelName,
+		ActualModelName:  requested,
 		InputTokens:      relayLog.InputTokens,
 		OutputTokens:     relayLog.OutputTokens,
 		CacheHitTokens:   relayLog.CacheHitTokens,
@@ -254,7 +256,7 @@ func RelayLogUserSummary(relayLog model.RelayLog) model.RelayLogUserSummary {
 		UsageMissingReason: relayLog.UsageMissingReason,
 		AccessPlanSlug:     relayLog.AccessPlanSlug,
 		AccessPlanName:     relayLog.AccessPlanName,
-		BillingModel:       relayLog.RequestModelName,
+		BillingModel:       requested,
 		BaseInputPrice:     relayLog.BaseInputPrice,
 		BaseOutputPrice:    relayLog.BaseOutputPrice,
 	}

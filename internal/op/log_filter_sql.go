@@ -47,14 +47,14 @@ func relayLogApplyScopeRaw(query *gorm.DB, scope *model.RelayLogScope, mode rela
 		// invisible to the DB path — a filter that "works until the row moves from the
 		// in-memory cache into the database".
 		if scope.UserProjection {
-			query = query.Where("LOWER(TRIM(request_model_name)) = ?", m)
+			query = query.Where("LOWER(TRIM("+userRequestModelSQL+")) = ?", m)
 		} else {
 			query = query.Where("LOWER(TRIM(request_model_name)) = ? OR LOWER(TRIM(actual_model_name)) = ?", m, m)
 		}
 	}
 	modelFilterCols := relayLogModelFilterCols
 	if scope.UserProjection {
-		modelFilterCols = []string{"LOWER(TRIM(request_model_name))"}
+		modelFilterCols = []string{"LOWER(TRIM(" + userRequestModelSQL + "))"}
 	}
 	if scope.Provider != "" {
 		providerKey := strings.ToLower(strings.TrimSpace(scope.Provider))

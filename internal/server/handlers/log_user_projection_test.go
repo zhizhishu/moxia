@@ -53,6 +53,8 @@ func TestLogUserProjectionHandlers(t *testing.T) {
 	})
 	yes := true
 	row := model.RelayLog{ID: 9101, Time: 9101, UserID: 17, RequestModelName: "A", ActualModelName: "B", UpstreamResponseModel: "C", BillingModel: "B", ChannelName: "hidden-channel", ChannelId: 992, Cost: 0.42, UpstreamModelMismatch: &yes}
+	row.ErrorStatus, row.ErrorCode = 200, model.RelayLogErrorCodeRequestAuditBlocked
+	row.ErrorStrategy = "local_request_audit;reason=decisions:private-rule;upstream_forwarded=false"
 	if err := db.GetDB().Create(&row).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +95,9 @@ func TestLogUserProjectionHandlers(t *testing.T) {
 		}
 		for _, handler := range []gin.HandlerFunc{listLog, getLog, exportLog} {
 			r := call(handler, "?user_projection=false&user_id=17")
+			if !strings.Contains(r.Body.String(), `"request_model_name":"A"`) || (!admin && strings.Contains(r.Body.String(), "private-rule")) {
+				t.Fatalf("unexpected model or private rule in log: %s", r.Body.String())
+			}
 			actual := "A"
 			if admin {
 				actual = "B"

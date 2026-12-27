@@ -74,7 +74,7 @@ type statsRollupSource struct {
 // GROUP BY 别名/表达式支持程度的差异；不读正文列。
 var statsRollupSourceSQL = "SELECT id, time, COALESCE(user_id,0) AS user_id, COALESCE(api_key_id,0) AS api_key_id" +
 	", COALESCE(channel_id,0) AS channel_id, COALESCE(access_plan_id,0) AS plan_id" +
-	", " + statsModelKeySQL + " AS model_name" +
+	", CASE WHEN " + legacyAuditModelSQL + " THEN 'unknown' ELSE " + statsModelKeySQL + " END AS model_name" +
 	", COALESCE(user_name,'') AS user_name, COALESCE(request_api_key_name,'') AS api_key_name" +
 	", COALESCE(channel_name,'') AS channel_name" +
 	", COALESCE(NULLIF(access_plan_name,''), access_plan_slug, '') AS plan_name" +
