@@ -40,6 +40,11 @@ func ParseUsageReportRange(preset, start, end string) (StatsRange, error) {
 	return parseStatsRangeAt(now.AddDate(0, 0, 1-days).Format("2006-01-02"), now.Format("2006-01-02"), now)
 }
 
+// Old rollups lost the error code when a local denial was folded. A failed
+// bucket without a business channel cannot prove that its name was public.
+// Preserve all counters and the original name for the administrator.
+const publicRollupModelSQL = "CASE WHEN channel_id = 0 AND failed > 0 THEN 'unknown' ELSE model_name END"
+
 // UsageReportGet 读已落库日志 + 日志被删前折叠的 stats_usage_rollups；cost 是记录的收费（含 0）。
 func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f UsageReportFilter) (model.UsageReport, error) {
 	out := model.UsageReport{Start: rng.FromDate, End: rng.ToDate, Group: f.Group, Rows: []model.UsageReportRow{}, Daily: []model.UsageReportDay{}}
@@ -75,6 +80,12 @@ func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f Usa
 		return out, statsRangeErr("group must be user / apikey / model / day")
 	}
 	spec.k2, spec.rk2 = statsModelKeySQL, "model_name"
+	if !actor.IsAdmin() {
+		spec.k2, spec.rk2 = publicUsageModelSQL, publicRollupModelSQL
+		if f.Group == StatsByModel {
+			spec.k1, spec.rk1 = spec.k2, spec.rk2
+		}
+	}
 	// 过滤条件成对追加：relay_logs 与 stats_usage_rollups 的列名不同，但参数同一份。
 	filter := func(where, rollupWhere string, arg any) {
 		spec.extraWhere += where
@@ -88,7 +99,7 @@ func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f Usa
 		filter(" AND api_key_id = ?", " AND api_key_id = ?", f.APIKeyID)
 	}
 	if f.Model != "" {
-		filter(" AND "+statsModelKeySQL+" = ?", " AND model_name = ?", f.Model)
+		filter(" AND "+spec.k2+" = ?", " AND "+spec.rk2+" = ?", f.Model)
 	}
 	scope := statsScope{kind: "usage", actor: actor.ID, role: actor.Role, filter: f}
 	stored, _, err := statsReadSnapshot(ctx, base, scope, spec, rng)

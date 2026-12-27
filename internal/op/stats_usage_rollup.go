@@ -70,11 +70,14 @@ type statsRollupSource struct {
 	WaitTime        int64   `gorm:"column:wait_time"`
 }
 
+// No fallback to a mapped or billing identity for a pre-dispatch denial.
+const publicUsageModelSQL = "CASE WHEN " + legacyAuditModelSQL + " THEN 'unknown' ELSE " + statsModelKeySQL + " END"
+
 // statsRollupSourceSQL 逐行取、不 GROUP BY：分组在 Go 里做，避开三种数据库对
 // GROUP BY 别名/表达式支持程度的差异；不读正文列。
 var statsRollupSourceSQL = "SELECT id, time, COALESCE(user_id,0) AS user_id, COALESCE(api_key_id,0) AS api_key_id" +
 	", COALESCE(channel_id,0) AS channel_id, COALESCE(access_plan_id,0) AS plan_id" +
-	", CASE WHEN " + legacyAuditModelSQL + " THEN 'unknown' ELSE " + statsModelKeySQL + " END AS model_name" +
+	", " + publicUsageModelSQL + " AS model_name" +
 	", COALESCE(user_name,'') AS user_name, COALESCE(request_api_key_name,'') AS api_key_name" +
 	", COALESCE(channel_name,'') AS channel_name" +
 	", COALESCE(NULLIF(access_plan_name,''), access_plan_slug, '') AS plan_name" +

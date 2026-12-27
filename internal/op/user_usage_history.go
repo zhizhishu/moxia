@@ -191,14 +191,14 @@ func relayUsageSnapshot(ctx context.Context, column string, id int, start int64,
 			if !statsRollupReady(tx) {
 				return nil
 			}
-			q = tx.Model(&model.StatsUsageRollup{}).Select("bucket_hour, model_name, "+
+			q = tx.Model(&model.StatsUsageRollup{}).Select("bucket_hour, "+publicRollupModelSQL+" AS model_name, "+
 				"COALESCE(SUM(requests),0) AS requests, COALESCE(SUM(failed),0) AS failed, "+
 				"COALESCE(SUM(input_token),0) AS input_token, COALESCE(SUM(output_token),0) AS output_token, "+
 				"COALESCE(SUM(total_cost),0) AS total_cost").Where(column+" = ?", id)
 			if start > 0 {
 				q = q.Where("bucket_hour >= ?", start)
 			}
-			return q.Group("bucket_hour, model_name").Scan(&rolled).Error
+			return q.Group("bucket_hour, " + publicRollupModelSQL).Scan(&rolled).Error
 		}, opts)
 		if err != nil {
 			return nil, nil, err
