@@ -388,12 +388,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				if err := commitPendingPrelude(); err != nil {
 					return err
 				}
-				// Upstream half-stream truncation: real content already reached the client,
-				// yet the upstream ended with NO terminal marker at all. Synthesizing a
-				// success tail here would fake a completed turn (and record the request as a
-				// success); surface the failure in-band instead. Still return nil: returning
-				// an error after business data was delivered could trigger a channel swap and
-				// opaque replay of the whole body, which the SOP forbids.
+				// A committed stream without a terminal must fail in-band, never replay.
 				if upstreamStreamTruncated() {
 					// 截断不是正常收尾: 先把还原缓冲吐净, 再写带内失败帧。
 					if err := flushRedactRestore(); err != nil {
@@ -554,6 +549,10 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				}
 			}
 			if compacting && (completedNow || eventType == "response.output_item.done") {
+				// The adapter discards duplicate done events; the native wire must agree.
+				if internalStream == nil && !completedNow && (eventClass.itemType == "compaction" || eventClass.itemType == "compaction_summary") {
+					continue
+				}
 				n, valid := compactionResults(internalStream)
 				compactionCount += n
 				if !valid || compactionCount > 1 || (completedNow && compactionCount != 1) {

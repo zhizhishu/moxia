@@ -63,6 +63,7 @@ func TestCompactionV2CompletedRequiresOneUsableDone(t *testing.T) {
 		wantOK     bool
 	}{
 		{"native", compactTestStream(compactTestItem, added, done), true},
+		{"repeatedDone", compactTestStream(compactTestItem, done, done), true},
 		{"rebuilt", compactTestStream(compactTestItem, metadata, done), true},
 		{"terminal", compactTestStream(compactTestItem), true},
 		{"terminalAfterAdded", compactTestStream(compactTestItem, added), true},
