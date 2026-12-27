@@ -79,6 +79,44 @@ func TestMidConversationSystemMessagePlacement(t *testing.T) {
 	})
 }
 
+func TestClaude358NativeSystemBlocksAndDeferredTools(t *testing.T) {
+	const body = `{"model":"claude-opus-5.5","max_tokens":32,"system":[{"type":"text","text":"leading"}],
+		"messages":[{"role":"user","content":"hello"},
+			{"role":"system","content":[{"type":"text","text":"environment","cache_control":{"type":"ephemeral"}}]},
+			{"role":"assistant","content":"reply"},{"role":"system","content":"last context"}],
+		"tools":[{"name":"Read","defer_loading":true,"input_schema":{"type":"object"}},
+			{"name":"Write","defer_loading":false,"input_schema":{"type":"object"}},
+			{"name":"List","input_schema":{"type":"object"}}]}`
+	req, err := (&anthropicModel.MessagesInbound{}).TransformRequest(t.Context(), []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.TransformOptions.AnthropicBetas = []string{"claude-code-20250219", "per-turn-control-2026-07-01"}
+	got := convertToAnthropicRequest(req)
+	if len(got.Messages) != 4 || got.Messages[1].Role != "system" || got.Messages[3].Role != "system" {
+		t.Fatal("native context moved out of the message list")
+	}
+	blocks := got.Messages[1].Content.MultipleContent
+	if len(blocks) != 1 || blocks[0].Text == nil || *blocks[0].Text != "environment" || blocks[0].CacheControl == nil {
+		t.Fatal("native system text or its cache marker was lost")
+	}
+	if text := got.Messages[3].Content.Content; text == nil || *text != "last context" {
+		t.Fatal("native string context was lost")
+	}
+	if top := systemTexts(got); len(top) != 3 || top[2] != "leading" {
+		t.Fatalf("unexpected top-level system: %q", top)
+	}
+	wire, err := json.Marshal(got.Tools)
+	var fields []map[string]json.RawMessage
+	if err != nil || json.Unmarshal(wire, &fields) != nil || len(fields) != 3 ||
+		string(fields[0]["defer_loading"]) != "true" || string(fields[1]["defer_loading"]) != "false" || fields[2]["defer_loading"] != nil {
+		t.Fatalf("deferred tool flags changed: %s (%v)", wire, err)
+	}
+	if other, err := json.Marshal(req.Tools); err != nil || strings.Contains(string(other), "defer_loading") {
+		t.Fatal("provider-specific field leaked into generic tools")
+	}
+}
+
 func systemTexts(req *anthropicModel.MessageRequest) []string {
 	var out []string
 	for _, part := range req.System.MultiplePrompts {

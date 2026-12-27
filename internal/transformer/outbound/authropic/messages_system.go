@@ -49,15 +49,15 @@ func systemPromptHasClaudeAgentIdentity(parts []anthropicModel.SystemPromptPart)
 	return false
 }
 
-// requestKeepsMidConversationSystem reports whether the client asked for the
-// mid-conversation-system beta (claude CLI 2.1.28x sends
-// "mid-conversation-system-2026-04-07" and then places a role:system message
-// INSIDE messages, after the user turn — packet-verified 2026-09-24: golden
-// messages = [user, system(env)] with a 3-block top-level system array). Only
-// then does the outbound keep such messages in place; without the beta the
-// historical hoist-into-system-array behavior is kept (safe for chat clients
-// whose interleaved system messages Anthropic would otherwise reject).
+// Native Anthropic requests preserve the client's message order. For other
+// protocols keep the historical beta gate on interleaved system messages.
 func requestKeepsMidConversationSystem(req *model.InternalLLMRequest) bool {
+	// Native Messages clients can already send role:system inside messages
+	// without the older beta (Claude Code 2.1.358). Hoisting a block array
+	// would both move the context and replace its text with an empty string.
+	if req.TransformOptions.FromAnthropicInbound {
+		return true
+	}
 	for _, beta := range req.TransformOptions.AnthropicBetas {
 		if strings.HasPrefix(strings.TrimSpace(beta), "mid-conversation-system") {
 			return true
@@ -72,7 +72,7 @@ func convertSystemPrompt(req *model.InternalLLMRequest) *anthropicModel.SystemPr
 	for _, msg := range req.Messages {
 		if msg.Role != "system" {
 			if keepMid {
-				// With the mid-conversation beta only the LEADING system run belongs
+				// When keeping inline context, only the LEADING system run belongs
 				// to the top-level array; anything after the first non-system message
 				// stays in messages (see convertMessages).
 				break

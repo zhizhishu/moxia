@@ -382,6 +382,7 @@ type Tool struct {
 	Name         string          `json:"name"`
 	Description  string          `json:"description"`
 	InputSchema  json.RawMessage `json:"input_schema"`
+	DeferLoading *bool           `json:"defer_loading,omitempty"`
 	CacheControl *CacheControl   `json:"cache_control,omitempty"`
 
 	// Raw holds the original, untouched tool object as it arrived from the client.
@@ -432,12 +433,14 @@ func (t Tool) MarshalJSON() ([]byte, error) {
 		Name         string          `json:"name"`
 		Description  string          `json:"description"`
 		InputSchema  json.RawMessage `json:"input_schema"`
+		DeferLoading *bool           `json:"defer_loading,omitempty"`
 		CacheControl *CacheControl   `json:"cache_control,omitempty"`
 	}
 	return EncodeJSONNoHTMLEscape(standardTool{
 		Name:         t.Name,
 		Description:  t.Description,
 		InputSchema:  t.InputSchema,
+		DeferLoading: t.DeferLoading,
 		CacheControl: t.CacheControl,
 	})
 }

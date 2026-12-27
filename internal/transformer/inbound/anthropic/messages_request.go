@@ -313,7 +313,8 @@ func (i *MessagesInbound) TransformRequest(ctx context.Context, body []byte) (*m
 					Description: tool.Description,
 					Parameters:  tool.InputSchema,
 				},
-				CacheControl: convertToLLMCacheControl(tool.CacheControl),
+				CacheControl:          convertToLLMCacheControl(tool.CacheControl),
+				AnthropicDeferLoading: tool.DeferLoading,
 			}
 			tools = append(tools, llmTool)
 			i.inputToken += int64(tokenizer.CountTokens(tool.Name, chatReq.Model))

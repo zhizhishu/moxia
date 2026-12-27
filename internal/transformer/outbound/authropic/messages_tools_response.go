@@ -73,6 +73,7 @@ func convertTools(tools []model.Tool) []anthropicModel.Tool {
 			Name:         tool.Function.Name,
 			Description:  tool.Function.Description,
 			InputSchema:  defaultAnthropicInputSchema(tool.Function.Parameters),
+			DeferLoading: tool.AnthropicDeferLoading,
 			CacheControl: convertCacheControl(tool.CacheControl),
 		})
 	}

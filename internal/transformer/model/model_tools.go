@@ -27,6 +27,9 @@ type Tool struct {
 	// in the standard llm JSON format.
 	RawTool json.RawMessage `json:"-"`
 
+	// Anthropic-only: distinguish an explicit false from an absent field.
+	AnthropicDeferLoading *bool `json:"-"`
+
 	// CacheControl is used for provider-specific cache control (e.g., Anthropic).
 	// This field is not serialized in JSON.
 	CacheControl *CacheControl `json:"-"`
