@@ -41,6 +41,7 @@ export interface LLMChannel {
 }
 
 export interface ModelTestRequest {
+    channel_key_id?: number;
     test_upstream_endpoint?: boolean;
     model?: string;
     models?: string[];
@@ -77,6 +78,7 @@ export interface ModelTestAttempt {
 }
 
 export interface ModelTestResult {
+    response_kind?: 'text' | 'tool_call' | 'reasoning';
     model: string;
     request_model: string;
     upstream_model?: string;

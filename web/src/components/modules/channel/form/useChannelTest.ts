@@ -49,6 +49,15 @@ export function useChannelTest({ formData, channelId, t }: FormContext, { inputV
         max_concurrent: formData.max_concurrent,
         rpm_limit: formData.rpm_limit,
         tpm_limit: formData.tpm_limit,
+        queue_size: formData.queue_size,
+        queue_timeout_ms: formData.queue_timeout_ms,
+        key_select_strategy: formData.key_select_strategy,
+        disable_circuit_breaker: formData.disable_circuit_breaker,
+        circuit_mode: formData.circuit_mode,
+        max_rest_seconds: formData.max_rest_seconds,
+        model_mapping: formData.model_mapping,
+        model_mapping_alias_only: formData.model_mapping_alias_only,
+        thinking_to_content: formData.thinking_to_content,
         base_urls: formData.base_urls.map((item) => ({
             ...item,
             url: normalizeBaseUrlForChannelType(formData.type, item.url),
@@ -122,7 +131,11 @@ export function useChannelTest({ formData, channelId, t }: FormContext, { inputV
                     setChannelTestResult(safeResult);
                     setChannelTestResultEndpoint(endpoint);
                     if (result?.success) {
+                        if (result.response_kind === 'tool_call' || result.response_kind === 'reasoning') {
+                        toast.warning(t('testWithoutText'));
+                    } else {
                         toast.success(t('testOk'));
+                    }
                         return;
                     }
                     toast.error(t('testFail'), { description: safeResult.error });

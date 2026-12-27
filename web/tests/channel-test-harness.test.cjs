@@ -136,11 +136,13 @@ function savedChannel(overrides = {}) {
     return { ...draft(), id: 1, cloak: { mode: 'auto', profile_id: 1 }, ...overrides };
 }
 function dialogHarness(initial = savedChannel()) {
-    const h = hooks(), writes = [];
+    const h = hooks(), writes = [], toasts = [];
+    const record = (kind) => (message) => toasts.push({ kind, message });
     let tree, key;
     let respond = async () => ({ results: [{ success: true, duration_ms: 20 }] });
     const { ChannelTestDialog } = load('src/components/modules/channel/channel-test-dialog.tsx', {
         ...commonMocks, react: h.react,
+        '@/components/common/Toast': { toast: { success: record('success'), error: record('error'), warning: record('warning') } },
         '@/api/endpoints/channel': { ChannelType },
         '@/api/endpoints/model': {
             useModelTest: () => ({ mutateAsync: async (request) => { writes.push(request); return respond(request); } }),
@@ -149,7 +151,7 @@ function dialogHarness(initial = savedChannel()) {
     });
     const props = { channel: initial, open: true, onOpenChange: noop };
     return {
-        writes, props,
+        writes, toasts, props,
         respond(fn) { respond = fn; },
         render() {
             const child = ChannelTestDialog(props);

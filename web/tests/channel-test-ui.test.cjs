@@ -7,6 +7,31 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { formHarness, draft, find, text, CHAT_MODEL, MODERATION_MODEL, EMBEDDING_MODEL } = require('./channel-test-harness.test.cjs');
 
+test('protocol switch preserves the model draft and sends the current alias and key policy', () => {
+    const initial = draft({ type: 2, model: 'draft-a', selected_models: ['draft-a'], custom_model: 'personal',
+        model_mapping: { 'draft-a': 'actual-b' }, model_mapping_alias_only: ['draft-a'], key_select_strategy: 1,
+        circuit_mode: 'gentle', thinking_to_content: true });
+    const h = formHarness(initial);
+    for (const value of ['1', '2']) {
+        const type = find(h.render(), (n) => n.type === 'Select' && find(n, (child) => child.props?.id?.endsWith('-type')).length > 0)[0];
+        assert.ok(type, 'type selector');
+        type.props.onValueChange(value);
+        assert.equal(h.props.formData.type, Number(value));
+        for (const k of ['selected_models', 'model', 'custom_model', 'model_mapping', 'model_mapping_alias_only']) {
+            assert.deepEqual(h.props.formData[k], initial[k]);
+        }
+    }
+    h.render();
+    assert.equal(h.writes.length, 0);
+    h.button().props.onClick();
+    const channel = h.writes[0].request.channel;
+    assert.equal(channel.model_mapping['draft-a'], 'actual-b');
+    assert.deepEqual(channel.model_mapping_alias_only, ['draft-a']);
+    assert.equal(channel.key_select_strategy, 1);
+    assert.equal(channel.circuit_mode, 'gentle');
+    assert.equal(channel.thinking_to_content, true);
+});
+
 test('draft form exposes image choice, transmits selected endpoint/prompt/config only on click', () => {
     const h = formHarness(draft({ capabilities: ['embeddings'], openai_embeddings_path: '/custom/embeddings', openai_images_path: 'https://upstream.example/custom/images' }));
     h.render();

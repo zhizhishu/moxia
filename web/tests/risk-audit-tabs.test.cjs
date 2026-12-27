@@ -164,13 +164,13 @@ test('阶段开关、灰区、始终复判和旧配置默认值往返一致', ()
     }
 });
 
-test('渠道旧版关闭保护显示直连；换类型清模型，立即试探先重置再探测', () => {
+test('渠道旧版关闭保护显示直连；换类型不清模型，立即试探先重置再探测', () => {
     const channel = 'src/components/modules/channel/';
     const { channelProtectionFields } = load(channel + 'channel-utils.ts', {
         '@/api/endpoints/channel': { ChannelType: {} }, '@/lib/model-aliases': {},
     });
     assert.equal(channelProtectionFields({ disable_circuit_breaker: true }).circuit_mode, 'direct');
     assert.equal(channelProtectionFields({ disable_circuit_breaker: true, circuit_mode: 'gentle' }).circuit_mode, 'gentle');
-    assert.match(read(channel + 'form/BasicSections.tsx'), /type, selected_models: \[\]/);
+    assert.doesNotMatch(read(channel + 'form/BasicSections.tsx'), /type, selected_models: \[\]/);
     assert.match(read(channel + 'Card.tsx'), /await resetCircuit\.mutateAsync\([^;]+;\s*await manualProbe\.mutateAsync\(/);
 });

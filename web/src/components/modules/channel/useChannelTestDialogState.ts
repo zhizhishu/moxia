@@ -30,6 +30,7 @@ export const MAX_REPEAT = 500;
 export function useChannelTestDialogState(channel: Channel, open: boolean) {
     const modelTest = useModelTest();
     const failure = channelTestFailureText(channel, useTranslations());
+    const t = useTranslations('channel.form');
     const allModels = useMemo(() => getSelectedChannelModels(channel), [channel]);
     const defaultEndpoint = defaultModelTestEndpointForChannel(channel.type);
 
@@ -304,6 +305,8 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
             });
 
         const jobs: Array<() => Promise<void>> = [];
+        // Run-local counts, not a stale React state snapshot from before the last worker.
+        const counts = { passed: 0, failed: 0, skipped: 0, canceled: 0, withoutText: 0 };
         // 只按计划发：计划就是「勾选端点 × 勾选模型」，没有任何改写。
         for (const { endpoint, model } of plannedJobs) {
             const prompt = makeModelTestPrompt(endpoint);
@@ -322,6 +325,12 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
                         audit_log: !summaryMode,
                     });
                     const r = data.results?.[0];
+                    if (r?.success) {
+                        counts.passed++;
+                        if (r.response_kind === 'tool_call' || r.response_kind === 'reasoning') counts.withoutText++;
+                    } else if (r?.error_code === 'canceled') counts.canceled++;
+                    else if (r?.attempts?.length && r.attempts.every((a) => a.status === 'skipped' || a.status === 'circuit_break')) counts.skipped++;
+                    else counts.failed++;
                     const detail = r?.success ? undefined : failure.result(r);
                     if (summaryMode) {
                         bump(endpoint, model, !!r?.success, r?.duration_ms || 0, r?.error, detail);
@@ -345,6 +354,8 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
                     }
                 } catch (error: unknown) {
                     const msg = failure.request(error);
+                    if (error instanceof Error && error.name === 'AbortError') counts.canceled++;
+                    else counts.failed++;
                     if (summaryMode) bump(endpoint, model, false, 0, error instanceof Error ? error.message : undefined, msg);
                     else setResults((prev) => ({ ...prev, [cellKey(endpoint, model)]: { status: 'error', error: msg } }));
                 }
@@ -368,7 +379,10 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
         });
         try {
             await Promise.all(workers);
-            toast.success(summaryMode ? `测试完成 · ${times} 轮，见下方汇总` : '测试完成，详情见下表（也已写入日志）');
+            const summary = t('testBatchResult', counts);
+            if (counts.passed === jobs.length && counts.withoutText === 0) toast.success(summary);
+            else if (counts.failed === jobs.length) toast.error(summary);
+            else toast.warning(summary);
         } finally {
             setTesting(false);
         }

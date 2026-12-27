@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Plus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { toast } from '@/components/common/Toast';
 import { isCustomOpenAIChat, isOpenAIDecisionsChannel, isOpenAIModerationChannel, isSystemOneChannel, normalizeBaseUrlForChannelType } from './helpers';
 import type { FormContext, ChannelFormProps } from './types';
 
@@ -34,9 +35,14 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
                     onValueChange={(value) => {
                         const type = Number(value) as ChannelType;
                         if (type === formData.type) return;
-                        onFormDataChange({
-                            ...formData, type, selected_models: [], model: '', custom_model: '',
-                        });
+                        // Protocol selection is not a request to erase the model catalog.
+                        const dedicated = (kind: ChannelType) => kind === ChannelType.OpenAIEmbedding ||
+                            isSystemOneChannel(kind) || isOpenAIDecisionsChannel(kind) || isOpenAIModerationChannel(kind);
+                        if ((dedicated(type) || dedicated(formData.type)) &&
+                            (formData.selected_models?.length || formData.model || formData.custom_model || Object.keys(formData.model_mapping ?? {}).length)) {
+                            toast.warning(t('checkModelsAfterProtocolChange'));
+                        }
+                        onFormDataChange((prev) => ({ ...prev, type }));
                     }}
                 >
                     <SelectTrigger id={`${idPrefix}-type`} className="rounded-xl w-full border border-border px-4 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

@@ -240,6 +240,32 @@ test('dialog keeps the stream switch usable when a controllable chat endpoint is
     assert.equal(embeddings.at(-1).stream, false, '嵌入端点仍是 false');
 });
 
+test('batch verdict uses actual results, not successful promise settlement', async () => {
+    for (const [responses, kind] of [
+        [[{ success: false }], 'error'],
+        [[null], 'error'],
+        [[new Error('network')], 'error'],
+        [[{ success: true }, { success: false }], 'warning'],
+        [[{ success: false, attempts: [{ status: 'skipped' }] }], 'warning'],
+        [[{ success: true, response_kind: 'tool_call' }], 'warning'],
+        [[{ success: true }], 'success'],
+    ]) {
+        const h = dialogHarness(savedChannel({ type: 1, model: CHAT_MODEL, selected_models: [CHAT_MODEL] }));
+        let cursor = 0;
+        h.respond(() => {
+            const result = responses[cursor++];
+            if (result instanceof Error) throw result;
+            return { results: result ? [result] : [] };
+        });
+        h.render();
+        h.repeatInput().props.onChange({ target: { value: String(responses.length) } });
+        h.render();
+        await h.run().props.onClick();
+        assert.equal(cursor, responses.length);
+        assert.deepEqual(h.toasts.map((event) => event.kind), [kind]);
+    }
+});
+
 test('dialog summary mode (repeat 2) lists the really requested endpoint and preserves repeat semantics', async () => {
     const h = dialogHarness(savedChannel({ type: 1, model: MODERATION_MODEL, selected_models: [MODERATION_MODEL] }));
     h.render();

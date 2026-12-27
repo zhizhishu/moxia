@@ -287,6 +287,14 @@ export type FetchModelRequest = {
 };
 
 export type ChannelTestConfig = {
+    queue_size?: number;
+    queue_timeout_ms?: number;
+    key_select_strategy?: KeySelectStrategy;
+    circuit_mode?: Channel['circuit_mode'];
+    disable_circuit_breaker?: boolean;
+    max_rest_seconds?: number;
+    thinking_to_content?: boolean;
+    model_mapping_alias_only?: string[];
     capabilities?: string[];
     openai_embeddings_path?: string;
     openai_images_path?: string;
@@ -318,6 +326,7 @@ export type ChannelTestConfig = {
 };
 
 export type ChannelTestRequest = {
+    channel_key_id?: number;
     test_upstream_endpoint?: boolean;
     channel: ChannelTestConfig;
     model?: string;
