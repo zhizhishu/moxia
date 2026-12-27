@@ -71,6 +71,17 @@ func TestHTTPFailureBodyRefusesIncompleteDocuments(t *testing.T) {
 	}
 }
 
+func TestHTTPFailureBodyKnownCompleteAtLimit(t *testing.T) {
+	d := &debugRecorder{start: time.Now(), failuresOnly: true}
+	c := d.begin(1, "", 1, nil, nil)
+	c.end(nil, &http.Response{StatusCode: 502, Header: http.Header{"Content-Length": {"16384"}}}, nil)
+	text := strings.Repeat("a", upstreamErrorBodyLimit)
+	c.errorBody([]byte(text))
+	if c.rec.ErrorBodyState != "complete" || c.rec.ErrorBody != text {
+		t.Fatal("known-length body was not preserved as complete")
+	}
+}
+
 func TestHTTPFailureBodyKeepsRawTextAndMarksTruncation(t *testing.T) {
 	atCap := strings.Repeat("a", upstreamErrorBodyLimit-8) + "sk-tail!"
 	for _, tc := range []struct {
@@ -79,6 +90,8 @@ func TestHTTPFailureBodyKeepsRawTextAndMarksTruncation(t *testing.T) {
 		{"malformed_json_is_raw", "{", "complete", "{"},
 		{"plain_text_is_raw", "upstream said: token=opaque-plain-fixture", "complete", "upstream said: token=opaque-plain-fixture"},
 		{"at_cap_keeps_prefix", atCap, "size_limit", atCap},
+		{"large_adapter_body", atCap + strings.Repeat("z", 1<<20), "size_limit", atCap},
+		{"utf8_boundary", atCap[:len(atCap)-1] + "中", "size_limit", atCap[:len(atCap)-1]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &debugRecorder{start: time.Now(), failuresOnly: true}

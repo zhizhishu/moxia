@@ -8,8 +8,8 @@ import (
 	outbound "github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
-// cc_version=<major.minor.patch>[.<build suffix>] inside the billing system block.
-var claudeBodyCCVersion = regexp.MustCompile(`cc_version=([0-9]+\.[0-9]+\.[0-9]+)`)
+// Only a leading billing system block can declare the client version.
+var claudeBodyCCVersion = regexp.MustCompile(`^x-anthropic-billing-header:\s*cc_version=([0-9]+\.[0-9]+\.[0-9]+)(?:\.[a-zA-Z0-9]+)?;`)
 
 // A genuine Claude Code CLI user-agent: claude-cli/<major.minor.patch> ...
 var claudeCLIUserAgentVersion = regexp.MustCompile(`(?i)^claude-cli/([0-9]+\.[0-9]+\.[0-9]+)`)
@@ -19,11 +19,11 @@ var claudeOutboundUAVersion = regexp.MustCompile(`(?i)(claude-cli/)[0-9]+\.[0-9]
 
 // alignShapedClaudeUserAgent keeps the shaped (cloak auto/always) Claude outbound
 // User-Agent consistent with the version the request itself carries. When the
-// final outbound body names a cc_version (for example a genuine CLI's
+// client billing block names a cc_version (for example a genuine CLI's
 // 2.1.311.00c), or otherwise when the inbound client sent a genuine
 // claude-cli/<ver> User-Agent, the outbound claude-cli version is rewritten to
 // that version instead of contradicting it with the configured/default
-// claude-cli/2.1.337. With no client version at all, the configured setting (or
+// claude-cli/2.1.358. With no client version at all, the configured setting (or
 // the built-in default) stays, which is the same version the synthesized billing
 // cc_version uses. The native cloak=never passthrough (nativeMessages.Active)
 // and an operator-pinned custom User-Agent are left untouched.
@@ -41,9 +41,12 @@ func (ra *relayAttempt) alignShapedClaudeUserAgent(req *http.Request, nativeActi
 	// Prefer a cc_version the client itself sent. A cc_version synthesized later
 	// into the outbound body must not override an explicit inbound claude-cli UA.
 	version := ""
-	if ra.internalRequest != nil {
-		if m := claudeBodyCCVersion.FindSubmatch(ra.internalRequest.RawRequest); m != nil {
-			version = string(m[1])
+	if ra.internalRequest != nil && len(ra.internalRequest.Messages) > 0 {
+		first := ra.internalRequest.Messages[0]
+		if first.Role == "system" && first.Content.Content != nil {
+			if m := claudeBodyCCVersion.FindStringSubmatch(strings.TrimSpace(*first.Content.Content)); m != nil {
+				version = m[1]
+			}
 		}
 	}
 	if version == "" && ra.c != nil && ra.c.Request != nil {

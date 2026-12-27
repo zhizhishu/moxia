@@ -433,10 +433,9 @@ const (
 
 	// DefaultClaudeCLIVersion is the named Claude Code CLI version used to build the user-agent
 	// below. The outbound billing cc_version names the same version (authropic.ClaudeCLIVersion,
-	// suffix ca8), and TestClaudeFingerprintVersionConsistency pins the two so a bump can never
-	// land in only one place. The Stainless package version is 0.128.0 and the node runtime
-	// v26.12.1; the 2.1.301 default converges via LegacyDefaultClaudeHeaderUserAgent21301.
-	DefaultClaudeCLIVersion = "2.1.337"
+	// excluding any client-supplied suffix), and TestClaudeFingerprintVersionConsistency
+	// pins the two together. Stainless 0.128.0 and runtime v26.12.1 are unchanged.
+	DefaultClaudeCLIVersion = "2.1.358"
 
 	// DefaultClaudeHeaderUserAgent is the locally packet-verified Claude Code CLI
 	// user-agent (claude-cli/<DefaultClaudeCLIVersion>).
@@ -521,7 +520,7 @@ const (
 	// DefaultClaudeHeaderPackageVersion is the current X-Stainless-Package-Version default
 	// (seeded into SettingKeyClaudeHeaderPackage). 2.1.294/2.1.296 report 0.128.0 on the wire
 	// (packet-verified 2026-10-10/2026-10-14); 2.1.281 reported 0.112.1, 2.1.198/2.1.212 0.94.0.
-	// The 2.1.337 UA keeps the same package version.
+	// The 2.1.358 CLI keeps the same package version.
 	DefaultClaudeHeaderPackageVersion = "0.128.0"
 
 	// LegacyDefaultClaudeHeaderUserAgent21281 (2.1.281), 21294 (2.1.294) and 21296 (2.1.296) are
@@ -530,10 +529,9 @@ const (
 	LegacyDefaultClaudeHeaderUserAgent21294 = "claude-cli/2.1.294 (external, sdk-cli)"
 	LegacyDefaultClaudeHeaderUserAgent21296 = "claude-cli/2.1.296 (external, sdk-cli)"
 
-	// LegacyDefaultClaudeHeaderUserAgent21301 was the previous Claude header default
-	// (claude-cli/2.1.301). 2.1.337 superseded it; the DB legacy-upgrade map rewrites an exact
-	// match only, so an admin-edited UA (even one built on this prefix) is preserved.
+	// Migrate only exact shipped defaults, never a customized User-Agent.
 	LegacyDefaultClaudeHeaderUserAgent21301 = "claude-cli/2.1.301 (external, sdk-cli)"
+	LegacyDefaultClaudeHeaderUserAgent21337 = "claude-cli/2.1.337 (external, sdk-cli)"
 
 	// LegacyDefaultClaudeHeaderPackage01121 (0.112.1), 0940 (0.94.0) and 0810 (0.81.0) were the
 	// X-Stainless-Package-Version paired with the 2.1.281 / 2.1.198·2.1.212 / 2.1.126 UAs above.
@@ -542,7 +540,7 @@ const (
 	LegacyDefaultClaudeHeaderPackage0810  = "0.81.0"
 
 	// DefaultClaudeHeaderRuntimeVersion is the current X-Stainless-Runtime-Version default — the
-	// bundled node runtime the claude-cli 2.1.337 reports on the wire.
+	// bundled node runtime the claude-cli 2.1.358 reports on the wire.
 	DefaultClaudeHeaderRuntimeVersion = "v26.12.1"
 
 	// LegacyDefaultClaudeHeaderRuntimeV2630 was the X-Stainless-Runtime-Version paired with the

@@ -20,6 +20,8 @@ func TestClaudeFingerprintVersionConsistencyShapedPath(t *testing.T) {
 		{"body_cc_version_auto", "auto", "x-anthropic-billing-header: cc_version=2.1.311.00c; cc_entrypoint=cli;", "claude-cli/2.1.300 (external, cli)", "2.1.311"},
 		{"inbound_cli_ua_only", "always", "", "claude-cli/2.1.320 (external, cli)", "2.1.320"},
 		{"no_client_version_keeps_default", "always", "", "python-requests/2.32", dbmodel.DefaultClaudeCLIVersion},
+		{"ordinary_text_cannot_select_version", "always", "describe cc_version=9.9.9.test", "", "2.1.358"},
+		{"native_358_suffix", "auto", "x-anthropic-billing-header: cc_version=2.1.358.f49; cc_entrypoint=sdk-cli;", "", "2.1.358"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gin.SetMode(gin.TestMode)
@@ -42,6 +44,9 @@ func TestClaudeFingerprintVersionConsistencyShapedPath(t *testing.T) {
 			shots := up.captured()
 			if rec.Code != http.StatusOK || len(shots) != 1 {
 				t.Fatalf("status=%d upstream calls=%d body=%s", rec.Code, len(shots), rec.Body.String())
+			}
+			if strings.HasPrefix(tc.system, "x-anthropic-billing-header:") && !strings.Contains(string(shots[0].body), tc.system) {
+				t.Fatal("original billing block changed")
 			}
 			got := shots[0].header.Get("User-Agent")
 			if !strings.HasPrefix(got, "claude-cli/"+tc.wantVersion+" ") && got != "claude-cli/"+tc.wantVersion {

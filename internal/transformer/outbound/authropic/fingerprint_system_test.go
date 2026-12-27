@@ -150,18 +150,23 @@ func TestSystemFingerprintSuppressedWhenCloakOff(t *testing.T) {
 // (this package cannot import internal/model: cycle).
 func TestClaudeBillingHeaderUsesNamedConstants(t *testing.T) {
 	got := claudeBillingHeaderText()
-	if want := "cc_version=" + ClaudeCLIVersion + "." + ClaudeCLIVersionSuffix + ";"; !strings.Contains(got, want) {
+	if want := "cc_version=" + ClaudeCLIVersion + ";"; !strings.Contains(got, want) {
 		t.Fatalf("billing header %q must carry %q", got, want)
 	}
 }
 
-// TestClaudeBillingHeaderCapturedSuffix pins the billing cc_version against a HARD-CODED
-// literal (not the two constants re-assembled) so a wrong suffix cannot self-certify: the
-// current claude CLI billing header carries cc_version=2.1.337.ca8.
-func TestClaudeBillingHeaderCapturedSuffix(t *testing.T) {
-	const want = "cc_version=2.1.337.ca8;"
-	if got := claudeBillingHeaderText(); !strings.Contains(got, want) {
-		t.Fatalf("billing header %q must carry the captured suffix %q", got, want)
+func TestClaudeBillingHeaderVersionAndClientSuffix(t *testing.T) {
+	if got := claudeBillingHeaderText(); !strings.Contains(got, "cc_version=2.1.358;") {
+		t.Fatalf("unexpected default billing version: %q", got)
+	}
+	// The same 2.1.358 binary produced both suffixes with different messages.
+	for _, version := range []string{"2.1.358.bb5", "2.1.358.f49", "2.1.311.a63"} {
+		original := "x-anthropic-billing-header: cc_version=" + version + "; cc_entrypoint=sdk-cli;"
+		req := &model.InternalLLMRequest{Messages: []model.Message{sysMsg(original)}}
+		got := convertSystemPrompt(req).MultiplePrompts
+		if len(got) == 0 || got[0].Text != original || countPrefix(got, claudeBillingHeaderPrefix) != 1 {
+			t.Fatalf("client billing block changed or duplicated for %s", version)
+		}
 	}
 }
 

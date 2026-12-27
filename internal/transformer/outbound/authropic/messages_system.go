@@ -17,10 +17,10 @@ const claudeBillingHeaderPrefix = "x-anthropic-billing-header:"
 // a SEPARATE literal (DefaultClaudeCLIVersion) for the CLI user-agent, so the two are not
 // composed from one const; relay's TestClaudeFingerprintVersionConsistency pins that the
 // billing cc_version and the user-agent version never drift apart.
-const (
-	ClaudeCLIVersion       = "2.1.337"
-	ClaudeCLIVersionSuffix = "ca8" // build suffix paired with the current CLI version (cc_version 2.1.337.ca8)
-)
+// The optional trailing component varies between requests on the same CLI
+// build. Preserve a caller's complete block in convertSystemPrompt; never
+// replay a sampled suffix on unrelated requests.
+const ClaudeCLIVersion = "2.1.358"
 
 // claudeBillingHeaderText returns the Claude CLI billing-header system block.
 // Real Claude Code requests carry this as the first system text block; upstream
@@ -28,7 +28,7 @@ const (
 // omitting it gets the request risk-rejected (429/503 before the business layer).
 func claudeBillingHeaderText() string {
 	return claudeBillingHeaderPrefix +
-		" cc_version=" + ClaudeCLIVersion + "." + ClaudeCLIVersionSuffix +
+		" cc_version=" + ClaudeCLIVersion +
 		"; cc_entrypoint=sdk-cli;"
 }
 

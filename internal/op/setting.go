@@ -39,6 +39,7 @@ var settingLegacyDefaultUpgrades = map[model.SettingKey]map[string]string{
 		model.LegacyDefaultClaudeHeaderUserAgent21294: model.DefaultClaudeHeaderUserAgent,
 		model.LegacyDefaultClaudeHeaderUserAgent21296: model.DefaultClaudeHeaderUserAgent,
 		model.LegacyDefaultClaudeHeaderUserAgent21301: model.DefaultClaudeHeaderUserAgent,
+		model.LegacyDefaultClaudeHeaderUserAgent21337: model.DefaultClaudeHeaderUserAgent,
 	},
 	model.SettingKeyClaudeHeaderPackage: {
 		model.LegacyDefaultClaudeHeaderPackage0810:  model.DefaultClaudeHeaderPackageVersion,

@@ -72,12 +72,20 @@ func (c *debugCall) captureFailureBody(b []byte, readErr ...error) {
 		state = "read_error"
 	case enc != "" && !strings.EqualFold(enc, "identity"):
 		state = "unsupported_encoding"
-	case len(b) >= upstreamErrorBodyLimit:
-		// The reader stops at the 16KiB boundary: keep the raw prefix the
-		// administrator can read and mark it incomplete.
+	case len(b) > upstreamErrorBodyLimit || (len(b) == upstreamErrorBodyLimit && c.failureHeaders.Get("Content-Length") != strconv.Itoa(len(b))):
+		// Some adapters already read a larger body. Bound the stored prefix before
+		// converting to a string; never read another byte just to detect EOF.
 		state = "size_limit"
-		if utf8.Valid(b) && bytes.IndexByte(b, 0) < 0 {
-			text = string(b)
+		prefix := b[:upstreamErrorBodyLimit]
+		for n := 0; n < utf8.UTFMax-1 && len(prefix) > 0; n++ {
+			_, size := utf8.DecodeLastRune(prefix)
+			if size != 1 || prefix[len(prefix)-1] < utf8.RuneSelf {
+				break
+			}
+			prefix = prefix[:len(prefix)-1]
+		}
+		if utf8.Valid(prefix) && bytes.IndexByte(prefix, 0) < 0 {
+			text = string(prefix)
 		}
 	case !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0:
 		state = "non_text"

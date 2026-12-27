@@ -74,6 +74,7 @@ func TestSettingRefreshCacheUpgradesLegacyShippedDefaults(t *testing.T) {
 		{"claude UA 2.1.294", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21294, model.DefaultClaudeHeaderUserAgent},
 		{"claude UA 2.1.296", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21296, model.DefaultClaudeHeaderUserAgent},
 		{"claude UA 2.1.301", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21301, model.DefaultClaudeHeaderUserAgent},
+		{"claude UA 2.1.337", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21337, model.DefaultClaudeHeaderUserAgent},
 		{"claude package 0.81.0", model.SettingKeyClaudeHeaderPackage, model.LegacyDefaultClaudeHeaderPackage0810, model.DefaultClaudeHeaderPackageVersion},
 		{"claude package 0.94.0", model.SettingKeyClaudeHeaderPackage, model.LegacyDefaultClaudeHeaderPackage0940, model.DefaultClaudeHeaderPackageVersion},
 		{"claude package 0.112.1", model.SettingKeyClaudeHeaderPackage, model.LegacyDefaultClaudeHeaderPackage01121, model.DefaultClaudeHeaderPackageVersion},
@@ -110,7 +111,7 @@ func TestSettingRefreshCacheUpgradesLegacyShippedDefaults(t *testing.T) {
 // must be the literal new default (so a wrong model constant cannot self-certify).
 func TestSettingLegacyUpgradeTableIsExact(t *testing.T) {
 	const (
-		wantClaudeUA = "claude-cli/2.1.337 (external, sdk-cli)"
+		wantClaudeUA = "claude-cli/2.1.358 (external, sdk-cli)"
 		wantClaudeRT = "v26.12.1"
 		wantCodexUA  = "codex_cli_rs/0.180.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.180.0)"
 	)
@@ -121,6 +122,7 @@ func TestSettingLegacyUpgradeTableIsExact(t *testing.T) {
 		want   string
 	}{
 		{model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21301, "claude-cli/2.1.301 (external, sdk-cli)", wantClaudeUA},
+		{model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21337, "claude-cli/2.1.337 (external, sdk-cli)", wantClaudeUA},
 		{model.SettingKeyClaudeHeaderRuntime, model.LegacyDefaultClaudeHeaderRuntimeV2630, "v26.3.0", wantClaudeRT},
 		{model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0163, "codex_cli_rs/0.163.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.163.0)", wantCodexUA},
 		{model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0174, "codex_cli_rs/0.174.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.174.0)", wantCodexUA},
@@ -155,6 +157,7 @@ func TestSettingRefreshCacheKeepsCustomValues(t *testing.T) {
 		value string
 	}{
 		{"claude UA", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21301 + " custom-admin-value"},
+		{"claude UA 337", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21337 + " custom-admin-value"},
 		{"claude runtime", model.SettingKeyClaudeHeaderRuntime, model.LegacyDefaultClaudeHeaderRuntimeV2630 + "-custom"},
 		{"codex UA", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0163 + " custom-admin-value"},
 		{"stream data timeout", model.SettingKeyRelayStreamDataTimeoutSec, "240"},
