@@ -365,6 +365,10 @@ func decisionUserTextUnits(body []byte, requireCurrentText bool) ([]string, bool
 	if !ok {
 		return nil, false
 	}
+	return decisionUnitsFromObject(root, requireCurrentText)
+}
+
+func decisionUnitsFromObject(root map[string]any, requireCurrentText bool) ([]string, bool) {
 	var units []string
 	latestNonText := false
 	finish := func() ([]string, bool) {

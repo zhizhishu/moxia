@@ -72,6 +72,9 @@ func fingerprint(sample []byte, rules []Rule, model string, decisionChannelID in
 		writePart([]byte(r.Instructions))
 		writePart([]byte(strings.Join(r.Literals, "\x1f")))
 		writePart([]byte(r.Action))
+		if r.ReviewToolIntent {
+			writePart([]byte("tool-intent-v1"))
+		}
 		// 阈值按 IEEE-754 位串入哈希：不受浮点转字符串的格式差异影响。
 		var threshold [8]byte
 		binary.LittleEndian.PutUint64(threshold[:], math.Float64bits(r.Threshold))
@@ -294,6 +297,12 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 		method.Sample = string(decision)
 		before := len(out.Findings)
 		fp := scopedDigest(fingerprint(decision, nlRules, method.UpstreamModel, channelID), input.PolicyScope)
+		if audit.withTools {
+			// Equal summaries can hide different arguments/results. Bind the local
+			// cache to this exact body without sending raw tool payloads or hashes.
+			bodyID := sha256.Sum256(input.Body)
+			fp = scopedDigest(fp, string(bodyID[:]))
+		}
 		if sampleUnavailable {
 			method.Uncovered = []string{input.Uncovered}
 			method.Reason = "uncovered input: " + input.Uncovered

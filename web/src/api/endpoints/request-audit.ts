@@ -39,6 +39,7 @@ export type RequestAuditRule = RequestAuditRulePolicy & {
     /** 本地字面词条（next-1130-3，可缺省）：填了先在本地做字面匹配，不等决策模型。 */
     literals?: string[];
     always_review?: boolean;
+    review_tool_intent?: boolean;
 };
 
 /** OpenAI 审查方法块（next-1130-3）：渠道+模型必选无默认，无独立凭据。 */
@@ -154,6 +155,7 @@ function parseRule(item: unknown, index: number): RequestAuditRule {
         enabled: rule.enabled !== false,
         instructions: typeof rule.instructions === 'string' ? rule.instructions : '',
         action: normalizeAction(rule.action), always_review: rule.always_review === true,
+        ...(rule.review_tool_intent === true ? { review_tool_intent: true } : {}),
         threshold: finiteOr(rule.threshold, DEFAULT_REQUEST_AUDIT_THRESHOLD) || DEFAULT_REQUEST_AUDIT_THRESHOLD,
         literals: Array.isArray(rule.literals) ? rule.literals.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : undefined,
     };
@@ -267,6 +269,7 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig, sharedBa
             enabled: rule.enabled,
             instructions: rule.instructions,
             action: rule.action, always_review: rule.always_review || undefined,
+            ...(rule.review_tool_intent === true ? { review_tool_intent: true } : {}),
             threshold: rule.threshold,
             ...(rule.literals && rule.literals.length > 0 ? { literals: rule.literals } : {}),
         })),

@@ -27,6 +27,8 @@ type Rule struct {
 	// Literals are local, case-insensitive substrings. Instructions remain
 	// independent model questions; a rule can use either method or both.
 	Literals []string `json:"literals,omitempty"`
+	// Add structural context only to an already selected decision.
+	ReviewToolIntent bool `json:"review_tool_intent,omitempty"`
 }
 
 func (r *Rule) UnmarshalJSON(raw []byte) error {

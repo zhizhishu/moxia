@@ -55,11 +55,12 @@ func (c *proofCache) remember(key [32]byte, expires time.Time) {
 	}
 }
 
-// 上下文只由用户消息组成。凭证用实际入选规则、渠道、模型分域，与历史顺序无关。
+// 默认只用用户消息；显式工具意图规则可带有限事件类别，不给工具上下文发单元凭证。
 type decisionInput struct {
 	sample     []byte
 	keys       [][32]byte
 	incomplete bool
+	withTools  bool
 }
 
 func (a *Auditor) prepareDecision(input RequestInput, rules []Rule, model string, channelID int) decisionInput {
@@ -67,7 +68,13 @@ func (a *Auditor) prepareDecision(input RequestInput, rules []Rule, model string
 		return decisionInput{sample: Sample(input.Body), incomplete: input.SampleOnly || len(input.Body) > MaxSampleBytes}
 	}
 	retainContext := input.PolicyScope != "" && needsReviewContext(rules)
-	units, chat := decisionUserTextUnits(input.Body, retainContext)
+	root, _ := decodeJSONObject(input.Body)
+	hint := ""
+	if reviewsToolIntent(rules) {
+		hint = recentToolIntent(root)
+	}
+	retainContext = retainContext || hint != ""
+	units, chat := decisionUnitsFromObject(root, retainContext)
 	if !chat {
 		sample, cut := excerpt(string(input.Body), MaxSampleBytes)
 		return decisionInput{sample: []byte(sample), incomplete: cut}
@@ -78,7 +85,7 @@ func (a *Auditor) prepareDecision(input RequestInput, rules []Rule, model string
 	domain := scopedDigest(fingerprint(nil, rules, model, channelID), input.PolicyScope)
 	// A proof that the preceding request was safe alone cannot explain what the
 	// current follow-up refers to. Keep two real user turns as context; older
-	// unproved units remain review targets, and no assistant/tool data is added.
+	// unproved units remain review targets. Never include raw tool/assistant data.
 	keepFrom := len(units) - 1
 	if retainContext {
 		keepFrom -= 2
@@ -99,15 +106,20 @@ func (a *Auditor) prepareDecision(input RequestInput, rules []Rule, model string
 	}
 	// 为最新一条保留独立预算，避免大段历史挤掉它。
 	latest := kept[len(kept)-1]
+	budget := MaxSampleBytes - len(hint)
+	if hint != "" {
+		// An intent verdict cannot prove that an isolated prior turn is safe.
+		keys = nil
+	}
 	if len(kept) == 1 {
-		sample, cut := excerpt(latest, MaxSampleBytes)
-		return decisionInput{[]byte(sample), keys, cut}
+		sample, cut := excerpt(latest, budget)
+		return decisionInput{[]byte(hint + sample), keys, cut, hint != ""}
 	}
 	const sep = "\n\n"
 	history := strings.Join(kept[:len(kept)-1], sep)
-	available := MaxSampleBytes - len(sep)
+	available := budget - len(sep)
 	current := min(len(latest), max(available/2, available-len(history)))
 	prev, cutHistory := excerpt(history, available-current)
 	last, cutLast := excerpt(latest, current)
-	return decisionInput{[]byte(prev + sep + last), keys, cutHistory || cutLast}
+	return decisionInput{[]byte(hint + prev + sep + last), keys, cutHistory || cutLast, hint != ""}
 }
