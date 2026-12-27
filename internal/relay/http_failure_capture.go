@@ -73,19 +73,27 @@ func (c *debugCall) captureFailureBody(b []byte, readErr ...error) {
 		state = "read_error"
 	case enc != "" && !strings.EqualFold(enc, "identity"):
 		state = "unsupported_encoding"
-	case !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0:
-		state = "non_text"
 	case len(b) > maxFailureDocumentBytes:
 		state = "size_limit"
+	case !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0:
+		state = "non_text"
 	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
 	c.failureHeaders = nil
-	text := ""
-	if state == "complete" {
-		if len(b) > maxFailureDocumentBytes-c.d.bodyBytes {
-			state = "row_limit"
-		} else {
+	var text string
+	if state == "complete" || state == "size_limit" {
+		remaining := maxFailureDocumentBytes - c.d.bodyBytes
+		if len(b) > remaining {
+			if state == "complete" {
+				state = "row_limit"
+			}
+			for remaining > 0 && !utf8.RuneStart(b[remaining]) {
+				remaining--
+			}
+			b = b[:remaining]
+		}
+		if utf8.Valid(b) && bytes.IndexByte(b, 0) < 0 {
 			text = string(b)
 			c.d.bodyBytes += len(b)
 		}

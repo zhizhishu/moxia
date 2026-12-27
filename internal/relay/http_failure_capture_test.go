@@ -105,15 +105,14 @@ func TestHTTPFailureBodyPreservesReceivedText(t *testing.T) {
 
 func TestHTTPFailureBodyOverflowIsExplicit(t *testing.T) {
 	d := &debugRecorder{start: time.Now(), failuresOnly: true}
-	for _, n := range []int{maxFailureDocumentBytes + 1, maxFailureDocumentBytes, 1} {
+	for _, n := range []int{maxFailureDocumentBytes + 1, 1} {
 		c := d.begin(1, "", 1, nil, nil)
 		c.end(nil, &http.Response{StatusCode: 502}, nil)
 		c.errorBody([]byte(strings.Repeat("a", n)))
 	}
 	info := d.build(0, time.Time{})
-	if info == nil || !info.Truncated || len(info.Calls) != 3 || info.Calls[0].ErrorBodyState != "size_limit" ||
-		len(info.Calls[1].ErrorBody) != maxFailureDocumentBytes || info.Calls[1].ErrorBodyState != "complete" ||
-		info.Calls[2].ErrorBodyState != "row_limit" {
+	if info == nil || !info.Truncated || len(info.Calls) != 2 || info.Calls[0].ErrorBodyState != "size_limit" ||
+		len(info.Calls[0].ErrorBody) != maxFailureDocumentBytes || info.Calls[1].ErrorBodyState != "row_limit" {
 		t.Fatal("overflow must remain visible without dropping an already accepted error body")
 	}
 }

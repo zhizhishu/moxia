@@ -16,7 +16,7 @@ func TestRequestAuditRecordPreservesStoredText(t *testing.T) {
 	snapshot.Channels.Set(id, model.Channel{CustomHeader: []model.CustomHeader{{HeaderKey: "X-Region", HeaderValue: "east"}}})
 	t.Cleanup(func() { snapshot.Channels.Del(id) })
 	rec := model.RequestAuditRecord{RelayLogID: 71244, Verdict: "block", SampleText: "east & west", Reason: "east"}
-	if err := RequestAuditRecordCreate(ctx, &rec); err != nil {
+	if err := RequestAuditRecordCreate(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
 	got, _, err := RequestAuditRecordList(ctx, RequestAuditRecordListFilter{RelayLogID: rec.RelayLogID})

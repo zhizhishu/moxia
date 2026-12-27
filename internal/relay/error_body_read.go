@@ -83,14 +83,16 @@ func readErrorBodyLimited(body io.ReadCloser, limit int64) ([]byte, error) {
 }
 
 // Keep the existing 16 KiB classification input independent from admin evidence.
-// A request's failure documents share the async image adapter's existing 8 MiB
-// safety budget. Read one extra byte to distinguish EOF from an oversized body.
-const maxFailureDocumentBytes = imageTaskUpstreamReadLimit
+// Retain one bounded set of failure documents per request, not per retry.
+// Read one extra byte to distinguish EOF from an oversized body.
+const maxFailureDocumentBytes = 8 << 20
 
 func (c *debugCall) readErrorResponse(resp *http.Response) ([]byte, error) {
 	limit := upstreamErrorBodyLimit
 	if c != nil && !c.d.scoped {
-		limit = maxFailureDocumentBytes + 1
+		c.d.mu.Lock()
+		limit = max(limit, maxFailureDocumentBytes-c.d.bodyBytes+1)
+		c.d.mu.Unlock()
 	}
 	b, err := readErrorBodyFromResponse(resp, int64(limit))
 	c.errorBody(b, err)

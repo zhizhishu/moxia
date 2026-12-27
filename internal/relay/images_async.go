@@ -718,10 +718,10 @@ func ImageTaskRunUpstream(
 	// 响应关闭点就在上面：读完（或被限制截断）后由 defer 关闭，然后在函数返回时上面的
 	// Release 归还在途并发位。两个 defer 的登记顺序保证 body 先关、并发位后还。
 
-	respBody, readErr := io.ReadAll(io.LimitReader(respUp.Body, imageTaskUpstreamReadLimit))
-
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
+		respBody, readErr := readErrorBodyFromResponse(respUp, imageTaskUpstreamReadLimit+1)
 		debugCall.errorBody(respBody, readErr)
+		respBody = respBody[:min(len(respBody), imageTaskUpstreamReadLimit)]
 		// 上游错误体的摘要（经 xredact 脱敏 + 截断）留给运维诊断；
 		// 它进的是 image_tasks.error_message 与本次 Warn 日志，不是 result_json。
 		summary := upstreamBodySummary(string(respBody), attemptAuditSecrets(channel, channelKey)...)
@@ -730,6 +730,7 @@ func ImageTaskRunUpstream(
 		}
 		return respUp.StatusCode, respBody, fmt.Sprintf("upstream returned status %d: %s", respUp.StatusCode, summary), nil
 	}
+	respBody, readErr := io.ReadAll(io.LimitReader(respUp.Body, imageTaskUpstreamReadLimit))
 	if readErr != nil {
 		return respUp.StatusCode, respBody, "", fmt.Errorf("failed to read upstream image response: %w", readErr)
 	}

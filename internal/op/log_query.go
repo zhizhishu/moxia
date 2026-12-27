@@ -77,7 +77,7 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 			}
 			// Resolve global metadata before reserving a read connection for the page.
 			ready, complete, cursor := relayLogPageSearchState(ctx, search)
-			if dbLimit <= relayLogTwoPhaseMaxIDs {
+			if !keepContent && dbLimit <= relayLogTwoPhaseMaxIDs {
 				// Two-phase read for interactive pages: first pluck ONLY the ids that match the
 				// filter (ORDER+LIMIT), then fetch the full rows for just those ids. A
 				// severity-filtered list used to WHERE on TRIM(error)/total_attempts, which sits

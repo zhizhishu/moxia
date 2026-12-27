@@ -93,6 +93,11 @@ func RelayLogStreamExportNDJSON(ctx context.Context, w io.Writer, startTime, end
 	if pageSize < 1 {
 		pageSize = 5000
 	}
+	// Full records can include large upstream failure documents. Keep the
+	// streaming export incremental rather than loading 5,000 details at once.
+	if !userSummary {
+		pageSize = min(pageSize, 32)
+	}
 	encoder := json.NewEncoder(viewer.Writer(ctx, w, scope, userSummary))
 	header := RelayLogExportHeader{
 		Type:          RelayLogExportSchemaMoxia,
