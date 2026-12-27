@@ -82,26 +82,38 @@ func TestHTTPFailureBodyKnownCompleteAtLimit(t *testing.T) {
 	}
 }
 
-func TestHTTPFailureBodyKeepsRawTextAndMarksTruncation(t *testing.T) {
-	atCap := strings.Repeat("a", upstreamErrorBodyLimit-8) + "sk-tail!"
-	for _, tc := range []struct {
-		name, text, state, want string
-	}{
-		{"malformed_json_is_raw", "{", "complete", "{"},
-		{"plain_text_is_raw", "upstream said: token=opaque-plain-fixture", "complete", "upstream said: token=opaque-plain-fixture"},
-		{"at_cap_keeps_prefix", atCap, "size_limit", atCap},
-		{"large_adapter_body", atCap + strings.Repeat("z", 1<<20), "size_limit", atCap},
-		{"utf8_boundary", atCap[:len(atCap)-1] + "中", "size_limit", atCap[:len(atCap)-1]},
+func TestHTTPFailureBodyPreservesReceivedText(t *testing.T) {
+	for name, text := range map[string]string{
+		"malformed_json": "{",
+		"plain_text":     "upstream said: token=opaque-plain-fixture",
+		"at_old_limit":   strings.Repeat("a", upstreamErrorBodyLimit),
+		"large_adapter":  strings.Repeat("z", 1<<20) + "end-of-document",
+		"utf8_boundary":  strings.Repeat("a", upstreamErrorBodyLimit-1) + "中文",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			d := &debugRecorder{start: time.Now(), failuresOnly: true}
 			c := d.begin(1, "", 1, []string{"opaque-plain-fixture"}, nil)
 			c.end(nil, &http.Response{StatusCode: 502}, nil)
-			c.errorBody([]byte(tc.text))
+			c.errorBody([]byte(text))
 			info := d.build(0, time.Time{})
-			if len(info.Calls) != 1 || info.Calls[0].ErrorBodyState != tc.state || info.Calls[0].ErrorBody != tc.want {
-				t.Fatalf("state=%q body=%q", info.Calls[0].ErrorBodyState, info.Calls[0].ErrorBody)
+			if info == nil || info.Truncated || len(info.Calls) != 1 || info.Calls[0].ErrorBodyState != "complete" || info.Calls[0].ErrorBody != text {
+				t.Fatal("administrator error document was lost or rewritten")
 			}
 		})
+	}
+}
+
+func TestHTTPFailureBodyOverflowIsExplicit(t *testing.T) {
+	d := &debugRecorder{start: time.Now(), failuresOnly: true}
+	for _, n := range []int{maxFailureDocumentBytes + 1, maxFailureDocumentBytes, 1} {
+		c := d.begin(1, "", 1, nil, nil)
+		c.end(nil, &http.Response{StatusCode: 502}, nil)
+		c.errorBody([]byte(strings.Repeat("a", n)))
+	}
+	info := d.build(0, time.Time{})
+	if info == nil || !info.Truncated || len(info.Calls) != 3 || info.Calls[0].ErrorBodyState != "size_limit" ||
+		len(info.Calls[1].ErrorBody) != maxFailureDocumentBytes || info.Calls[1].ErrorBodyState != "complete" ||
+		info.Calls[2].ErrorBodyState != "row_limit" {
+		t.Fatal("overflow must remain visible without dropping an already accepted error body")
 	}
 }

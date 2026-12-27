@@ -46,7 +46,15 @@ func TestHistoricalTranscriptViewsByRoleAndFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := []model.RelayLog{
-		{ID: 81001, Time: 12345, UserID: owner, APIKeyID: archivedKey, RequestContent: userText, ResponseContent: "reply " + userText + " " + channelKey},
+		{
+			ID: 81001, Time: 12345, UserID: owner, APIKeyID: archivedKey,
+			RequestContent:      userText + " " + channelKey,
+			UpstreamRequestBody: `{"tools":[{"arguments":"` + channelKey + `"}]}`,
+			ResponseContent:     "reply " + userText + " " + channelKey,
+			DebugInfo: &model.RelayLogDebugInfo{Calls: []model.RelayLogDebugCall{{
+				Status: 502, ErrorBody: "error document " + channelKey,
+			}}},
+		},
 		{ID: 81002, Time: 12345, UserID: owner + 1, APIKeyID: archivedKey + 1, RequestContent: "other-user-secret", RequestModelName: "other-only-model"},
 	}
 	if err := db.GetDB().Create(&rows).Error; err != nil {
@@ -75,7 +83,8 @@ func TestHistoricalTranscriptViewsByRoleAndFilter(t *testing.T) {
 			r := call(tc.h, who, "81001", tc.query)
 			body := r.Body.String()
 			full := tc.full && i == 1
-			if r.Code != 200 || !strings.Contains(body, "81001") || strings.Contains(body, "other-only-model") || strings.Contains(body, channelKey) ||
+			if r.Code != 200 || !strings.Contains(body, "81001") || strings.Contains(body, "other-only-model") ||
+				strings.Contains(body, channelKey) != full || strings.Contains(body, "error document "+channelKey) != full ||
 				strings.Contains(body, userText) != full || strings.Contains(body, "reply "+userText) != full {
 				t.Fatalf("wrong role/content for case %s/%d: status %d", tc.query, i, r.Code)
 			}
@@ -98,7 +107,10 @@ func TestHistoricalTranscriptViewsByRoleAndFilter(t *testing.T) {
 	}
 	r := call(getLog, users[1], "81001", filters)
 	var detail struct{ Data model.RelayLog }
-	if err := json.Unmarshal(r.Body.Bytes(), &detail); err != nil || detail.Data.ResponseContent != "reply "+userText+" [已省略]" {
-		t.Fatal("admin copy lost content beyond operator material")
+	if err := json.Unmarshal(r.Body.Bytes(), &detail); err != nil || detail.Data.RequestContent != rows[0].RequestContent ||
+		detail.Data.ResponseContent != rows[0].ResponseContent || detail.Data.UpstreamRequestBody != rows[0].UpstreamRequestBody ||
+		detail.Data.DebugInfo == nil || len(detail.Data.DebugInfo.Calls) != 1 ||
+		detail.Data.DebugInfo.Calls[0].ErrorBody != rows[0].DebugInfo.Calls[0].ErrorBody {
+		t.Fatal("admin detail rewrote the stored transcript or failure document")
 	}
 }

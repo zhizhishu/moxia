@@ -15,10 +15,11 @@ import (
 func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize int, scope *model.RelayLogScope) ([]model.RelayLog, error) {
 	// 导出「完整正文」时才取那两列；列表页照旧 omitting，避免把几十 KB/行的正文
 	// 拉进内存又立刻清掉。见 model.RelayLogScope.IncludeContent 的说明。
-	keepContent := scope != nil && scope.IncludeContent && !scope.Redact
+	keepContent := scope != nil && scope.IncludeContent && !scope.Redact && !scope.UserProjection
 	contentOmit := []string{"request_content", "response_content", "upstream_request_body", "model_audit_report", "debug_info"}
 	if keepContent {
-		contentOmit = []string{"model_audit_report", "debug_info"}
+		// Explicit admin NDJSON exports must match cache-hit rows after flush.
+		contentOmit = []string{"model_audit_report"}
 	}
 	enabled, err := SettingGetBool(model.SettingKeyRelayLogKeepEnabled)
 	if err != nil {

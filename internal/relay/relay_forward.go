@@ -134,8 +134,7 @@ retryWithAdapter:
 		// 🔴 必须走带预算的读取：LimitReader 只限字节数不限时间，上游发完头就沉默时
 		// 这里的裸 ReadAll 会把整个 relay 协程挂死（连带 defer 的 UserReleaseQuota
 		// 不执行 → 用户在途额度永久占用）。见 error_body_read.go。
-		body, err := readErrorBodyFromResponse(response)
-		ra.debugErrorBody(body, err)
+		body, err := ra.debugCall.readErrorResponse(response)
 		if err != nil {
 			return response.StatusCode, fmt.Errorf("failed to read response body: %w", err)
 		}

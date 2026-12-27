@@ -29,17 +29,15 @@ const (
 	MaxLogDebugAutoOffHours = 168
 )
 
-// 调试详情的体量上限。每一项都有上限，整份再有一个总上限，
-// 保证「调试开着跑一天」也不会把日志表撑爆。
+// 调试元数据预算与 HTTP 错误文档分开；后者在采集和日志排队时按实际字节计量。
 const (
 	RelayLogDebugMaxCalls        = 12        // 最多记录 12 次上游调用（重试/换家/竞速）
 	RelayLogDebugMaxHeaders      = 64        // 每组请求头/响应头最多 64 个
 	RelayLogDebugMaxHeaderValue  = 512       // 单个头的值最多 512 字节
-	RelayLogDebugMaxErrorBody    = 16 * 1024 // decoded error text; never store a partial secret
 	RelayLogDebugMaxRouteTrace   = 4 * 1024  // 选路说明最多 4KB
 	RelayLogDebugMaxNotes        = 8         // 每次调用最多 8 条备注
 	RelayLogDebugMaxRoutes       = 8         // 最多记 8 次选路（正常 / 回退 / 救援重选）
-	RelayLogDebugMaxTotalBytes   = 48 * 1024 // 整份调试详情序列化后最多 48KB
+	RelayLogDebugMaxTotalBytes   = 48 * 1024 // 不含错误文档的调试元数据预算
 	RelayLogDebugRetentionDays   = 3         // 调试详情只留 3 天，过期只清这一列，日志本身照常保留
 	RelayLogDebugHeaderHiddenTag = "[已隐藏]"
 )
@@ -142,7 +140,7 @@ type RelayLogDebugCall struct {
 	ResponseHeaders []RelayLogDebugHeader `json:"response_headers,omitempty"`
 	// Error 是这次调用在拿到响应头之前的错误（连接失败、超时等）。
 	Error string `json:"error,omitempty"`
-	// ErrorBody preserves a complete, credential-masked HTTP error document; ErrorBodyState explains omissions.
+	// ErrorBody is the original text in the authorized detail view. ErrorBodyState explains omissions.
 	ErrorBody      string `json:"error_body,omitempty"`
 	ErrorBodyState string `json:"error_body_state,omitempty"`
 	// Notes 是这次调用之后网关做了什么（同 Key 改发、降级等）。

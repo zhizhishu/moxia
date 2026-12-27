@@ -5,10 +5,15 @@ import (
 	"strings"
 	"testing"
 
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/snapshot"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func TestSubmittedTranscriptSurvivesCandidateRewriteWithoutRawFields(t *testing.T) {
+	const id = -72143
+	snapshot.Channels.Set(id, dbmodel.Channel{CustomHeader: []dbmodel.CustomHeader{{HeaderKey: "X-Region", HeaderValue: "sample"}}})
+	t.Cleanup(func() { snapshot.Channels.Del(id) })
 	original := "  sample sk-SYNTHETIC-USER-ONLY, AKIAABCDEFGHIJKLMNOP, Bearer TEST-ONLY  "
 	req := &model.InternalLLMRequest{
 		Model:      "fixture",

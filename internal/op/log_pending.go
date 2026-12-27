@@ -99,10 +99,13 @@ func relayLogPendingBytesOf(relayLog model.RelayLog) int64 {
 		n += relayLogPendingCacheSummaryBytes(a.CacheSummary)
 	}
 
-	// 调试详情：已有 48 KiB 序列化上界（model.RelayLogDebugMaxTotalBytes，见
-	// relay/debug_capture.go capDebugInfo），这里直接用常量当上界，不逐字段重算。
-	if relayLog.DebugInfo != nil {
+	// Metadata is bounded separately; charge each retained failure document
+	// by its actual in-memory length without serializing on the relay path.
+	if info := relayLog.DebugInfo; info != nil {
 		n += model.RelayLogDebugMaxTotalBytes + 512
+		for i := range info.Calls {
+			n += int64(len(info.Calls[i].ErrorBody))
+		}
 	}
 
 	// 被动观察三层：都不依赖 json.Marshal，但都有自己的 slice/string。

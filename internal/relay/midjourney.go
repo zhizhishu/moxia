@@ -413,8 +413,7 @@ func midjourneyForward(ctx context.Context, c *gin.Context, method, upstreamPath
 
 	upstreamCT := respUp.Header.Get("Content-Type")
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
-		b, bodyErr := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
-		debugCall.errorBody(b, bodyErr)
+		b, _ := debugCall.readErrorResponse(respUp)
 		return respUp.StatusCode, nil, upstreamCT, newUpstreamError(respUp.StatusCode, b)
 	}
 	respBody, err := io.ReadAll(io.LimitReader(respUp.Body, midjourneyResponseBodyLimit))

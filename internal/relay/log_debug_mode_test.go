@@ -533,6 +533,7 @@ func TestInboundDebugHeadersKeepAuthorizedCopy(t *testing.T) {
 }
 
 func TestCapDebugInfoStaysUnderTotalLimit(t *testing.T) {
+	const errorBytes = 17 * 1024
 	big := strings.Repeat("v", dbmodel.RelayLogDebugMaxHeaderValue)
 	headers := make([]dbmodel.RelayLogDebugHeader, dbmodel.RelayLogDebugMaxHeaders)
 	for i := range headers {
@@ -542,10 +543,19 @@ func TestCapDebugInfoStaysUnderTotalLimit(t *testing.T) {
 	for i := 0; i < dbmodel.RelayLogDebugMaxCalls; i++ {
 		info.Calls = append(info.Calls, dbmodel.RelayLogDebugCall{
 			ChannelID: i, RequestHeaders: headers, ResponseHeaders: headers,
-			ErrorBody: strings.Repeat("e", dbmodel.RelayLogDebugMaxErrorBody),
+			ErrorBody: strings.Repeat("e", errorBytes),
 		})
 	}
 	capDebugInfo(info)
+	if len(info.Calls) != dbmodel.RelayLogDebugMaxCalls {
+		t.Fatal("metadata trimming dropped error documents")
+	}
+	for i := range info.Calls {
+		if len(info.Calls[i].ErrorBody) != errorBytes {
+			t.Fatal("metadata trimming clipped the upstream document")
+		}
+		info.Calls[i].ErrorBody = "" // Measure the independently bounded metadata.
+	}
 	raw, _ := json.Marshal(info)
 	if len(raw) > dbmodel.RelayLogDebugMaxTotalBytes {
 		t.Fatalf("capped debug_info still %d bytes (cap %d)", len(raw), dbmodel.RelayLogDebugMaxTotalBytes)

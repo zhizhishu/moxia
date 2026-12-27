@@ -14,7 +14,7 @@ import (
 // 就是要看到客户端发来/收到的原文，抓滥用。所以 request_content / response_content
 // 这两列（以及客户端校验、图片/原始协议/视频/异步图片等所有落库路径的客户端
 // 正文）按原文存储，只做剥离内联二进制、图片占位、长度截断（capLogColumn）。
-// 上游凭据仍照旧打码：调试捕获（debug_capture.go）里的上游响应体/传输错误/URL key、
+// 授权详情中的错误文档保留收到的原文；凭据保护仍适用于传输错误/URL key、
 // 上游错误摘要（upstream_error.go + admin_safe_upstream.go，B01 起含 AKIA 等形状）
 // 与探测/modeltest 路径的 xredact 打码不变。客户端发来的请求体/提示词是用户内容，
 // 里面出现的密钥一律原样保留供管理员审查，不套上游凭据遮蔽。

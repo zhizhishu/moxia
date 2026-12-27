@@ -319,8 +319,7 @@ func rawProtocolAttemptWithGate(
 
 	upstreamCT = respUp.Header.Get("Content-Type")
 	if respUp.StatusCode < 200 || respUp.StatusCode >= 300 {
-		b, bodyErr := io.ReadAll(io.LimitReader(respUp.Body, upstreamErrorBodyLimit))
-		debugCall.errorBody(b, bodyErr)
+		b, _ := debugCall.readErrorResponse(respUp)
 		upErr := newUpstreamError(respUp.StatusCode, b)
 		log.Warnf("raw protocol upstream returned non-2xx: protocol=%s status=%d code=%s strategy=%s", options.Name, upErr.StatusCode(), upErr.ErrorCode(), upErr.Strategy())
 		return respUp.StatusCode, false, nil, upstreamCT, "", upErr

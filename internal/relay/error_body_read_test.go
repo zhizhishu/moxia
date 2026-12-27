@@ -3,6 +3,7 @@ package relay
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -61,7 +62,7 @@ func TestReadErrorBodyBoundedOnSilentUpstream(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		body, err := readErrorBodyFromResponse(resp)
+		body, err := readErrorBodyFromResponse(resp, upstreamErrorBodyLimit)
 		done <- outcome{body, err}
 	}()
 
@@ -92,12 +93,37 @@ func TestReadErrorBodyReadsNormalErrorBody(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	resp := fetchErrorResponse(t, srv.URL)
-	body, err := readErrorBodyFromResponse(resp)
+	body, err := readErrorBodyFromResponse(resp, upstreamErrorBodyLimit)
 	if err != nil {
 		t.Fatalf("完整的错误体必须读成功，got %v", err)
 	}
 	if string(body) != payload {
 		t.Fatalf("error body = %q, want %q", string(body), payload)
+	}
+}
+
+func TestReadErrorBodyPreservesLongAdminDocumentOnly(t *testing.T) {
+	payload := `{"error":{"message":"` + strings.Repeat("中文 <>& ", 16000) + `end-of-document"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(payload))
+	}))
+	t.Cleanup(srv.Close)
+	resp := fetchErrorResponse(t, srv.URL)
+	d := &debugRecorder{start: time.Now(), failuresOnly: true}
+	call := d.begin(1, "", 1, nil, nil)
+	call.end(nil, resp, nil)
+	classified, err := call.readErrorResponse(resp)
+	if err != nil || string(classified) != payload[:upstreamErrorBodyLimit] {
+		t.Fatalf("classification input changed: %d bytes, err=%v", len(classified), err)
+	}
+	info := d.build(0, time.Time{})
+	if info == nil || info.Truncated || len(info.Calls) != 1 || info.Calls[0].ErrorBody != payload || info.Calls[0].ErrorBodyState != "complete" {
+		t.Fatal("administrator lost the complete upstream error document")
+	}
+	_, _, _, msg := relayErrorResponseFor(newUpstreamError(502, classified), clientErrorScope{})
+	if strings.Contains(msg, "中文") || strings.Contains(msg, "end-of-document") {
+		t.Fatal("private document escaped to downstream error")
 	}
 }
 

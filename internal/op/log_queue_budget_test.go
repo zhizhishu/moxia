@@ -88,6 +88,9 @@ func TestRelayLogPendingBudgetEstimatorCountsEveryDynamicField(t *testing.T) {
 		"debug_info": {func(l *model.RelayLog) {
 			l.DebugInfo = &model.RelayLogDebugInfo{}
 		}, model.RelayLogDebugMaxTotalBytes},
+		"debug_documents": {func(l *model.RelayLog) {
+			l.DebugInfo = &model.RelayLogDebugInfo{Calls: []model.RelayLogDebugCall{{ErrorBody: big}, {ErrorBody: big}}}
+		}, model.RelayLogDebugMaxTotalBytes + 2*int64(len(big))},
 		"passive_summary": {func(l *model.RelayLog) {
 			l.PassiveSummary = &model.RelayLogPassiveSummary{
 				Version: "v2", Status: "insufficient_evidence", Reason: "blank",

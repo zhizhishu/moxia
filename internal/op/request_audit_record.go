@@ -114,10 +114,7 @@ func RequestAuditRecordList(ctx context.Context, f RequestAuditRecordListFilter)
 		Find(&records).Error; err != nil {
 		return nil, 0, err
 	}
-	for i := range records {
-		records[i].SampleText = projectOperatorLogText(records[i].SampleText)
-		records[i].Reason = projectOperatorLogText(records[i].Reason)
-	}
+	// This endpoint is admin-only. Preserve stored evidence across channel changes.
 	return records, total, nil
 }
 

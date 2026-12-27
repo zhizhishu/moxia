@@ -1,24 +1,16 @@
 package relay
 
-import (
-	"encoding/json"
-
-	"github.com/zhizhishu/moxia/internal/snapshot"
-)
+import "encoding/json"
 
 // Freeze only the already-stored Messages DTO. Never capture raw passthrough
 // fields, HTTP headers, query credentials or a new wire transcript.
-// Do not add another retained copy of configured operator material.
+// A configuration value matching user text must not suppress this snapshot.
 func (m *RelayMetrics) freezeSubmittedMessages() {
 	if m.InternalRequest == nil || len(m.InternalRequest.Messages) == 0 {
 		return
 	}
 	b, err := json.Marshal(m.InternalRequest.Messages)
 	if err != nil || len(b) > logContentColumnLimit {
-		return
-	}
-	original := string(b)
-	if snapshot.OperatorLogText(original) != original {
 		return
 	}
 	m.submittedMessages = b

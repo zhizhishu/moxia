@@ -171,8 +171,15 @@ func markToolsCacheControl(req *anthropicModel.MessageRequest, minChars int) boo
 	if len(req.Tools) == 0 || toolsTextLen(req.Tools) < minChars {
 		return false
 	}
-	req.Tools[len(req.Tools)-1].CacheControl = autoCacheControl()
-	return true
+	// Deferred tools are loaded later; only the active prefix can host a breakpoint.
+	for i := len(req.Tools) - 1; i >= 0; i-- {
+		if deferLoading := req.Tools[i].DeferLoading; deferLoading != nil && *deferLoading {
+			continue
+		}
+		req.Tools[i].CacheControl = autoCacheControl()
+		return true
+	}
+	return false
 }
 
 func toolsTextLen(tools []anthropicModel.Tool) int {

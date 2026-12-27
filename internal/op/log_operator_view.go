@@ -10,40 +10,22 @@ import (
 
 func projectOperatorLogText(s string) string { return snapshot.OperatorLogText(s) }
 
-// ProjectOperatorLogContent operates on the authorized reader's copy only.
-// The normal list/SSE and unprivileged summaries never receive these columns.
+// ProjectOperatorLogContent only normalizes diagnostic headers on an authorized
+// copy. Never search stored messages, tool arguments, replies or error documents
+// for substrings from the current channel configuration.
 func ProjectOperatorLogContent(row *model.RelayLog) {
-	for _, p := range relayBodyFields(row) {
-		*p = projectOperatorLogText(*p)
+	if row.DebugInfo == nil {
+		return
 	}
-	row.Error = projectOperatorLogText(row.Error)
-	for i, a := range row.Attempts {
-		if v := projectOperatorLogText(a.Msg); v != a.Msg {
-			row.Attempts = slices.Clone(row.Attempts)
-			for j := i; j < len(row.Attempts); j++ {
-				row.Attempts[j].Msg = projectOperatorLogText(row.Attempts[j].Msg)
-			}
-			break
-		}
+	info := *row.DebugInfo
+	info.InboundHeaders = model.DedupeRelayLogDebugHeaders(info.InboundHeaders)
+	info.Calls = slices.Clone(info.Calls)
+	for i := range info.Calls {
+		call := &info.Calls[i]
+		call.RequestHeaders = projectOperatorHeaders(call.RequestHeaders)
+		call.ResponseHeaders = projectOperatorHeaders(call.ResponseHeaders)
 	}
-	if row.DebugInfo != nil {
-		info := *row.DebugInfo
-		info.InboundHeaders = slices.Clone(info.InboundHeaders)
-		for i := range info.InboundHeaders {
-			info.InboundHeaders[i].Value = projectOperatorLogText(info.InboundHeaders[i].Value)
-		}
-		info.InboundHeaders = model.DedupeRelayLogDebugHeaders(info.InboundHeaders)
-		info.Calls = slices.Clone(info.Calls)
-		for i := range info.Calls {
-			call := &info.Calls[i]
-			call.URL = projectOperatorLogText(call.URL)
-			call.Error = projectOperatorLogText(call.Error)
-			call.ErrorBody = projectOperatorLogText(call.ErrorBody)
-			call.RequestHeaders = projectOperatorHeaders(call.RequestHeaders)
-			call.ResponseHeaders = projectOperatorHeaders(call.ResponseHeaders)
-		}
-		row.DebugInfo = &info
-	}
+	row.DebugInfo = &info
 }
 
 // Outbound authentication headers remain fully hidden even on historical rows
@@ -62,8 +44,6 @@ func projectOperatorHeaders(headers []model.RelayLogDebugHeader) []model.RelayLo
 		}
 		if hidden {
 			headers[i].Value = model.RelayLogDebugHeaderHiddenTag
-		} else {
-			headers[i].Value = projectOperatorLogText(h.Value)
 		}
 	}
 	return model.DedupeRelayLogDebugHeaders(headers)

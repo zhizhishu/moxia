@@ -7,10 +7,8 @@ package relay
 //   - 不读、不重挂请求体（出站 body 字节由「记录发给上游的实际请求」开关单独负责）；
 //   - 不碰 TLS、头序、路由、计费。关闭时 m.debug == nil，所有钩子第一行就返回。
 //
-// 入站业务内容与出站观测分开：出站认证头、本渠道凭据在截断/复制进记录器之前隐藏。
-// B01（用户本轮拍板）：上游响应体 / 传输错误 / 上游 URL 这三处只遮蔽**渠道自己的**凭据
-// （精确值 + Bearer/sk-/AKIA 等形状，见 admin_safe_upstream.go）；用户请求内容不经这里。
-// 每一项都有上限，整份再有总上限。
+// 认证头和传输错误摘要走原有保护。管理员错误文档与调试元数据分别计量，
+// 不把用户消息当作凭据扫描，不向普通用户、列表或实时流返回调试详情。
 
 import (
 	"context"
@@ -303,13 +301,6 @@ func (ra *relayAttempt) debugEndCall(call *debugCall, req *http.Request, resp *h
 	call.end(req, resp, err)
 }
 
-func (ra *relayAttempt) debugErrorBody(body []byte, readErr ...error) {
-	if ra == nil {
-		return
-	}
-	ra.debugCall.errorBody(body, readErr...)
-}
-
 func (ra *relayAttempt) debugNote(note string) {
 	if ra == nil {
 		return
@@ -317,7 +308,7 @@ func (ra *relayAttempt) debugNote(note string) {
 	ra.debugCall.note(note)
 }
 
-// buildDebugInfo 在落库前组装调试详情，并保证整份不超过总上限。
+// buildDebugInfo 在落库前组装调试详情，元数据与错误文档分开计量。
 func (m *RelayMetrics) buildDebugInfo(duration time.Duration) *dbmodel.RelayLogDebugInfo {
 	if m == nil {
 		return nil

@@ -23,7 +23,7 @@ import (
 // 【为什么默认启用，而不像 upstream_header_timeout 那样默认 0】那个预算卡的是
 // 「健康渠道慢一点」，太短会误伤正常的慢渠道，必须由运维显式开启。这里完全不同：
 // 状态码**已经收到了**，这已经是一次失败尝试，正文只是用来归类原因的附加信息。
-// 10s 足够正常上游把 16KB 错误体吐完；超过 10s 的沉默说明上游已经坏了，此时
+// 不论文档大小，读取都共用这一次等待预算；超过 10s 的沉默说明上游已经坏了，此时
 // "拿不到错误体"远好过"请求永远挂住"。所以它是硬上限，不是开关。
 //
 // 用 var 而不是 const：测试要把它压到毫秒级才能快速验证"卡住"这个行为本身。
@@ -82,8 +82,23 @@ func readErrorBodyLimited(body io.ReadCloser, limit int64) ([]byte, error) {
 	}
 }
 
-// readErrorBodyFromResponse 是 readErrorBodyLimited 对 *http.Response 的便捷包装。
-func readErrorBodyFromResponse(resp *http.Response) ([]byte, error) {
+// Keep the existing 16 KiB classification input independent from admin evidence.
+// A request's failure documents share the async image adapter's existing 8 MiB
+// safety budget. Read one extra byte to distinguish EOF from an oversized body.
+const maxFailureDocumentBytes = imageTaskUpstreamReadLimit
+
+func (c *debugCall) readErrorResponse(resp *http.Response) ([]byte, error) {
+	limit := upstreamErrorBodyLimit
+	if c != nil && !c.d.scoped {
+		limit = maxFailureDocumentBytes + 1
+	}
+	b, err := readErrorBodyFromResponse(resp, int64(limit))
+	c.errorBody(b, err)
+	// The rest is strictly for authorized diagnostics, not policy, retries or clients.
+	return b[:min(len(b), upstreamErrorBodyLimit)], err
+}
+
+func readErrorBodyFromResponse(resp *http.Response, limit int64) ([]byte, error) {
 	if resp == nil {
 		return nil, nil
 	}
@@ -95,5 +110,5 @@ func readErrorBodyFromResponse(resp *http.Response) ([]byte, error) {
 	if err := unwrapResponseEncoding(resp); err != nil {
 		return nil, err
 	}
-	return readErrorBodyLimited(resp.Body, upstreamErrorBodyLimit)
+	return readErrorBodyLimited(resp.Body, limit)
 }

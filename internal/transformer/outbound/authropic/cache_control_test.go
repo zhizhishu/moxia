@@ -37,6 +37,25 @@ func TestAutoCacheControlAddsSystemBreakpoint(t *testing.T) {
 	}
 }
 
+func TestAutoCacheControlSkipsDeferredTools(t *testing.T) {
+	deferred := true
+	tools := []model.Tool{
+		{Type: "function", Function: model.Function{Name: "active", Description: strings.Repeat("a", 5000)}},
+		{Type: "function", Function: model.Function{Name: "later", Description: strings.Repeat("b", 5000)}, AnthropicDeferLoading: &deferred},
+	}
+	req := &model.InternalLLMRequest{Model: "claude-opus-5.5", Tools: tools}
+	req.TransformOptions.AnthropicAutoCacheControl = true
+	got := convertToAnthropicRequest(req)
+	if len(got.Tools) != 2 || got.Tools[0].CacheControl == nil || got.Tools[1].CacheControl != nil {
+		t.Fatal("cache breakpoint must use the last non-deferred tool")
+	}
+	req.Tools = tools[1:]
+	got = convertToAnthropicRequest(req)
+	if len(got.Tools) != 1 || got.Tools[0].CacheControl != nil {
+		t.Fatal("all-deferred tools must not gain a cache breakpoint")
+	}
+}
+
 func TestAutoCacheControlPreservesExplicitBreakpoints(t *testing.T) {
 	req := &model.InternalLLMRequest{
 		Model: "claude-sonnet-4-5",

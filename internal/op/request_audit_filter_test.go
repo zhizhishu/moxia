@@ -7,7 +7,23 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/snapshot"
 )
+
+func TestRequestAuditRecordPreservesStoredText(t *testing.T) {
+	ctx := setupAuditQueueTest(t)
+	const id = -72144
+	snapshot.Channels.Set(id, model.Channel{CustomHeader: []model.CustomHeader{{HeaderKey: "X-Region", HeaderValue: "east"}}})
+	t.Cleanup(func() { snapshot.Channels.Del(id) })
+	rec := model.RequestAuditRecord{RelayLogID: 71244, Verdict: "block", SampleText: "east & west", Reason: "east"}
+	if err := RequestAuditRecordCreate(ctx, &rec); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := RequestAuditRecordList(ctx, RequestAuditRecordListFilter{RelayLogID: rec.RelayLogID})
+	if err != nil || len(got) != 1 || got[0].SampleText != rec.SampleText || got[0].Reason != rec.Reason {
+		t.Fatalf("admin audit evidence changed, rows=%d err=%v", len(got), err)
+	}
+}
 
 func TestRequestAuditRecordFilters(t *testing.T) {
 	ctx := setupAuditQueueTest(t)

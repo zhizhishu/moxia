@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,94 +66,73 @@ func (c *debugCall) captureFailureBody(b []byte, readErr ...error) {
 	if c == nil || c.d.scoped || (c.minimal && c.rec.Status == 0) {
 		return
 	}
-	state, text := "complete", ""
+	state := "complete"
 	enc := strings.TrimSpace(c.failureHeaders.Get("Content-Encoding"))
 	switch {
 	case len(readErr) != 0 && readErr[0] != nil:
 		state = "read_error"
 	case enc != "" && !strings.EqualFold(enc, "identity"):
 		state = "unsupported_encoding"
-	case len(b) > upstreamErrorBodyLimit || (len(b) == upstreamErrorBodyLimit && c.failureHeaders.Get("Content-Length") != strconv.Itoa(len(b))):
-		// Some adapters already read a larger body. Bound the stored prefix before
-		// converting to a string; never read another byte just to detect EOF.
-		state = "size_limit"
-		prefix := b[:upstreamErrorBodyLimit]
-		for n := 0; n < utf8.UTFMax-1 && len(prefix) > 0; n++ {
-			_, size := utf8.DecodeLastRune(prefix)
-			if size != 1 || prefix[len(prefix)-1] < utf8.RuneSelf {
-				break
-			}
-			prefix = prefix[:len(prefix)-1]
-		}
-		if utf8.Valid(prefix) && bytes.IndexByte(prefix, 0) < 0 {
-			text = string(prefix)
-		}
 	case !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0:
 		state = "non_text"
-	default:
-		// Admin-only relay_logs.debug_info keeps the raw upstream error body
-		// verbatim (owner rule: no masking on the administrator's behalf).
-		text = string(b)
+	case len(b) > maxFailureDocumentBytes:
+		state = "size_limit"
 	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
 	c.failureHeaders = nil
-	if text != "" {
-		wire, _ := json.Marshal(text)
-		if c.d.bodyBytes+len(wire) > dbmodel.RelayLogDebugMaxTotalBytes-12*1024 {
-			text, state = "", "row_limit"
+	text := ""
+	if state == "complete" {
+		if len(b) > maxFailureDocumentBytes-c.d.bodyBytes {
+			state = "row_limit"
 		} else {
-			c.d.bodyBytes += len(wire)
+			text = string(b)
+			c.d.bodyBytes += len(b)
 		}
 	}
 	c.rec.ErrorBody, c.rec.ErrorBodyState = text, state
 }
 
-// capDebugInfo 把整份详情压到 RelayLogDebugMaxTotalBytes 以内：先砍响应头，
-// 再砍错误原文，再砍入站头，最后只留最近的几次调用。每砍一步都标 Truncated。
+// Budget headers and route metadata independently from the error documents.
+// The latter are already charged on admission. Don't marshal their text again
+// on the request path or drop a complete document to make space for headers.
 func capDebugInfo(info *dbmodel.RelayLogDebugInfo) {
-	size := func() int {
-		b, err := json.Marshal(info)
-		if err != nil {
-			return 0
-		}
-		return len(b)
+	metadata := *info
+	metadata.Calls = slices.Clone(info.Calls)
+	for i := range metadata.Calls {
+		metadata.Calls[i].ErrorBody = ""
 	}
-	if size() <= dbmodel.RelayLogDebugMaxTotalBytes {
+	fits := func() bool {
+		b, err := json.Marshal(metadata)
+		return err == nil && len(b) <= dbmodel.RelayLogDebugMaxTotalBytes
+	}
+	if fits() {
 		return
 	}
-	info.Truncated = true
-	for i := range info.Calls {
-		info.Calls[i].ResponseHeaders = nil
+	metadata.Truncated = true
+	for i := range metadata.Calls {
+		metadata.Calls[i].ResponseHeaders = nil
 	}
-	if size() <= dbmodel.RelayLogDebugMaxTotalBytes {
-		return
-	}
-	for i := range info.Calls {
-		if len(info.Calls[i].ErrorBody) > 1024 {
-			info.Calls[i].ErrorBody = ""
-			info.Calls[i].ErrorBodyState = "row_limit"
+	if !fits() {
+		metadata.InboundHeaders = nil
+		for i := range metadata.Calls {
+			metadata.Calls[i].RequestHeaders = nil
 		}
 	}
-	if size() <= dbmodel.RelayLogDebugMaxTotalBytes {
-		return
-	}
-	info.InboundHeaders = nil
-	for size() > dbmodel.RelayLogDebugMaxTotalBytes && len(info.Calls) > 1 {
-		info.Calls = info.Calls[1:]
-		info.DroppedCalls++
-	}
-	if size() > dbmodel.RelayLogDebugMaxTotalBytes && len(info.Calls) == 1 {
-		info.Calls[0].RequestHeaders = nil
-		if info.Calls[0].ErrorBody != "" {
-			info.Calls[0].ErrorBody = ""
-			info.Calls[0].ErrorBodyState = "row_limit"
+	if !fits() {
+		for i := range metadata.Routes {
+			metadata.Routes[i].Trace = truncateUTF8(metadata.Routes[i].Trace, 512)
 		}
 	}
-	for i := range info.Routes {
-		if size() <= dbmodel.RelayLogDebugMaxTotalBytes {
-			break
+	if !fits() {
+		for i := range metadata.Calls {
+			metadata.Calls[i].Notes = nil
+			metadata.Calls[i].URL = ""
+			metadata.Calls[i].Error = ""
 		}
-		info.Routes[i].Trace = truncateUTF8(info.Routes[i].Trace, 512)
 	}
+	for i := range metadata.Calls {
+		metadata.Calls[i].ErrorBody = info.Calls[i].ErrorBody
+	}
+	*info = metadata
 }

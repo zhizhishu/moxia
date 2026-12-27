@@ -442,8 +442,7 @@ func runRaceContenders(
 			// Non-2xx response: read body up to limit
 			// 先解压再读：gzip/br 压缩的错误体不展开就是乱码，归类与审计都看不懂
 			// （与 error_body_read.go 同一修口径）。
-			_ = unwrapResponseEncoding(resp)
-			body, bodyErr := io.ReadAll(io.LimitReader(resp.Body, upstreamErrorBodyLimit))
+			body, _ := ra.debugCall.readErrorResponse(resp)
 			observedAt := time.Now()
 			upErr := newUpstreamError(resp.StatusCode, body)
 			if d, ok := retryAfterFromHeader(resp.Header); ok {
@@ -453,7 +452,6 @@ func runRaceContenders(
 			noteRefusal(upErr, resp.StatusCode, contender.channel.ID, observedAt)
 			_ = resp.Body.Close()
 			cleanedUp = true
-			ra.debugErrorBody(body, bodyErr)
 			finishAttempt()
 			racerCancel()
 			resultsChan <- racerResult{
