@@ -167,28 +167,6 @@ func deferAttachmentResult(row model.RelayLogAttachment) {
 	relayLogAttachmentDeferredCount.Store(int64(len(relayLogAttachmentDeferred)))
 }
 
-func takeDeferredAttachmentResults(logIDs map[int64]bool) []model.RelayLogAttachment {
-	if relayLogAttachmentDeferredCount.Load() == 0 {
-		return nil
-	}
-	now := time.Now()
-	relayLogAttachmentDeferredMu.Lock()
-	defer relayLogAttachmentDeferredMu.Unlock()
-	purgeDeferredAttachmentResultsLocked(now)
-	if len(relayLogAttachmentDeferred) == 0 {
-		return nil
-	}
-	var out []model.RelayLogAttachment
-	for k, e := range relayLogAttachmentDeferred {
-		if logIDs[k.logID] {
-			out = append(out, e.row)
-			delete(relayLogAttachmentDeferred, k)
-		}
-	}
-	relayLogAttachmentDeferredCount.Store(int64(len(relayLogAttachmentDeferred)))
-	return out
-}
-
 func relayLogAttachmentTableReady(tx *gorm.DB) bool {
 	return tx != nil && tx.Migrator().HasTable(&model.RelayLogAttachment{})
 }
@@ -343,19 +321,22 @@ func relayLogAttachmentInsertInitialTx(tx *gorm.DB, logs []model.RelayLog) error
 		}
 	}
 	now := time.Now()
-	for _, deferred := range takeDeferredAttachmentResults(logIDs) {
-		parent, ok := parents[deferred.LogID]
+	for _, deferred := range snapshotDeferredAttachmentResults(logIDs) {
+		parent, ok := parents[deferred.row.LogID]
 		if !ok {
 			// Parent no longer exists in this batch: never create an orphan attachment row.
 			continue
 		}
-		allowCreate := relayLogAttachmentApplyChecks(&deferred, parent, now)
-		if err := relayLogAttachmentUpsertTx(tx, deferred, allowCreate); err != nil {
+		row := deferred.row
+		allowCreate := relayLogAttachmentApplyChecks(&row, parent, now)
+		if err := relayLogAttachmentUpsertTx(tx, row, allowCreate); err != nil {
 			return err
 		}
-		if err := relayLogAttachmentInsertImageRefTx(tx, deferred); err != nil {
+		if err := relayLogAttachmentInsertImageRefTx(tx, row); err != nil {
 			return err
 		}
+		// WriteExec 下 upsert 已提交；提交后才 ack，读路径不会在提交与删除之间落空。
+		ackDeferredAttachmentResult(deferred)
 	}
 	return nil
 }
@@ -461,7 +442,7 @@ func relayLogAttachmentViewOfRows(rows []model.RelayLogAttachment) model.RelayLo
 }
 
 func loadRelayLogDetailAttachments(ctx context.Context, logID int64) (model.RelayLogAttachmentView, error) {
-	rows, err := relayLogAttachmentRowsForLog(ctx, logID)
+	rows, err := relayLogAttachmentVisibleRows(ctx, logID)
 	if err != nil {
 		return model.RelayLogAttachmentView{}, err
 	}
@@ -483,7 +464,7 @@ func RelayLogAttachmentList(ctx context.Context, logID int64, scope *model.Relay
 	if !relayLogMatchScope(parent, scope) {
 		return view, nil
 	}
-	rows, err := relayLogAttachmentRowsForLog(ctx, logID)
+	rows, err := relayLogAttachmentRowsWithDeferred(ctx, logID, parent)
 	if err != nil {
 		return view, err
 	}

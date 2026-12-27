@@ -90,6 +90,10 @@ func RelayLogGetByID(ctx context.Context, id int64, scope *model.RelayLogScope) 
 			}
 			if scope != nil && scope.Redact {
 				item = RelayLogRedact(item)
+			} else if view, err := loadRelayLogDetailAttachments(ctx, item.ID); err == nil &&
+				len(view.Saved)+len(view.Pending)+len(view.Omitted)+len(view.Unavailable) > 0 {
+				// 缓存命中的行没走 AfterFind；附件视图（含尚未 flush 的 deferred saved）在这里补齐。
+				item.Attachments = &view
 			}
 			return withSanitizedAuditReport(&item), nil
 		}

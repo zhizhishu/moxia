@@ -73,8 +73,6 @@ var (
 	attachmentDroppedDisk     atomic.Uint64
 	attachmentScratchLimit    atomic.Uint64
 	attachmentWorkerStarts    atomic.Uint64
-	attachmentReservedSlots   atomic.Int64
-	attachmentReservedBytes   atomic.Int64
 	attachmentScratchBytes    atomic.Int64
 	attachmentClosedFlag      atomic.Bool
 	attachmentPause           atomic.Bool
@@ -100,9 +98,10 @@ var (
 	attachmentInitMu sync.Mutex
 	attachmentSendMu sync.RWMutex
 
-	attachmentWaitMu   sync.Mutex
-	attachmentInflight int
-	attachmentIdle     = closedAttachmentIdleChan()
+	attachmentWaitMu        sync.Mutex
+	attachmentReservedSlots int64
+	attachmentReservedBytes int64
+	attachmentIdle          = closedAttachmentIdleChan()
 )
 
 func closedAttachmentIdleChan() chan struct{} {
@@ -111,50 +110,47 @@ func closedAttachmentIdleChan() chan struct{} {
 	return ch
 }
 
-func attachmentBeginInflight() {
+// Reserve and release the credits under the same lock as the idle signal.
+// The reservation covers the caller's copy, queuing, processing and callback;
+// a waiter must never see idle between those steps or before credits return.
+func reserveAttachment(n int) bool {
 	attachmentWaitMu.Lock()
-	if attachmentInflight == 0 {
+	defer attachmentWaitMu.Unlock()
+	if attachmentClosedFlag.Load() || attachmentReservedSlots >= AttachmentSlots || attachmentReservedBytes+int64(n) > AttachmentTotalBytes {
+		return false
+	}
+	if attachmentReservedSlots == 0 {
 		attachmentIdle = make(chan struct{})
 	}
-	attachmentInflight++
-	attachmentWaitMu.Unlock()
-}
-
-func attachmentEndInflight() {
-	attachmentWaitMu.Lock()
-	attachmentInflight--
-	if attachmentInflight == 0 {
-		close(attachmentIdle)
-	}
-	attachmentWaitMu.Unlock()
-}
-
-func reserveAttachment(n int) bool {
-	for {
-		cur := attachmentReservedSlots.Load()
-		if cur >= AttachmentSlots {
-			return false
-		}
-		if attachmentReservedSlots.CompareAndSwap(cur, cur+1) {
-			break
-		}
-	}
-	for {
-		cur := attachmentReservedBytes.Load()
-		if cur+int64(n) > AttachmentTotalBytes {
-			attachmentReservedSlots.Add(-1)
-			return false
-		}
-		if attachmentReservedBytes.CompareAndSwap(cur, cur+int64(n)) {
-			break
-		}
-	}
+	attachmentReservedSlots++
+	attachmentReservedBytes += int64(n)
 	return true
 }
 
 func releaseAttachment(n int) {
-	attachmentReservedSlots.Add(-1)
-	attachmentReservedBytes.Add(-int64(n))
+	attachmentWaitMu.Lock()
+	defer attachmentWaitMu.Unlock()
+	attachmentReservedSlots--
+	attachmentReservedBytes -= int64(n)
+	if attachmentReservedSlots == 0 {
+		close(attachmentIdle)
+	}
+}
+
+func reserveAttachmentPayload(n int) (bool, string) {
+	if n == 0 {
+		return dropAttachment(nil, "empty")
+	}
+	if n > AttachmentSlotBytes {
+		return dropAttachment(&attachmentDroppedTooBig, "too_large")
+	}
+	if !reserveAttachment(n) {
+		if attachmentClosedFlag.Load() {
+			return dropAttachment(&attachmentDroppedShutdown, "shutdown")
+		}
+		return dropAttachment(&attachmentDroppedFull, "queue_full")
+	}
+	return true, ""
 }
 
 func ensureAttachmentQueue() *attachmentQueueState {
@@ -201,66 +197,33 @@ func dropAttachment(counter *atomic.Uint64, reason string) (bool, string) {
 // 先校验长度/占额度，成功后才复制 payload；满载/过大/停机直接返回 false 与原因，
 // 不分配 job 数据、不阻塞调用方。onDone 在后台 worker 成功写盘或失败后调用。
 func SubmitAttachment(payload string, dataURL bool, onDone func(AttachmentResult)) (bool, string) {
-	n := len(payload)
-	if n == 0 {
-		return dropAttachment(nil, "empty")
+	if ok, reason := reserveAttachmentPayload(len(payload)); !ok {
+		return false, reason
 	}
-	if n > AttachmentSlotBytes {
-		return dropAttachment(&attachmentDroppedTooBig, "too_large")
-	}
-	if attachmentClosedFlag.Load() {
-		return dropAttachment(&attachmentDroppedShutdown, "shutdown")
-	}
-	if !reserveAttachment(n) {
-		return dropAttachment(&attachmentDroppedFull, "queue_full")
-	}
-	buf := make([]byte, n)
+	buf := make([]byte, len(payload))
 	copy(buf, payload)
-	attachmentBeginInflight()
 	return enqueueAttachmentReserved(buf, dataURL, onDone)
 }
 
 // SubmitAttachmentBytes 与 SubmitAttachment 相同，但接受可变 []byte 输入；复制发生在
 // 占额度之后，调用方随后覆盖源缓冲不会污染后台待写数据。
 func SubmitAttachmentBytes(payload []byte, dataURL bool, onDone func(AttachmentResult)) (bool, string) {
-	n := len(payload)
-	if n == 0 {
-		return dropAttachment(nil, "empty")
+	if ok, reason := reserveAttachmentPayload(len(payload)); !ok {
+		return false, reason
 	}
-	if n > AttachmentSlotBytes {
-		return dropAttachment(&attachmentDroppedTooBig, "too_large")
-	}
-	if attachmentClosedFlag.Load() {
-		return dropAttachment(&attachmentDroppedShutdown, "shutdown")
-	}
-	if !reserveAttachment(n) {
-		return dropAttachment(&attachmentDroppedFull, "queue_full")
-	}
-	buf := make([]byte, n)
+	buf := make([]byte, len(payload))
 	copy(buf, payload)
-	attachmentBeginInflight()
 	return enqueueAttachmentReserved(buf, dataURL, onDone)
 }
 
 // SubmitAttachmentRaw 接收已解码图片字节（multipart 路径）；同样先占额度再复制，
 // 嗅探/哈希/stat/Chtimes/写盘全部在后台 worker。
 func SubmitAttachmentRaw(payload []byte, onDone func(AttachmentResult)) (bool, string) {
-	n := len(payload)
-	if n == 0 {
-		return dropAttachment(nil, "empty")
+	if ok, reason := reserveAttachmentPayload(len(payload)); !ok {
+		return false, reason
 	}
-	if n > AttachmentSlotBytes {
-		return dropAttachment(&attachmentDroppedTooBig, "too_large")
-	}
-	if attachmentClosedFlag.Load() {
-		return dropAttachment(&attachmentDroppedShutdown, "shutdown")
-	}
-	if !reserveAttachment(n) {
-		return dropAttachment(&attachmentDroppedFull, "queue_full")
-	}
-	buf := make([]byte, n)
+	buf := make([]byte, len(payload))
 	copy(buf, payload)
-	attachmentBeginInflight()
 	return enqueueAttachmentReservedMode(buf, false, true, onDone)
 }
 
@@ -272,14 +235,12 @@ func enqueueAttachmentReservedMode(buf []byte, dataURL, rawData bool, onDone fun
 	q := ensureAttachmentQueue()
 	if q == nil {
 		releaseAttachment(len(buf))
-		attachmentEndInflight()
 		return dropAttachment(&attachmentDroppedShutdown, "shutdown")
 	}
 	attachmentSendMu.RLock()
 	if q.closed {
 		attachmentSendMu.RUnlock()
 		releaseAttachment(len(buf))
-		attachmentEndInflight()
 		return dropAttachment(&attachmentDroppedShutdown, "shutdown")
 	}
 	select {
@@ -290,7 +251,6 @@ func enqueueAttachmentReservedMode(buf []byte, dataURL, rawData bool, onDone fun
 	default:
 		attachmentSendMu.RUnlock()
 		releaseAttachment(len(buf))
-		attachmentEndInflight()
 		return dropAttachment(&attachmentDroppedFull, "queue_full")
 	}
 }
@@ -333,7 +293,6 @@ func decodeAttachmentBase64(raw []byte) ([]byte, error) {
 
 func processAttachmentJob(j attachmentJob) {
 	defer releaseAttachment(len(j.payload))
-	defer attachmentEndInflight()
 
 	estimate := int64(len(j.payload))
 	if attachmentScratchBytes.Add(estimate) > AttachmentScratchCap {
@@ -444,6 +403,8 @@ func PauseAttachmentWorkerForTest() func() {
 
 // AttachmentStatsSnapshot 读取只读计数（仅后台/测试使用；Off 路径不调用）。
 func AttachmentStatsSnapshot() AttachmentStats {
+	attachmentWaitMu.Lock()
+	defer attachmentWaitMu.Unlock()
 	return AttachmentStats{
 		Admitted:        attachmentAdmitted.Load(),
 		Saved:           attachmentSaved.Load(),
@@ -455,8 +416,8 @@ func AttachmentStatsSnapshot() AttachmentStats {
 		DroppedDecode:   attachmentDroppedDecode.Load(),
 		DroppedDisk:     attachmentDroppedDisk.Load(),
 		ScratchLimit:    attachmentScratchLimit.Load(),
-		ReservedSlots:   attachmentReservedSlots.Load(),
-		ReservedBytes:   attachmentReservedBytes.Load(),
+		ReservedSlots:   attachmentReservedSlots,
+		ReservedBytes:   attachmentReservedBytes,
 		ScratchBytes:    attachmentScratchBytes.Load(),
 		WorkerStarts:    attachmentWorkerStarts.Load(),
 	}

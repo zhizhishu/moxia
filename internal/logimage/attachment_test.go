@@ -137,6 +137,25 @@ func TestAttachmentQueueFull128Then129DropsWithoutBlocking(t *testing.T) {
 	}
 }
 
+func TestAttachmentIdleCoversReservationBeforeEnqueue(t *testing.T) {
+	waitAttachments(t)
+	if !reserveAttachment(572) {
+		t.Fatal("could not reserve an idle slot")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := WaitAttachmentIdle(ctx)
+	st := AttachmentStatsSnapshot()
+	releaseAttachment(572)
+	if !errors.Is(err, context.Canceled) || st.ReservedSlots != 1 || st.ReservedBytes != 572 {
+		t.Fatalf("idle during reservation: err=%v stats=%+v", err, st)
+	}
+	waitAttachments(t)
+	if st := AttachmentStatsSnapshot(); st.ReservedSlots != 0 || st.ReservedBytes != 0 {
+		t.Fatalf("idle before credits returned: %+v", st)
+	}
+}
+
 func TestAttachmentShutdownBoundedAndConcurrent(t *testing.T) {
 	useTempDir(t)
 	waitAttachments(t)

@@ -569,20 +569,45 @@ func TestWave3R4ImagesLiveFoldedBase64RejectedBeforeCopy(t *testing.T) {
 		return m.ResponseContent
 	}
 	base := archiveStagingBytes.Load()
-	out := run(bodyFolded)
-	if !strings.Contains(out, "[image omitted: "+omitReasonAttachmentTooLarge+"]") {
-		t.Fatalf("folded oversized payload not honestly omitted: %s", out)
-	}
-	if strings.Contains(out, compact[:64]) {
-		t.Fatalf("folded oversized base64 leaked into response log: %.200s", out)
+	for _, tc := range []struct{ name, body string }{{"folded", bodyFolded}, {"compact", bodyCompact}} {
+		out := run(tc.body)
+		if !strings.Contains(out, "[image omitted: "+omitReasonAttachmentTooLarge+"]") {
+			t.Fatalf("%s oversized payload not honestly omitted: %s", tc.name, out)
+		}
+		if strings.Contains(out, compact[:64]) {
+			t.Fatalf("%s oversized base64 leaked into response log: %.200s", tc.name, out)
+		}
 	}
 	if got := archiveStagingBytes.Load(); got != base {
-		t.Fatalf("rejected folded payload reserved staging bytes: got=%d base=%d", got, base)
+		t.Fatalf("rejected oversized payload reserved staging bytes: got=%d base=%d", got, base)
 	}
-	foldedAllocs := testing.AllocsPerRun(20, func() { _ = run(bodyFolded) })
-	compactAllocs := testing.AllocsPerRun(20, func() { _ = run(bodyCompact) })
-	if foldedAllocs > compactAllocs {
-		t.Fatalf("folded rejection allocated extra copies before the budget check: folded=%v compact=%v", foldedAllocs, compactAllocs)
+
+	// The end-to-end path above crosses httptest, Gin and encoding/json pools,
+	// whose allocation counts vary with payload length independent of the budget
+	// check. Measure the rejection seam directly: both payloads must be refused
+	// with the attachment-too-large reason and strictly zero allocations, so an
+	// early compact copy (or any pre-budget clone) of the folded payload fails.
+	reject := &archiveImageCapture{
+		meta:  archiveCaptureMeta{policy: policy, logID: 996002, snapshotted: true},
+		field: "response_content",
+	}
+	for _, tc := range []struct{ name, payload string }{{"folded", folded}, {"compact", compact}} {
+		var inner, reason string
+		allocs := testing.AllocsPerRun(20, func() {
+			inner, reason = reject.captureBase64Payload(tc.payload, "image", "unknown", 0)
+		})
+		if inner != "" || reason != omitReasonAttachmentTooLarge {
+			t.Fatalf("%s oversized payload rejection = %q, %q; want %q", tc.name, inner, reason, omitReasonAttachmentTooLarge)
+		}
+		if allocs != 0 {
+			t.Fatalf("%s oversized payload allocated %v times before the budget check rejected it", tc.name, allocs)
+		}
+	}
+	if len(reject.entries) != 0 || reject.nextOrdinal != 0 || reject.total != 0 {
+		t.Fatalf("rejected oversized payload mutated capture state: entries=%d ordinal=%d total=%d", len(reject.entries), reject.nextOrdinal, reject.total)
+	}
+	if got := archiveStagingBytes.Load(); got != base {
+		t.Fatalf("rejected oversized payload reserved staging bytes: got=%d base=%d", got, base)
 	}
 }
 
