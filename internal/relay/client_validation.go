@@ -22,10 +22,8 @@ const (
 	clientInvalidRequestCode = "client_invalid_request"
 )
 
-// pureCompactionTriggerUnsupportedError is the deterministic local rejection for
-// a pure compaction_trigger request whose candidate pool contains no Responses
-// protocol channel. It must be terminal with zero upstream dispatch.
-func pureCompactionTriggerUnsupportedError() error {
+// No Responses candidate: reject before dispatch instead of silently downgrading.
+func compactionTriggerUnsupportedError() error {
 	return &transformerModel.ClientRequestError{
 		StatusCode: http.StatusBadRequest,
 		Type:       "invalid_request_error",

@@ -81,13 +81,13 @@ attemptChannels:
 			h.iter.Skip(channel.ID, 0, channel.Name, fmt.Sprintf("channel type not compatible with image generation request: %d", channel.Type))
 			continue
 		}
-		if h.internalRequest.IsPureResponsesCompactionTrigger() {
+		if h.internalRequest.IsResponsesCompactionTrigger() {
 			if channel.Type != outbound.OutboundTypeOpenAIResponse {
-				h.pureTriggerUnsupported = true
-				h.iter.Skip(channel.ID, 0, channel.Name, "channel type not compatible with pure compaction_trigger request")
+				h.triggerUnsupported = true
+				h.iter.Skip(channel.ID, 0, channel.Name, "channel type not compatible with compaction_trigger request")
 				continue
 			}
-			h.pureTriggerCompatibleSeen = true
+			h.triggerCompatibleSeen = true
 		}
 
 		// A DisableCircuitBreaker channel forwards every request like a direct client:
@@ -485,9 +485,9 @@ attemptChannels:
 		}
 	}
 	h.classifyHostedImageExhaustion(hostedImage)
-	if h.internalRequest != nil && h.internalRequest.IsPureResponsesCompactionTrigger() &&
-		h.pureTriggerUnsupported && !h.pureTriggerCompatibleSeen && h.lastErr == nil {
-		h.lastErr = pureCompactionTriggerUnsupportedError()
+	if h.internalRequest != nil && h.internalRequest.IsResponsesCompactionTrigger() &&
+		h.triggerUnsupported && !h.triggerCompatibleSeen && h.lastErr == nil {
+		h.lastErr = compactionTriggerUnsupportedError()
 		h.fatalClientErr = h.lastErr
 	}
 	return false

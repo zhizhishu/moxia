@@ -326,3 +326,33 @@ func TestConvertToInternalRequestKeepsRawInputUnchanged(t *testing.T) {
 		t.Fatalf("decoded message signature must be OpenAI-tagged, got %q", *internal.Messages[0].ReasoningSignature)
 	}
 }
+
+func TestResponsesCompactionTriggerClassification(t *testing.T) {
+	const marker = `{"type":"compaction_trigger"}`
+	const msg = `{"type":"message","role":"user","content":"compaction_trigger"}`
+	for _, tc := range []struct {
+		input         string
+		pure, trigger bool
+	}{
+		{"[" + marker + "]", true, true},
+		{"[" + msg + "," + marker + "]", false, true},
+		{`[{"type":"compaction_trigger","extra":true}]`, false, true},
+		{`"compaction_trigger"`, false, false},
+		{"[" + msg + "]", false, false},
+		{`[{"type":"message","role":"user","content":[{"type":"compaction_trigger"}]}]`, false, false},
+		{`[{"type":"compaction","encrypted_content":"previous"},` + msg + "]", false, false},
+		{`[{"type":"compaction_summary","encrypted_content":"previous"},` + msg + "]", false, false},
+	} {
+		var req ResponsesRequest
+		if err := json.Unmarshal([]byte(`{"model":"fixture","instructions":"be terse","input":`+tc.input+"}"), &req); err != nil {
+			t.Fatal(err)
+		}
+		in, err := convertToInternalRequest(&req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if in.IsPureResponsesCompactionTrigger() != tc.pure || in.IsResponsesCompactionTrigger() != tc.trigger {
+			t.Fatalf("input %s: pure=%v trigger=%v", tc.input, in.IsPureResponsesCompactionTrigger(), in.IsResponsesCompactionTrigger())
+		}
+	}
+}

@@ -200,7 +200,7 @@ func (ra *relayAttempt) shouldFallbackOpenAIResponsesToChat(statusCode int, err 
 	if ra == nil || err == nil || ra.rawResponsesPassthroughActive() {
 		return false
 	}
-	if ra.internalRequest != nil && ra.internalRequest.IsPureResponsesCompactionTrigger() {
+	if ra.internalRequest != nil && ra.internalRequest.IsResponsesCompactionTrigger() {
 		return false
 	}
 	if ra.inboundType != inbound.InboundTypeOpenAIResponse || ra.channel.Type != outbound.OutboundTypeOpenAIResponse {

@@ -12,6 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func readCompactV2FixtureBody(t *testing.T) string {
@@ -187,5 +189,183 @@ func TestCodexAutoConversionPreservesCompactionOutputItemStreamFallback(t *testi
 	}
 	if !strings.Contains(body, `"encrypted_content":"gAAAAopaque_compaction_stream"`) {
 		t.Fatalf("downstream rebuilt stream lost compaction encrypted_content: %s", body)
+	}
+}
+
+func compactionRouteResponsesReply(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"id":"resp_compaction_route","object":"response","created_at":1,"model":"gpt-6.2-sol","status":"completed","output":[{"id":"msg_compaction_route","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`)
+}
+
+func mixedCompactionTriggerBody(modelName string) string {
+	return `{"model":"` + modelName + `","stream":false,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"compact this"}]},{"type":"compaction_trigger"}]}`
+}
+
+func TestMixedCompactionTriggerSerialRejectsChatOnlyWithZeroDispatch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayChannelGateDB(t)
+	key, user := seedRelayTestPrincipal(t)
+	const modelName = "mixed-trigger-chat-only-model"
+	chatUpstream := newProdWireUpstream(t, prodWireChatReply)
+	createPathTestChannel(t, ctx, "mixed-trigger-chat-only", outbound.OutboundTypeOpenAIChat, chatUpstream.baseURL(), modelName, func(ch *dbmodel.Channel) {
+		ch.Cloak = dbmodel.ChannelCloak{Mode: "never"}
+	})
+
+	rec := wave3P2Post(t, inbound.InboundTypeOpenAIResponse, "/v1/responses",
+		mixedCompactionTriggerBody(modelName), nil, key.ID, user.ID)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s, want 400", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "compaction_trigger") {
+		t.Fatalf("unsupported candidate must explain compaction_trigger unsupported: %s", rec.Body.String())
+	}
+	if got := len(chatUpstream.captured()); got != 0 {
+		t.Fatalf("chat upstream dispatched %d times, want 0", got)
+	}
+}
+
+func TestMixedCompactionTriggerSerialSkipsPreferredChatCandidate(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayChannelGateDB(t)
+	key, user := seedRelayTestPrincipal(t)
+	const modelName = "mixed-trigger-serial-model"
+	chatUpstream := newProdWireUpstream(t, prodWireChatReply)
+	responsesUpstream := newProdWireUpstream(t, compactionRouteResponsesReply)
+	createPathTestChannel(t, ctx, "mixed-trigger-serial-chat", outbound.OutboundTypeOpenAIChat, chatUpstream.baseURL(), modelName, func(ch *dbmodel.Channel) {
+		ch.Priority = 1
+		ch.Cloak = dbmodel.ChannelCloak{Mode: "never"}
+	})
+	createPathTestChannel(t, ctx, "mixed-trigger-serial-responses", outbound.OutboundTypeOpenAIResponse, responsesUpstream.baseURL(), modelName, func(ch *dbmodel.Channel) {
+		ch.Priority = 2
+		ch.Cloak = dbmodel.ChannelCloak{Mode: "never"}
+	})
+
+	rec := wave3P2Post(t, inbound.InboundTypeOpenAIResponse, "/v1/responses",
+		mixedCompactionTriggerBody(modelName), nil, key.ID, user.ID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	if got := len(chatUpstream.captured()); got != 0 {
+		t.Fatalf("preferred chat channel dispatched %d times, want 0", got)
+	}
+	shots := responsesUpstream.captured()
+	if len(shots) != 1 {
+		t.Fatalf("responses upstream dispatched %d times, want 1", len(shots))
+	}
+	items := decodeUpstreamInputItems(t, shots[0].body)
+	if len(items) != 2 || items[0]["type"] != "message" || items[1]["type"] != "compaction_trigger" {
+		t.Fatal("lost history or trigger")
+	}
+}
+
+func TestMixedCompactionTriggerRaceExcludesChatPeer(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayChannelGateDB(t)
+	key, user := seedRelayTestPrincipal(t)
+	const modelName = "mixed-trigger-race-model"
+	responsesUpstream := newProdWireUpstream(t, compactionRouteResponsesReply)
+	chatUpstream := newProdWireUpstream(t, prodWireChatReply)
+	// Responses is created first so it is the current candidate and the Chat peer
+	// sits next in the same tier; without the race gate the peer joins the wave.
+	createPathTestChannel(t, ctx, "mixed-trigger-race-responses", outbound.OutboundTypeOpenAIResponse, responsesUpstream.baseURL(), modelName, func(ch *dbmodel.Channel) {
+		ch.RaceMode = true
+		ch.Cloak = dbmodel.ChannelCloak{Mode: "never"}
+	})
+	createPathTestChannel(t, ctx, "mixed-trigger-race-chat", outbound.OutboundTypeOpenAIChat, chatUpstream.baseURL(), modelName, func(ch *dbmodel.Channel) {
+		ch.RaceMode = true
+		ch.Cloak = dbmodel.ChannelCloak{Mode: "never"}
+	})
+
+	rec := wave3P2Post(t, inbound.InboundTypeOpenAIResponse, "/v1/responses",
+		mixedCompactionTriggerBody(modelName), nil, key.ID, user.ID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	if got := len(chatUpstream.captured()); got != 0 {
+		t.Fatalf("chat race peer dispatched %d times, want 0", got)
+	}
+	if got := len(responsesUpstream.captured()); got != 1 {
+		t.Fatalf("responses race candidate dispatched %d times, want 1", got)
+	}
+}
+
+func TestMixedCompactionTriggerNeverFallsBackToChat(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayChannelGateDB(t)
+	key, user := seedRelayTestPrincipal(t)
+	const requestModel = "mixed-trigger-fallback-model"
+	const upstreamModel = "mixed-trigger-fallback-upstream-model"
+	upstream := newProdWireUpstream(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"responses endpoint is not supported by this compatible upstream","code":"invalid_request_error"}}`)
+	})
+	createPathTestChannel(t, ctx, "mixed-trigger-fallback", outbound.OutboundTypeOpenAIResponse, upstream.baseURL(), upstreamModel, func(ch *dbmodel.Channel) {
+		ch.Cloak = dbmodel.ChannelCloak{Mode: "never"}
+		// A model mapping disables never-mode raw passthrough so only the
+		// compaction-trigger guard can block the Responses -> Chat downgrade.
+		ch.ModelMapping = map[string]string{requestModel: upstreamModel}
+	})
+
+	rec := wave3P2Post(t, inbound.InboundTypeOpenAIResponse, "/v1/responses",
+		mixedCompactionTriggerBody(requestModel), nil, key.ID, user.ID)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("mixed trigger fallback unexpectedly succeeded: %s", rec.Body.String())
+	}
+	shots := upstream.captured()
+	if len(shots) != 1 || shots[0].requestURI != "/v1/responses" {
+		t.Fatalf("upstream calls=%+v, want only /v1/responses", shots)
+	}
+}
+
+func TestResponsesCompactionTriggerFalsePositivesStayOnChatRouting(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayChannelGateDB(t)
+	key, user := seedRelayTestPrincipal(t)
+	const betaModel = "mixed-trigger-beta-header-model"
+	const namedModel = "gpt-compaction_trigger-model"
+	chatUpstream := newProdWireUpstream(t, prodWireChatReply)
+	createPathTestChannel(t, ctx, "mixed-trigger-beta-header", outbound.OutboundTypeOpenAIChat, chatUpstream.baseURL(), betaModel, func(ch *dbmodel.Channel) {
+		ch.Cloak = dbmodel.ChannelCloak{Mode: "never"}
+	})
+	createPathTestChannel(t, ctx, "mixed-trigger-model-name", outbound.OutboundTypeOpenAIChat, chatUpstream.baseURL(), namedModel, func(ch *dbmodel.Channel) {
+		ch.Cloak = dbmodel.ChannelCloak{Mode: "never"}
+	})
+
+	cases := []struct {
+		name    string
+		body    string
+		headers map[string]string
+	}{
+		{
+			name:    "beta header with ordinary history",
+			body:    `{"model":"` + betaModel + `","stream":false,"input":[{"type":"message","role":"user","content":"hello"}]}`,
+			headers: map[string]string{"X-Codex-Beta-Features": "remote_compaction_v2"},
+		},
+		{
+			name: "model name contains compaction_trigger",
+			body: `{"model":"` + namedModel + `","stream":false,"input":[{"type":"message","role":"user","content":"hello"}]}`,
+		},
+		{
+			name: "text input equals compaction_trigger",
+			body: `{"model":"` + betaModel + `","stream":false,"input":"compaction_trigger"}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := wave3P2Post(t, inbound.InboundTypeOpenAIResponse, "/v1/responses", tc.body, tc.headers, key.ID, user.ID)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s, want 200", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	shots := chatUpstream.captured()
+	if len(shots) != len(cases) {
+		t.Fatalf("chat upstream dispatched %d times, want %d", len(shots), len(cases))
+	}
+	for i, shot := range shots {
+		if shot.requestURI != "/v1/chat/completions" {
+			t.Fatalf("shot[%d] path=%q, want /v1/chat/completions", i, shot.requestURI)
+		}
 	}
 }

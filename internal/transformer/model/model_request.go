@@ -174,6 +174,12 @@ func (r *InternalLLMRequest) IsPureResponsesCompactionTrigger() bool {
 	return true
 }
 
+// Routing must also protect triggers sent after ordinary history.
+func (r *InternalLLMRequest) IsResponsesCompactionTrigger() bool {
+	return r != nil && r.RawAPIFormat == APIFormatOpenAIResponse && r.EmbeddingInput == nil &&
+		(r.ResponsesCompactionTriggerOnly || r.ResponsesCompactionTrigger)
+}
+
 func (r *InternalLLMRequest) ClearHelpFields() {
 	for i, msg := range r.Messages {
 		msg.ClearHelpFields()

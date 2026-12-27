@@ -4,13 +4,101 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 )
+
+// The client produces its own summary turn, then carries that reply into the
+// next tool exchange. The gateway must not generate another summary request.
+func TestClaudeCodeClientRequestedSummaryThenToolContinuationContract(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const (
+		claudeSummaryReplyText             = "Summary: alpha and beta were reviewed."
+		claudeSummaryContinuationReplyText = "Continuation received."
+
+		claudeSummaryRequestHead = `{"model":"claude-opus-5-5","max_tokens":1024,"stream":true,` +
+			`"system":[` +
+			`{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.358.f49; cc_entrypoint=sdk-cli;"},` +
+			`{"type":"text","text":"You are a Claude agent, built on Anthropic's Claude Agent SDK."},` +
+			`{"type":"text","text":"You are Claude Code, Anthropic's official CLI for Claude."}` +
+			`],` +
+			`"thinking":{"type":"adaptive","display":"omitted"},` +
+			`"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]},` +
+			`"output_config":{"effort":"high"},` +
+			`"tools":[` +
+			`{"name":"Read","description":"Read a file from the filesystem.","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}},"required":["file_path"]},"defer_loading":true},` +
+			`{"name":"Bash","description":"Run a shell command.","input_schema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}` +
+			`],`
+
+		claudeSummaryTurnOneBody = claudeSummaryRequestHead +
+			`"messages":[{"role":"user","content":[{"type":"text","text":"Summarize the following notes in two sentences: alpha and beta."}]}]}`
+
+		claudeSummaryTurnTwoTailTemplate = `"messages":[` +
+			`{"role":"user","content":[{"type":"text","text":__SUMMARY_JSON__}]},` +
+			`{"role":"assistant","content":[` +
+			`{"type":"text","text":"I will read notes.txt."},` +
+			`{"type":"tool_use","id":"toolu_read_notes","name":"Read","input":{"file_path":"notes.txt"}}` +
+			`]},` +
+			`{"role":"user","content":[` +
+			`{"type":"tool_result","tool_use_id":"toolu_read_notes","content":[{"type":"text","text":"alpha and beta"}]}` +
+			`]}]}`
+	)
+	for _, mode := range []string{"never", "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			setupRelayChannelGateDB(t)
+			key, user := seedRelayTestPrincipal(t)
+			var calls atomic.Int32
+			up := newProdWireUpstream(t, func(w http.ResponseWriter) {
+				text := claudeSummaryReplyText
+				if calls.Add(1) > 1 {
+					text = claudeSummaryContinuationReplyText
+				}
+				events := append([]string{anthropicSSEMessageStart()}, anthropicSSEText(text)...)
+				writeAnthropicSSE(w, append(events, anthropicSSEMessageDelta(`{"stop_reason":"end_turn"}`), anthropicSSEMessageStop())...)
+			})
+			createMessagesD4Channel(t, up.baseURL(), "claude-opus-5-5", func(ch *dbmodel.Channel) {
+				ch.Cloak = dbmodel.ChannelCloak{Mode: mode}
+			})
+			headers := map[string]string{"Anthropic-Version": "2023-06-01", "User-Agent": "claude-cli/2.1.358 (external, sdk-cli)"}
+			body := claudeSummaryTurnOneBody
+			for turn, expected := range []string{claudeSummaryReplyText, claudeSummaryContinuationReplyText} {
+				rec := doMessagesD4RequestAs(t, body, headers, key.ID, user.ID)
+				events := parseAnthropicClientSSE(t, rec.Body.String())
+				var answer strings.Builder
+				for _, block := range events["content_block_delta"] {
+					delta, _ := block["delta"].(map[string]any)
+					text, _ := delta["text"].(string)
+					answer.WriteString(text)
+				}
+				shots := up.captured()
+				if rec.Code != http.StatusOK || len(shots) != turn+1 || answer.String() != expected || len(events["message_stop"]) != 1 {
+					t.Fatalf("turn %d: status=%d calls=%d answer=%q", turn, rec.Code, len(shots), answer.String())
+				}
+				shot := shots[turn]
+				if shot.method != http.MethodPost || shot.requestURI != "/v1/messages" || mode == "never" && string(shot.body) != body {
+					t.Fatalf("turn %d: unexpected upstream request %s %s", turn, shot.method, shot.requestURI)
+				}
+				var want, got map[string]any
+				if json.Unmarshal([]byte(body), &want) != nil || json.Unmarshal(shot.body, &got) != nil {
+					t.Fatal("invalid Messages JSON")
+				}
+				for _, field := range []string{"model", "stream", "context_management", "thinking", "tools", "messages"} {
+					if !reflect.DeepEqual(want[field], got[field]) {
+						t.Fatalf("turn %d: %s changed: %v", turn, field, got[field])
+					}
+				}
+				summary, _ := json.Marshal(answer.String())
+				body = claudeSummaryRequestHead + strings.Replace(claudeSummaryTurnTwoTailTemplate, "__SUMMARY_JSON__", string(summary), 1)
+			}
+		})
+	}
+}
 
 func TestNeverMessagesPassthroughKeepsRawBodyByteExact(t *testing.T) {
 	gin.SetMode(gin.TestMode)

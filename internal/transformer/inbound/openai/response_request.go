@@ -49,6 +49,7 @@ func convertToInternalRequest(req *ResponsesRequest) (*model.InternalLLMRequest,
 		chatReq.ResponsesToolsRaw = cloneResponsesToolsRaw(req.Tools)
 	}
 	chatReq.ResponsesCompactionTriggerOnly = isPureResponsesCompactionTriggerInput(&req.Input)
+	chatReq.ResponsesCompactionTrigger = responsesInputHasCompactionTriggerItem(&req.Input)
 
 	if req.Input.Text == nil && len(req.Input.Items) > 0 {
 		chatReq.TransformOptions.ArrayInputs = lo.ToPtr(true)
@@ -118,11 +119,6 @@ func convertToInternalRequest(req *ResponsesRequest) (*model.InternalLLMRequest,
 	return chatReq, nil
 }
 
-// isPureResponsesCompactionTriggerInput recognizes the narrow pure V2
-// compaction trigger contract: input is exactly one legal compaction_trigger
-// object (only its type field) and no text/ordinary input item. Recognition is
-// deliberately done once here and recorded on the internal request; callers
-// must not fabricate a user message for it.
 func responsesTextFormatToInternal(format *ResponsesTextFormat) *model.ResponseFormat {
 	if format == nil {
 		return nil
@@ -149,11 +145,17 @@ func responsesTextFormatToInternal(format *ResponsesTextFormat) *model.ResponseF
 	return rf
 }
 
+// Only the exact single-item form can bypass empty-message validation.
 func isPureResponsesCompactionTriggerInput(input *ResponsesInput) bool {
 	if input == nil || input.Text != nil {
 		return false
 	}
 	if len(input.Raw) > 0 {
+		// Non-trigger or multi-item inputs are already classified by the decoded
+		// top-level items; do not re-decode a potentially large raw input.
+		if len(input.Items) > 0 && (len(input.Items) != 1 || strings.TrimSpace(input.Items[0].Type) != "compaction_trigger") {
+			return false
+		}
 		var items []map[string]json.RawMessage
 		if err := json.Unmarshal(input.Raw, &items); err != nil || len(items) != 1 {
 			return false
@@ -181,6 +183,16 @@ func isPureResponsesCompactionTriggerInput(input *ResponsesInput) bool {
 		item.Name == "" && item.Arguments == nil && item.Input == nil &&
 		len(item.Summary) == 0 && item.EncryptedContent == nil &&
 		item.FileID == nil && item.Filename == nil && item.FileData == nil && item.FileURL == nil
+}
+
+// Inspect decoded input items, never text, nested content or the beta header.
+func responsesInputHasCompactionTriggerItem(input *ResponsesInput) bool {
+	for i := range input.Items {
+		if strings.TrimSpace(input.Items[i].Type) == "compaction_trigger" {
+			return true
+		}
+	}
+	return false
 }
 
 func cloneRawMessage(raw json.RawMessage) json.RawMessage {
