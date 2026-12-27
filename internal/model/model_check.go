@@ -4,6 +4,7 @@ type ModelTestRequest struct {
 	Model                string   `json:"model,omitempty"`
 	Models               []string `json:"models,omitempty"`
 	ChannelID            int      `json:"channel_id,omitempty"`
+	ChannelKeyID         int      `json:"channel_key_id,omitempty"`
 	AccessPlanSlug       string   `json:"access_plan_slug,omitempty"`
 	Endpoint             string   `json:"endpoint,omitempty"`
 	TestUpstreamEndpoint bool     `json:"test_upstream_endpoint,omitempty"`
@@ -20,6 +21,7 @@ type ModelTestRequest struct {
 
 type ChannelTestRequest struct {
 	Channel              Channel `json:"channel"`
+	ChannelKeyID         int     `json:"channel_key_id,omitempty"`
 	Model                string  `json:"model,omitempty"`
 	Endpoint             string  `json:"endpoint,omitempty"`
 	TestUpstreamEndpoint bool    `json:"test_upstream_endpoint,omitempty"`
@@ -47,6 +49,8 @@ type ModelTestResponse struct {
 }
 
 type ModelTestResult struct {
+	RelayLogHandled   bool             `json:"-"`
+	ResponseKind      string           `json:"response_kind,omitempty"`
 	Model             string           `json:"model"`
 	RequestModel      string           `json:"request_model"`
 	UpstreamModel     string           `json:"upstream_model,omitempty"`

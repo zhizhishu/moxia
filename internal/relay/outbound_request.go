@@ -229,6 +229,9 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	}
 
 	decision := ra.decideOutboundUpstreamStream(adapter, forceNonStreamUpstream)
+	if ra.metrics != nil && ra.metrics.testReceipt != nil {
+		ra.metrics.testReceipt.Stream = decision.stream
+	}
 	prepared.forceResponsesStreamUpstream = decision.forceResponsesStream
 	prepared.forceAnthropicStreamUpstream = decision.forceAnthropicStream
 	if retry != nil && ra.shouldBridgeImageGenerationToImages() {

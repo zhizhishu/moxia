@@ -56,10 +56,9 @@ func TestChannelTestSelectedUpstreamEndpoint(t *testing.T) {
 							t.Errorf("model changed: %v", body["model"])
 						}
 						expectStream := wantStream
-						// Call 1 is the saved-channel probe, which force-streams Responses.
-						// Call 2 is RunChannel through relay; never-mode Responses passthrough
-						// keeps the caller's explicit stream=false.
-						if calls.Load() == 2 && cloak == "never" && selectUpstream && wantType == outbound.OutboundTypeOpenAIResponse {
+						// Both explicit fixed-channel entries now send the requested non-stream
+						// inbound shape through the same native Responses relay.
+						if cloak == "never" && selectUpstream && wantType == outbound.OutboundTypeOpenAIResponse {
 							expectStream = false
 						}
 						if got := body["stream"] == true; got != expectStream {
@@ -121,8 +120,9 @@ func TestChannelTestSelectedUpstreamEndpoint(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						// relay 链路不回填 result.UpstreamPath（探针自建出站的元数据）；
-						// 上游真正命中的路径由 mock 里的 r.URL.Path != wantPath 断言兜底。
+						if selectUpstream && len(result.Results) == 1 && result.Results[0].UpstreamPath != wantPath {
+							t.Errorf("actual upstream path=%q want %q", result.Results[0].UpstreamPath, wantPath)
+						}
 						if len(result.Results) != 1 || !result.Results[0].Success || result.Results[0].ResponsePreview != "OK" {
 							t.Fatalf("draft=%t result=%#v", draft, result)
 						}

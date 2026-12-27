@@ -19,6 +19,9 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 	// 终态记账点，success 已经是「这次业务到底成不成」的结论 —— 不是拿 HTTP 状态码反推，
 	// 所以「仅心跳后失败」「流中拒绝」「客户端断开」即便头已写 200 也不会被计成成功。
 	// 第一次结算为准（重复调用幂等）；没有准入（闸关 / maxSuccess=0）时是空操作。
+	if m.testReceipt != nil {
+		m.settleChannelTest(success, err, attempts)
+	}
 	middleware.RequestLimitSettleTerminal(ctx, success)
 	// 用户独立限速的 TPM 在这里记账（Track 22）：用**这次请求真实的** input + output token，
 	// 与上面那笔成功位结算同一个终态位置。一次请求只记一笔（重复调用幂等）；没配 TPM /

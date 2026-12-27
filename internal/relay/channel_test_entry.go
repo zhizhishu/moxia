@@ -25,9 +25,45 @@ import (
 // last_used 的 op 层函数对零 id 本来就是空操作；日志行以
 // request_source=model_test 标记（见 metrics.buildRelayLog）。
 
+// ChannelTestReceipt is opt-in and internal only. The HTTP status and a partial
+// response are not evidence of terminal success: Save settles that exactly once.
+type ChannelTestReceipt struct {
+	Settled  bool
+	Success  bool
+	Stream   bool
+	Attempts []dbmodel.ChannelAttempt
+	Failure  string
+}
+
+const testReceiptContextKey = "moxia_internal_channel_test_receipt"
+
+func ObserveChannelTest(c *gin.Context) *ChannelTestReceipt {
+	receipt := new(ChannelTestReceipt)
+	c.Set(testReceiptContextKey, receipt)
+	return receipt
+}
+
+func channelTestReceipt(c *gin.Context) *ChannelTestReceipt {
+	value, _ := c.Get(testReceiptContextKey)
+	receipt, _ := value.(*ChannelTestReceipt)
+	return receipt
+}
+
+func (m *RelayMetrics) settleChannelTest(success bool, err error, attempts []dbmodel.ChannelAttempt) {
+	r := m.testReceipt
+	if r == nil || r.Settled {
+		return
+	}
+	r.Settled = true
+	r.Success = success
+	r.Attempts = append([]dbmodel.ChannelAttempt(nil), attempts...)
+	if err != nil {
+		r.Failure = auditErrorMessage(err, m.failureSecrets...)
+	}
+}
+
 // suppressRelayLogContextKey 是 gin context 里「本条内部测试请求不写转发日志行」
-// 的键。只服务批量采样（hlwy）：一轮上百格，逐格落行会把日志页刷没；调用方在
-// 整轮结束时自己落一条汇总行。普通渠道测试/检测不压——单条日志正是运营要的观测。
+// 的键。批量采样和显式汇总模式不逐条留行；单次兼容测试保留 relay 原始日志。
 const suppressRelayLogContextKey = "moxia_internal_test_suppress_log"
 
 // MarkSuppressInternalTestRelayLog 标记本条内部测试请求不落转发日志行。

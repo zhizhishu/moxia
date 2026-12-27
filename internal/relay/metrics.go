@@ -36,6 +36,7 @@ type RelayMetrics struct {
 	// 用户余额/额度（检测没有任何用户资产），费用仍随转发日志照记；UserRecordRelayIP
 	// 也不写（127.0.0.1 的内部来源不该污染用户客户端指纹记录）。
 	internalTest     bool
+	testReceipt      *ChannelTestReceipt
 	APIKeyID         int
 	UserID           int
 	RequestIP        string

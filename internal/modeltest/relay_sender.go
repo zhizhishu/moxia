@@ -68,6 +68,7 @@ type RelaySender struct {
 	requestModel string
 	endpoint     string
 	inboundType  inbound.InboundType
+	checkStream  *bool // Only set on a single-use explicit channel check.
 	// suppressRelayLog：批量采样（hlwy）要求逐请求不写转发日志行（fix-1127
 	// 第 3 项：一轮采样只落一条汇总日志，不刷 100–200 条）。
 	suppressRelayLog      bool
@@ -344,30 +345,6 @@ func NewRelaySender(channel dbmodel.Channel, requestModel, endpoint string) (*Re
 	}, nil
 }
 
-// relayInboundFor 把测试端点名映射成 relay 入站协议与合成请求路径。
-func relayInboundFor(endpointName string) (inbound.InboundType, error) {
-	normalized, err := normalizeEndpoint(endpointName)
-	if err != nil {
-		return 0, err
-	}
-	switch normalized.name {
-	case "openai_chat", customTestEndpointName:
-		return inbound.InboundTypeOpenAIChat, nil
-	case "openai_responses":
-		return inbound.InboundTypeOpenAIResponse, nil
-	case "anthropic_messages":
-		return inbound.InboundTypeAnthropic, nil
-	case "gemini_generate_content":
-		return inbound.InboundTypeGemini, nil
-	case embeddingTestEndpointName:
-		return inbound.InboundTypeOpenAIEmbedding, nil
-	default:
-		// systemone / images 等端点在调用侧已被各自的分支接走，到这里说明
-		// 出现了新的端点名：拒绝而不是悄悄按 chat 发。
-		return 0, fmt.Errorf("测试端点 %s 不支持经 relay 链路发送", endpointName)
-	}
-}
-
 // relayRequestSpec 是一次合成请求的形状。
 type relayRequestSpec struct {
 	method string
@@ -380,9 +357,8 @@ type relayRequestSpec struct {
 	injectedThinkingOff bool
 }
 
-// buildRelayRequest 按入站协议渲染请求体。stream 一律 false：内部调用方要的是
-// 整段回复，relay 出站侧若对该渠道强制流式（Anthropic 场景）会自行聚合成一个
-// 完整 JSON 再写给客户端——这正是普通客户端非流式调用的同款行为。
+// Model audits default to a non-streaming inbound request. Explicit channel
+// checks preserve their requested stream preference through the same relay.
 //
 // 默认带「关思考」字段；sendWithRelayHandler 在被上游以「不认识该参数」拒收后，
 // 会用 buildRelayRequestWithThinkingOff(ask, false) 去掉它们重发一次。
@@ -414,7 +390,7 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 	}
 	switch s.inboundType {
 	case inbound.InboundTypeOpenAIChat:
-		body := map[string]any{"model": model, "stream": false}
+		body := map[string]any{"model": model, "stream": s.channelStream()}
 		if len(ask.Turns) > 0 {
 			// 多轮回放（签名探针）只在 Anthropic 出站渠道上有意义（见 Protocol 的
 			// 口径）；OpenAI 入站没有 thinking/signature 的回放通道，退化为拼接
@@ -467,7 +443,7 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 			return spec, err
 		}
 	case inbound.InboundTypeOpenAIResponse:
-		body := map[string]any{"model": model, "stream": false}
+		body := map[string]any{"model": model, "stream": s.channelStream()}
 		if len(ask.Turns) > 0 {
 			input := make([]any, 0, len(ask.Turns))
 			for _, turn := range ask.Turns {
@@ -520,8 +496,8 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 	case inbound.InboundTypeAnthropic:
 		body := map[string]any{
 			"model":      model,
-			"max_tokens": relayAnthropicMaxTokens,
-			"stream":     false,
+			"max_tokens": s.anthropicBudget(),
+			"stream":     s.channelStream(),
 		}
 		if effort != "" {
 			effective = pelicanAnthropicThinking(body, thinkingModel, effort)
@@ -601,6 +577,9 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 		spec = relayRequestSpec{
 			method: http.MethodPost,
 			path:   "/v1beta/models/" + model + ":generateContent",
+		}
+		if s.channelStream() {
+			spec.path = "/v1beta/models/" + model + ":streamGenerateContent?alt=sse"
 		}
 		spec.body, err = s.marshalProbeSampling(body, ask)
 		if err != nil {
@@ -744,7 +723,7 @@ func (s *RelaySender) sendWithRelayHandler(ctx context.Context, ask modelverify.
 	rejected := false
 	defer func() { s.lastThinkingOffRejected.Store(rejected) }()
 	for injectOff := true; ; injectOff = false {
-		spec, err := s.buildRelayRequestWithThinkingOff(ask, injectOff)
+		spec, err := s.buildRelayRequestWithThinkingOff(ask, injectOff && s.checkStream == nil)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -757,7 +736,7 @@ func (s *RelaySender) sendWithRelayHandler(ctx context.Context, ask modelverify.
 		if s.inboundType == inbound.InboundTypeGemini {
 			// gemini 入站的 model/stream 来自 URL 动作而非请求体（与 handlers/gemini.go
 			// 同一口径），必须在请求上下文里带过去。
-			reqCtx = geminiInbound.WithRequestOptions(ctx, s.requestModel, false)
+			reqCtx = geminiInbound.WithRequestOptions(ctx, s.requestModel, s.channelStream())
 		}
 		httpReq = httpReq.WithContext(reqCtx)
 		ginCtx.Request = httpReq

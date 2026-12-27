@@ -161,10 +161,9 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 			return
 		}
 	} else {
-		// 内部测试请求不占用户额度、不受用户/分组限额：检测没有任何用户资产，
-		// 计费闸门（quota admission + 落账扣减）整段跳过；费用照记在转发
-		// 日志里（metrics.saveLog 不受影响）。metrics.quota 保持 nil，close() 为空操作。
+		// 合成探测不占用户额度；仅内部调用能接收业务终态与真实尝试。
 		metrics.internalTest = true
+		metrics.testReceipt = channelTestReceipt(c)
 		metrics.suppressRelayLog = c.GetBool(suppressRelayLogContextKey)
 		defer stashInternalResponse(c, metrics)
 	}

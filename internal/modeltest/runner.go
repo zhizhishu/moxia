@@ -105,10 +105,8 @@ type modelRunner struct {
 	// 这是合法的客户端行为，不是凭空多出来的字段。默认 false = 沿用既有的
 	// {"type":"disabled"}（普通轮的真 CLI 形态）。
 	probeThinking bool
-	// relayOutbound：本次测试的出站走 relay 正常转发链路（RelaySender 经
-	// HandlerForChannelTest 进程内入口直指定渠道），不再用 testChannelKey 自建
-	// 探针出站。渠道测试（RunChannel，directChannel 路径）为 true；模型测试页的
-	// 路由路径（Run，按用户身份试路由）保持探针出站不变。
+	// Explicit channel checks use one pinned relay for saved and draft settings.
+	// Route simulations and legacy model probes retain their original semantics.
 	relayOutbound bool
 	// lastHeaderFamilies 是本次出站收到 2xx 回复时抄下的响应头家族类别
 	// （只读头名，见 model.ClassifyUpstreamHeaderFamilies）。
@@ -158,6 +156,9 @@ func RunChannel(ctx context.Context, channel dbmodel.Channel, req dbmodel.ModelT
 }
 
 func run(ctx context.Context, req dbmodel.ModelTestRequest, directChannel *dbmodel.Channel) (dbmodel.ModelTestResponse, error) {
+	if req.ChannelKeyID != 0 && (req.ChannelKeyID < 0 || !req.TestUpstreamEndpoint || (directChannel == nil && req.ChannelID <= 0)) {
+		return dbmodel.ModelTestResponse{}, fmt.Errorf("channel_key_id requires an explicit fixed-channel test")
+	}
 	identity, err := resolveRequestIdentity(ctx, &req)
 	if err != nil {
 		return dbmodel.ModelTestResponse{}, err
@@ -216,7 +217,7 @@ func run(ctx context.Context, req dbmodel.ModelTestRequest, directChannel *dbmod
 		} else {
 			summary.Failed++
 		}
-		if req.AuditLog {
+		if req.AuditLog && !result.RelayLogHandled {
 			if err := addAuditLog(ctx, req, result, identity); err != nil {
 				log.Warnf("failed to save model test audit log: %v", err)
 			}

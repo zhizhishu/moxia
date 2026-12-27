@@ -49,6 +49,7 @@ func Test(ctx context.Context, request model.ChannelTestRequest) (model.ModelTes
 		Model:                request.Model,
 		Endpoint:             request.Endpoint,
 		TestUpstreamEndpoint: request.TestUpstreamEndpoint,
+		ChannelKeyID:         request.ChannelKeyID,
 		Prompt:               request.Prompt,
 		Size:                 request.Size,
 		Quality:              request.Quality,

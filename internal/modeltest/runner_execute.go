@@ -67,7 +67,7 @@ func runOne(parent context.Context, req dbmodel.ModelTestRequest, modelName stri
 		},
 	}
 
-	runner.relayOutbound = directChannel != nil
+	runner.relayOutbound = directChannel != nil || (req.ChannelID > 0 && req.TestUpstreamEndpoint && !isEmbeddingTestEndpoint(req.Endpoint))
 
 	started := time.Now()
 	if directChannel != nil || req.ChannelID > 0 {
@@ -79,6 +79,17 @@ func runOne(parent context.Context, req dbmodel.ModelTestRequest, modelName stri
 				runner.result.DurationMs = int(time.Since(started).Milliseconds())
 				return runner.result
 			}
+		}
+		if req.ChannelKeyID > 0 {
+			pinned, ok := pinTestKey(channel, req.ChannelKeyID)
+			if !ok {
+				const reason = "selected key is missing, disabled or ambiguous on this channel"
+				runner.recordAttempt(channel.ID, 0, channelDisplayName(channel), modelName, "", dbmodel.AttemptSkipped, 0, 0, reason)
+				runner.result.Error, runner.result.ErrorCode = reason, "channel_key_unavailable"
+				runner.result.DurationMs = int(time.Since(started).Milliseconds())
+				return runner.result
+			}
+			channel = pinned
 		}
 		if !runner.tryRequested(ctx, channel, modelName, false, false) && runner.result.Error == "" {
 			runner.fail(errors.New("no available channel key succeeded"))

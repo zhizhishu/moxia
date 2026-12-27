@@ -102,7 +102,9 @@ func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, 
 	// Match production's key policy: bypass cooldown only when the channel disables
 	// its circuit breaker, without admitting disabled or empty keys.
 	var keys []dbmodel.ChannelKey
-	if channel.DisableCircuitBreaker {
+	// NewRelaySender owns the throttled cooldown admission for relay checks.
+	// Asking twice would consume the only fallback slot before dispatch.
+	if channel.DisableCircuitBreaker || r.relayOutbound {
 		keys = channel.GetAllEnabledChannelKeys()
 	} else {
 		keys = channel.GetAvailableChannelKeys()
@@ -159,9 +161,8 @@ func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, 
 	return false
 }
 
-// tryChannelViaRelay 经 relay 链路对本渠道发一次检测请求（runOne 的
-// directChannel 路径，即渠道测试）。失败的审计与错误口径与探针路径一致；
-// 成功时 result 里记一条汇总 attempt，逐 key 明细在 relay 转发日志里。
+// Only explicit fixed-channel tests opt into compatibility semantics. Special
+// endpoints have already been dispatched above.
 func (r *modelRunner) tryChannelViaRelay(ctx context.Context, channel *dbmodel.Channel, upstreamModel string) bool {
 	channelName := channelDisplayName(channel)
 	sender, err := NewRelaySender(*channel, upstreamModel, r.request.Endpoint)
@@ -175,6 +176,9 @@ func (r *modelRunner) tryChannelViaRelay(ctx context.Context, channel *dbmodel.C
 		prompt = nextDefaultModelTestPrompt()
 	}
 	started := time.Now()
+	if r.request.TestUpstreamEndpoint && !isEmbeddingTestEndpoint(r.request.Endpoint) {
+		return r.checkCompatibility(ctx, sender, prompt)
+	}
 	status, parsed, sendErr := sender.Send(ctx, modelverify.Ask{Prompt: prompt})
 	end := time.Now()
 	duration := int(end.Sub(started).Milliseconds())
