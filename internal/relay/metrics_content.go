@@ -87,6 +87,10 @@ func capLogColumn(s string) string {
 }
 
 func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMResponse, actualModel string) {
+	m.setInternalResponse(resp, actualModel, false)
+}
+
+func (m *RelayMetrics) setInternalResponse(resp *transformerModel.InternalLLMResponse, actualModel string, deliveredFailure bool) {
 	m.InternalResponse = resp
 	m.ActualModel = actualModel
 	// Callers that never ran the attempt-scoped capture still pass the original
@@ -109,7 +113,10 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 	// ResponseText2Usage). The estimate is applied only to the local Stats/billing
 	// used for logging; resp.Usage is left untouched so usageAuditFromInternalResponse
 	// still flags usage_missing_reason (the count is estimated, not upstream-authoritative).
-	if usage == nil || usage.CompletionTokens == 0 {
+	// Only a committed failure can turn an opening-only placeholder into a
+	// local estimate. Never infer provenance from a small token count alone.
+	openingOnly := deliveredFailure && usage != nil && usage.AnthropicOpeningOutput && usage.CompletionTokens == 1
+	if usage == nil || usage.CompletionTokens == 0 || openingOnly {
 		// When the upstream reported an authoritative positive thought count as a
 		// parallel column (Gemini), the local estimate must cover the VISIBLE/tool text
 		// only: the thought text may be absent (includeThoughts=false) or a truncated

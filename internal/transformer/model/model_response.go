@@ -165,6 +165,10 @@ type Usage struct {
 	PromptTokensDetails     *PromptTokensDetails     `json:"prompt_tokens_details"`
 	CompletionTokensDetails *CompletionTokensDetails `json:"completion_tokens_details"`
 
+	// AnthropicOpeningOutput is provenance, not an upstream usage field. A later
+	// message_delta reporting the same number is still authoritative.
+	AnthropicOpeningOutput bool `json:"-"`
+
 	// Distinguish an explicitly reported zero from an absent completion count.
 	CompletionTokensReported bool `json:"-"`
 	// PromptTokensPresent / CacheReadInputTokensPresent distinguish explicit

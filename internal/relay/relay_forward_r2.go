@@ -69,7 +69,7 @@ func (ra *relayAttempt) collectResponseMetricsOnlyFrom(in model.Inbound) {
 	if ra.internalRequest != nil {
 		modelName = ra.internalRequest.Model
 	}
-	ra.metrics.SetInternalResponse(internalResponse, modelName)
+	ra.metrics.setInternalResponse(internalResponse, modelName, true)
 	if ra.internalRequest != nil && ra.internalRequest.ServiceTier != nil {
 		ra.metrics.RequestServiceTier = *ra.internalRequest.ServiceTier
 	}

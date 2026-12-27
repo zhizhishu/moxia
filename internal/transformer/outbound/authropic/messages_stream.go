@@ -129,6 +129,7 @@ func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte)
 			if streamEvent.Message.Usage != nil {
 				o.streamRawUsage = anthropicModel.MergeMessagesUsage(nil, streamEvent.Message.Usage)
 				o.streamUsage = convertAnthropicUsage(o.streamRawUsage)
+				o.streamUsage.AnthropicOpeningOutput = streamEvent.Message.Usage.OutputTokensPresent
 				resp.Usage = o.streamUsage
 			}
 		}
@@ -251,7 +252,9 @@ func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte)
 			} else {
 				o.streamRawUsage = anthropicModel.MergeMessagesUsage(o.streamRawUsage, streamEvent.Usage)
 			}
+			opening := o.streamUsage != nil && o.streamUsage.AnthropicOpeningOutput && !streamEvent.Usage.OutputTokensPresent
 			o.streamUsage = convertAnthropicUsage(o.streamRawUsage)
+			o.streamUsage.AnthropicOpeningOutput = opening
 			// Expose the latest cumulative snapshot on every usage-bearing chunk,
 			// not only at message_stop: a truncated stream must still settle the
 			// authoritative cumulative usage rather than the opening 1-token value.
