@@ -71,7 +71,8 @@ type statsRollupSource struct {
 }
 
 // No fallback to a mapped or billing identity for a pre-dispatch denial.
-const publicUsageModelSQL = "CASE WHEN " + legacyAuditModelSQL + " THEN 'unknown' ELSE " + statsModelKeySQL + " END"
+const publicUsageModelSQL = "CASE WHEN error_code = '" + model.RelayLogErrorCodeRequestAuditBlocked +
+	"' THEN COALESCE(NULLIF(TRIM(" + userRequestModelSQL + "),''), 'unknown') ELSE " + statsModelKeySQL + " END"
 
 // statsRollupSourceSQL 逐行取、不 GROUP BY：分组在 Go 里做，避开三种数据库对
 // GROUP BY 别名/表达式支持程度的差异；不读正文列。
