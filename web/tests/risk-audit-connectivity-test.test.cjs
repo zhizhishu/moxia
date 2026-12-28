@@ -127,10 +127,10 @@ test('A: OpenAI 卡 desc 只留按类别打分与选好渠道和模型后可测�
     }
 });
 
-test('A: OpenAI 卡 footer 只留免费与超时或限流后继续审查', () => {
+test('OpenAI 卡注明计费来源与超时或限流后继续审查', () => {
     for (const name of LOCALES) {
         const footer = at(parsed[name], 'riskAudit.openai.footer');
-        assert.match(footer, /免费|免費|free/i, `${name}: openai.footer 要写 OpenAI 审查免费`);
+        assert.match(footer, /渠道|channel/i, `${name}: openai.footer 应说明渠道计费`);
         assert.match(footer, /超时|逾時|times out/i, `${name}: openai.footer 要写超时`);
         assert.match(footer, /限流|流量限制|rate limit/i, `${name}: openai.footer 要写被限流`);
         assert.match(footer, /继续|繼續|still run/i, `${name}: openai.footer 要写跳过这一步后继续审查`);

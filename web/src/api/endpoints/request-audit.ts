@@ -7,7 +7,7 @@ import { auditIds, auditPlanChannels, hasReachableRuleTarget, publicIncludes, re
 export type { RequestAuditRulePolicy, RequestAuditRuleTargets } from './request-audit-rule-policy';
 
 import { DECISION_BASE_KEY, parseDecisionBase } from './decision-base';
-import type { AuditStageMode, AuditStageConfig, DecisionStageConfig, OpenAIGrayZone, AuditBlocksByStage, AuditRuleHitStat, PurgeDecisionCacheResponse } from './request-audit-contract';
+import type { AuditStageMode, AuditStageConfig, DecisionStageConfig, OpenAIGrayZone, AuditBlocksByStage, AuditRuleHitStat, AuditCloudUsage, PurgeDecisionCacheResponse } from './request-audit-contract';
 
 const stageMode = (mode: unknown): AuditStageMode => mode === 'off' || mode === 'observe' ? mode : 'block';
 
@@ -392,6 +392,10 @@ export type RequestAuditRecord = {
     audit_model: string;
     duration_ms: number;
     called: boolean;
+    dispatch_count?: number;
+    cache_hit?: boolean;
+    usage_state?: 'reported' | 'estimated' | 'missing' | 'partial' | 'none';
+    missing_usage_calls?: number;
     input_tokens: number;
     output_tokens?: number;
     cost?: number;
@@ -483,6 +487,6 @@ export type RequestAuditCostDay = {
 export function useRequestAuditCost(days = 7) {
     return useQuery({
         queryKey: ['request-audit', 'cost', days],
-        queryFn: () => apiClient.get<{ rows: RequestAuditCostDay[]; blocks_by_stage?: AuditBlocksByStage; rule_hits?: AuditRuleHitStat[] }>(`/api/v1/request-audit/cost?days=${days}`),
+        queryFn: () => apiClient.get<{ rows: RequestAuditCostDay[]; cloud?: AuditCloudUsage[]; blocks_by_stage?: AuditBlocksByStage; rule_hits?: AuditRuleHitStat[] }>(`/api/v1/request-audit/cost?days=${days}`),
     });
 }

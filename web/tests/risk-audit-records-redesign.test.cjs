@@ -19,7 +19,12 @@ test('命中来源与引擎一致，输出拦截不是缓存或上游调用', ()
 test('单次费用区分免费、缓存、小额、缺价与政策事件', () => {
     const decision = { method: 'decisions', called: true, verdict: 'pass' };
     const label = (extra) => recordCostLabel({ ...decision, ...extra }, 'zh-Hans');
-    for (const method of ['openai', 'local', 'reply_local']) assert.equal(label({ method }), '免费');
+    for (const method of ['local', 'reply_local']) assert.equal(label({ method }), '免费');
+    assert.equal(label({ method: 'openai' }), '未提供费用');
+    assert.equal(label({ method: 'openai', usage_state: 'reported', cost: 0 }), '$0');
+    assert.equal(label({ method: 'openai', usage_state: 'partial', cost: 0.25 }), '部分 $0.2500');
+    assert.equal(label({ method: 'openai', called: false, dispatch_count: 0, cache_hit: true }), '缓存 · $0');
+    assert.equal(label({ method: 'openai', called: false, dispatch_count: 0 }), '—');
     assert.equal(label({ called: false }), '缓存 · $0');
     assert.equal(label({ cost: 0.000001 }), '<$0.0001');
     assert.equal(label({ cost: 0.0001 }), '$0.0001');

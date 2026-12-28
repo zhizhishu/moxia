@@ -198,7 +198,12 @@ export function renderRiskRecords(state: RiskAuditState) {
         const cached = recordCallState(record) === 'cache';
         const cost = recordCostLabel(record, state.locale);
         const model = record.audit_model?.trim();
-        const duration = record.duration_ms > 0 ? record.duration_ms + 'ms' : null;
+        const duration = [
+            record.duration_ms > 0 && record.duration_ms + 'ms',
+            record.called && record.dispatch_count != null && t('cost.runs', { count: record.dispatch_count }),
+            record.called && record.usage_state && record.usage_state !== 'missing' && record.usage_state !== 'none'
+                && (record.input_tokens + ' / ' + (record.output_tokens ?? 0) + ' Token'),
+        ].filter(Boolean).join(' · ');
         const time = recordTime(record.created_at);
         const key = record.api_key_id > 0 ? recordKeyLabel(record.api_key_id) : '';
         const owner = recordOwnerLabel(record);
@@ -362,11 +367,11 @@ export function renderRiskRecords(state: RiskAuditState) {
                                         <td className="px-2 py-4">
                                             {engine}
                                             {cached && <span className="ml-1 rounded-md bg-muted px-1 text-[11px]">{t('records.calledCache')}</span>}
-                                            {model ? <div className="mt-1 truncate" title={model}>{model}</div> : null}
+                                            {model ? <div className="mt-1 [overflow-wrap:anywhere]" title={model}>{model}</div> : null}
                                             {duration ? <div className="text-[11px] tabular-nums text-muted-foreground">{duration}</div> : null}
                                         </td>
                                         <td className="px-2 py-4">{verdict}</td>
-                                        <td className="px-2 py-4 text-right tabular-nums">{cost}</td>
+                                        <td className="px-2 py-4 text-right tabular-nums [overflow-wrap:anywhere]">{cost}</td>
                                         <td className="px-2 py-4">
                                             {details}
                                             {sample ? <p className="line-clamp-2 text-muted-foreground">{preview}</p> : null}
@@ -406,7 +411,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                     <div className="flex min-w-0 items-start justify-between gap-2">
                                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                                             {engine}
-                                            {model ? <span className="min-w-0 max-w-full truncate" title={model}>{model}</span> : null}
+                                            {model ? <span className="min-w-0 max-w-full [overflow-wrap:anywhere]" title={model}>{model}</span> : null}
                                             {duration ? <span className="tabular-nums text-muted-foreground">{duration}</span> : null}
                                         </div>
                                         <div className="flex max-w-[42%] flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs">

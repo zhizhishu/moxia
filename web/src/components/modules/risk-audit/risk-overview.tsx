@@ -8,14 +8,15 @@ import { refParts, scopeExcludeTargets, scopeFullyExcluded, scopePreviewText, sc
 import { Card, CardBody, MetricTile } from './risk-fields';
 import { ScopeDisclosure, ScopeTag } from './scope-disclosure';
 import { costSeries, formatAuditCost } from './cost-series';
+import { cloudTotals, cloudAmount } from './platform-expense';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 
 const COPY = {
-    zh_hans: '决策花费（OpenAI 免费）',
-    zh_hant: '決策花費（OpenAI 免費）',
-    en: 'Decision cost (OpenAI is free)',
+    zh_hans: '平台费用',
+    zh_hant: '平台費用',
+    en: 'Platform cost',
 };
 
 // ① 总览（页面第一块，单独一张 Surface）：左边说人话（线上生效状态 + 范围触发器/结构化芯片 + 总开关），
@@ -31,6 +32,7 @@ const COPY = {
 //   - 本组件保持**无 hook**（测试直接 `RiskOverview({ state })` 调用），唯一的 useState 在 ScopeDisclosure 里。
 export function RiskOverview({ state }: { state: RiskAuditState }) {
     const { t, draft, config, setSetting, saveConfig, channels, plans, costTotals, costQuery } = state;
+    const breakdown = costQuery.data?.cloud;
     const costLabel = `${t('cost.cost7d')} · ${COPY[normalizePresetLocale(state.locale)]}`;
     const dirty = serializeRequestAuditConfig(draft) !== serializeRequestAuditConfig(config);
     // 线上是否真的在审：方法可运行 + 显式包含没有被排除完全盖住（只用于展示/徽标，不挡保存）。
@@ -102,7 +104,8 @@ export function RiskOverview({ state }: { state: RiskAuditState }) {
                         <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 sm:px-4 text-xs text-muted-foreground">
                             <span>{costLabel}</span>
                             <span className="min-w-0 font-medium tabular-nums text-foreground [overflow-wrap:anywhere]">
-                                {costReady ? formatAuditCost(costTotals.decisionsCost ?? costTotals.cost, costTotals.unpriced, t('cost.unpriced'), costTotals.estimated > 0 ? t('cost.estimated') : '') : '—'}
+                                {!costReady ? '—' : breakdown ? cloudAmount(cloudTotals(breakdown), state.locale)
+                                    : formatAuditCost(costTotals.decisionsCost ?? costTotals.cost, costTotals.unpriced, t('cost.unpriced'), costTotals.estimated > 0 ? t('cost.estimated') : '')}
                             </span>
                         </div>
                         <div className="grid min-w-0 grid-cols-3">

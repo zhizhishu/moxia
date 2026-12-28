@@ -34,6 +34,25 @@ export interface AuditRuleHitStat {
     last_at?: string;
 }
 
+export type AuditCloudUsage = {
+    date: string;
+    method: 'openai' | 'decisions';
+    model: string;
+    rounds: number;
+    dispatches: number;
+    legacy_rounds: number;
+    cache_hits: number;
+    input_tokens: number;
+    output_tokens: number;
+    missing_usage_calls: number;
+    estimated_rounds: number;
+    unpriced_rounds: number;
+    unknown_rounds: number;
+    blocked: number;
+    cost: number;
+    estimated_cost: number;
+};
+
 export interface PurgeDecisionCacheResponse {
     cleared: number;
 }

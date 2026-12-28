@@ -42,7 +42,7 @@ test('按日卡片和表格共用金额与计数；仅有配置缺失才显示�
     const html = renderToStaticMarkup(expanded.children);
     const [table, mobile] = html.split('</table>');
     for (const part of [table, mobile]) {
-        for (const value of ['3 次 · $0.0004', '256 轮 · $0', '5 次 · $0', '4 拦 · 1 警']) assert.ok(part.includes(value), value);
+        for (const value of ['3 次 · $0.0004', '256 轮 · —', '5 次 · $0', '4 拦 · 1 警']) assert.ok(part.includes(value), value);
         assert.doesNotMatch(part, /配置不完整/);
     }
     assert.ok(mobile.includes('合计 $0.0004（决策计费）'));

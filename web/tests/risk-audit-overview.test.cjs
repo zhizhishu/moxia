@@ -167,9 +167,9 @@ test('7-day counters: real rows still sum through the existing aggregation', () 
     assert.deepEqual(page.tiles(), ['4', '9', '2']);
 });
 
-test('overview: only the decision engine is charged', () => {
+test('overview: platform cost uses the historical decision amount for legacy responses', () => {
     const page = render({ costTotals: { decisionsCost: 0.0004, cost: 2, unpriced: 0, estimated: 0 } });
-    assert.match(page.text(), /决策花费（OpenAI 免费）\$0\.0004/);
+    assert.match(page.text(), /平台费用\$0\.0004/);
 });
 
 // ── 费用卡：数据没到不能渲染「7 天没有调用」 ─────────────────────────────────

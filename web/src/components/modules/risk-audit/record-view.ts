@@ -8,7 +8,7 @@ export type AuditMethodKey = 'local' | 'reply_local' | 'openai' | 'decisions' | 
 export type AuditCallState = 'upstream' | 'cache' | 'notCalled';
 
 type MethodFields = Pick<RequestAuditRecord, 'method' | 'policy_event'>;
-type CallFields = MethodFields & Pick<RequestAuditRecord, 'called' | 'verdict' | 'reason'>;
+type CallFields = MethodFields & Pick<RequestAuditRecord, 'called' | 'verdict' | 'reason' | 'cache_hit' | 'dispatch_count' | 'usage_state'>;
 
 /**
  * 这条记录的 reason 是否在说「配置不完整」。后端会把多方法的原因用「; 」拼起来
@@ -33,6 +33,8 @@ export function recordCallState(record: CallFields): AuditCallState {
     const method = recordMethod(record);
     if (method === 'reply_local' || !method) return 'notCalled';
     if (record.called === true) return 'upstream';
+    if (record.cache_hit === true) return 'cache';
+    if (record.dispatch_count != null) return 'notCalled';
     if (method === 'openai' && record.called === false && record.verdict === 'pass' && !record.reason?.trim()) return 'cache';
     if (method !== 'decisions') return 'notCalled';
     if (record.verdict === 'unaudited' || recordConfigIncomplete(record)) return 'notCalled';
@@ -55,9 +57,9 @@ export function recordHitInfo(record: MethodFields & Pick<RequestAuditRecord, 'c
 }
 
 const COST_COPY = {
-    zh_hans: { free: '免费', cache: '缓存 · $0', unpriced: '缺单价' },
-    zh_hant: { free: '免費', cache: '快取 · $0', unpriced: '缺單價' },
-    en: { free: 'Free', cache: 'Cached · $0', unpriced: 'No price' },
+    zh_hans: { free: '免费', missing: '未提供费用', partial: '部分', cache: '缓存 · $0', unpriced: '缺单价' },
+    zh_hant: { free: '免費', missing: '未提供費用', partial: '部分', cache: '快取 · $0', unpriced: '缺單價' },
+    en: { free: 'Free', missing: 'Cost unknown', partial: 'Partial', cache: 'Cached · $0', unpriced: 'No price' },
 };
 
 /** 政策事件不是审查调用；缺价、无费用字段和实际零元分开处理。 */
@@ -65,10 +67,16 @@ export function recordCostLabel(record: CallFields & { cost?: number; cost_state
     const method = recordMethod(record);
     if (!method || method === 'unknown') return '';
     const copy = COST_COPY[normalizePresetLocale(locale)];
-    if (method !== 'decisions') return copy.free;
-    if (record.cost_state === 'platform_unpriced') return copy.unpriced;
+    if (method === 'local' || method === 'reply_local') return copy.free;
     if (recordCallState(record) === 'cache') return copy.cache;
-    if (record.cost == null) return '';
+    if (!record.called) return '—';
+    if (record.cost_state === 'platform_unpriced') return copy.unpriced;
+    if (record.usage_state === 'partial' && record.cost != null && record.cost > 0) {
+        return copy.partial + ' ' + formatAuditCost(record.cost, 0, copy.unpriced);
+    }
+    if (record.cost_state === 'platform_unknown' || record.usage_state === 'missing' ||
+        (!record.usage_state && !record.cost)) return copy.missing;
+    if (record.cost == null) return '—';
     const amount = formatAuditCost(record.cost, 0, copy.unpriced);
     return record.cost_state === 'platform_estimated' ? '≈' + amount : amount;
 }
