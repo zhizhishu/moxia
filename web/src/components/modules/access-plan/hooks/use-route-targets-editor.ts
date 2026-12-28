@@ -15,6 +15,7 @@ import { accessPlanText } from '../text';
 import type { AccessPlanRouteSaveResult, ChannelModelMapping, RouteChannelModel, RouteSaveJob } from '../types';
 
 export type RouteTargetsEditorProps = {
+    configError?: boolean;
     plan: AccessPlan;
     channels: Array<{ id: number; name: string; enabled: boolean }>;
     channelMappings: ChannelModelMapping[];
@@ -31,6 +32,7 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
     const [baseline, setBaseline] = useState<AccessPlanRouteTarget[]>(() => plan.route_targets.map(cleanRouteTargetModels));
     // 保存排队里还有活（在飞或排着）。比 updateRoutes.isPending 准：那个只看最后一次 mutate。
     const [saveBusy, setSaveBusy] = useState(false);
+    const [saveFailed, setSaveFailed] = useState(false);
     const localDirty = useMemo(() => !sameDraft(targets, baseline), [targets, baseline]);
     // 服务器数据变了就以服务器为准重置本地 targets（见 routeTargetsServerVersion 的说明：
     // 父级 key 里的 updated_at 后端从不返回，原来那套刷新从未生效）。原地同步，画布节点按同 id 更新、视口不动。
@@ -40,6 +42,7 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
     const [syncedServerVersion, setSyncedServerVersion] = useState(serverVersion);
     if (shouldResyncRouteTargetsFromProp(observedPropVersion, serverVersion, syncedServerVersion, saveBusy, localDirty)) {
         const fresh = plan.route_targets.map(cleanRouteTargetModels);
+        setSaveFailed(false);
         setObservedPropVersion(serverVersion);
         setSyncedServerVersion(serverVersion);
         setTargets(fresh);
@@ -256,8 +259,17 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
         setSaveBusy,
     ));
     settleSaveRef.current = (outcome) => {
-        // 后面还有更新的整表在排队：这次的结果不覆盖本地，也不提示，等最后一次。
-        if (outcome.superseded) return;
+        // Remember acknowledgements even when the next change is queued.
+        // A later failure must restore the last accepted priority, not the original.
+        if (outcome.superseded) {
+            if (outcome.ok) {
+                const accepted = (outcome.value.route_targets ?? []).map(cleanRouteTargetModels);
+                baselineRef.current = accepted;
+                setBaseline(accepted);
+            }
+            return;
+        }
+        setSaveFailed(!outcome.ok);
         const job = outcome.payload;
         // 发出去之后本地又改了（比如保存在路上时打开弹窗改了东西）：只更新 baseline，不冲掉本地。
         const untouchedSince = sameDraft(targetsRef.current, job.sourceTargets);
@@ -442,7 +454,7 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
     };
 
     return {
-        targets, setTargets, saveBusy, jsonText, setJsonText, jsonDirty, editingRequestModel,
+        targets, setTargets, saveBusy, saveFailed, localDirty, jsonText, setJsonText, jsonDirty, editingRequestModel,
         confirmCloseOpen, setConfirmCloseOpen, draggingLine, setDraggingLine,
         requestModelListId, editableTargets, canvasRows, setPriorityHover, staleTargetCount,
         editingTargets, modelsForChannel, openRequestEditor, updateTarget, invalid,

@@ -5,13 +5,15 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { clampRoutePriority, isSpreadMode } from '../helpers';
-import { displayPriority } from '../route-mode';
+import { displayPriority, rotatePeers } from '../route-mode';
+import { activityTime, laneKey, type CanvasActivity } from '../canvas-activity';
 import { accessPlanText } from '../text';
-import type { RouteTargetGroup } from '../types';
+import type { RouteCanvasRow } from '../flow-types';
 
 export type RouteMobileListProps = {
     /** 只吃已绑定目标的行（筛选后的 boundRows）：待配规则不在这里占位，它们都在顶栏入口里。 */
-    rows: RouteTargetGroup[];
+    rows: RouteCanvasRow[];
+    activity?: CanvasActivity;
     channelNameByID: Map<number, string>;
     onEditRequest: (requestModel: string) => void;
     onPriorityChange?: (targetId: number, priority: number) => void;
@@ -21,7 +23,7 @@ export type RouteMobileListProps = {
  * 手机主列表：全尺寸、不缩放的优先级和编辑都在这里；要看拓扑再一键切过去。
  * 停用的目标（渠道关了 / 这条线被停）也照旧列出来，但灰边框 + 虚线 + 「已停用」文字，手机上分得清。
  */
-export function RouteMobileList({ rows, channelNameByID, onEditRequest, onPriorityChange }: RouteMobileListProps) {
+export function RouteMobileList({ rows, channelNameByID, onEditRequest, onPriorityChange, activity }: RouteMobileListProps) {
     const t = accessPlanText;
     return (
         <div className="grid min-w-0 grid-rows-[1fr] border-t border-hairline animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none md:hidden">
@@ -43,6 +45,9 @@ export function RouteMobileList({ rows, channelNameByID, onEditRequest, onPriori
                     {row.targets.map((target, index) => {
                         const priority = clampRoutePriority(displayPriority(target, row.mode));
                         const spread = isSpreadMode(row.mode);
+                        const rotating = target.enabled !== false && spread &&
+                            rotatePeers(target, row.ruleTargets ?? row.targets, row.mode).length > 0;
+                        const mark = target.enabled !== false && activity?.get(laneKey(row.requestModel, target.channel_id, target.upstream_model));
                         const lower = spread ? priority - 1 : priority + 1;
                         const higher = spread ? priority + 1 : priority - 1;
                         const channelName = channelNameByID.get(target.channel_id) ?? t('routes.missingChannel', { id: target.channel_id });
@@ -62,6 +67,13 @@ export function RouteMobileList({ rows, channelNameByID, onEditRequest, onPriori
                                         ) : null}
                                     </div>
                                     <div className="break-all text-xs text-muted-foreground" title={target.upstream_model}>{target.upstream_model}</div>
+                                    <div className="mt-1 flex flex-wrap gap-x-2 text-xs font-medium tabular-nums text-primary">
+                                        <span>{spread ? t('routes.priorityLabel') + ' ' + priority : t('routes.orderLabel', { order: row.ranks?.[index] ?? index + 1 })}</span>
+                                        {rotating && <span>{t('routes.sameTierRotation')}</span>}
+                                        {mark && <span className={mark.status === 'error' ? 'text-destructive' : undefined} data-attempt={mark.status}>
+                                            {t('routes.attempt.' + mark.status)} · {activityTime(mark)}
+                                        </span>}
+                                    </div>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1">
                                     <Button type="button" variant="outline" size="icon" className="size-11"

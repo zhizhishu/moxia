@@ -31,10 +31,10 @@ type RoutingCandidate struct {
 	SkipReason      string `json:"skip_reason,omitempty"`
 }
 
-// RoutingTry is one real upstream attempt (serial, race wave, or gate-skip) in
-// request order. Round/ChannelID/ChannelName/UpstreamModel/StartedAt/Done and
-// Status always serialize; the rest are optional observations.
+// RoutingTry records attempts in order. Canvas keys are internal, not ordinary trace fields.
 type RoutingTry struct {
+	CanvasPlanID  int    `json:"-"`
+	CanvasModel   string `json:"-"`
 	Round         int    `json:"round"`
 	ChannelID     int    `json:"channel_id"`
 	ChannelName   string `json:"channel_name"`
@@ -57,48 +57,48 @@ type RoutingTry struct {
 // routing metadata and sanitized error summaries: no keys, auth headers, raw
 // queries, or session credentials may ever be added here.
 type RoutingTrace struct {
-	ID              uint64             `json:"id"`
-	Seq             uint64             `json:"seq"`
-	StartedAt       string             `json:"started_at"`
-	FinishedAt      string             `json:"finished_at,omitempty"`
-	Done            bool               `json:"done"`
-	Status          string             `json:"status"`
-	HTTPStatus      int                `json:"http_status,omitempty"`
-	Error           string             `json:"error,omitempty"`
-	Hydrated        bool               `json:"hydrated,omitempty"`
-	UserID          int                `json:"user_id"`
-	UserName        string             `json:"user_name,omitempty"`
-	APIKeyID        int                `json:"api_key_id,omitempty"`
-	APIKeyName      string             `json:"api_key_name,omitempty"`
-	ClientLabel     string             `json:"client_label"`
-	ClientIP        string             `json:"client_ip,omitempty"`
-	Endpoint        string             `json:"endpoint"`
-	SessionKey      string             `json:"session_key,omitempty"`
-	Model           string             `json:"model"`
-	ReasoningEffort string             `json:"reasoning_effort,omitempty"`
-	AccessPlanName  string             `json:"access_plan_name,omitempty"`
-	GroupName       string             `json:"group_name,omitempty"`
-	RouteMode       string             `json:"route_mode,omitempty"`
-	StickyEnabled   bool               `json:"sticky_enabled,omitempty"`
-	StickyHit       bool               `json:"sticky_hit,omitempty"`
-	Candidates      []RoutingCandidate `json:"candidates"`
-	Tries           []RoutingTry       `json:"tries"`
-	BytesSent       int64              `json:"bytes_sent,omitempty"`
-	ContentAt       int64              `json:"content_at,omitempty"`
-	EstOutputTokens int                `json:"est_output_tokens,omitempty"`
-	TTFTMs          int64              `json:"ttft_ms,omitempty"`
-	TotalMs         int64              `json:"total_ms,omitempty"`
-	GatewayMs       int64              `json:"gateway_ms,omitempty"`
-	UpstreamMs      int64              `json:"upstream_ms,omitempty"`
-	PromptTokens    int                `json:"prompt_tokens,omitempty"`
-	Rerouted        bool               `json:"rerouted"`
-	InputTokens     int                `json:"input_tokens,omitempty"`
-	OutputTokens    int                `json:"output_tokens,omitempty"`
-	CacheReadTokens int                `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int               `json:"cache_write_tokens,omitempty"`
-	Cost            float64            `json:"cost,omitempty"`
-	ServedModel     string             `json:"served_model,omitempty"`
-	Prompt          *RoutingPrompt     `json:"prompt,omitempty"`
+	ID               uint64             `json:"id"`
+	Seq              uint64             `json:"seq"`
+	StartedAt        string             `json:"started_at"`
+	FinishedAt       string             `json:"finished_at,omitempty"`
+	Done             bool               `json:"done"`
+	Status           string             `json:"status"`
+	HTTPStatus       int                `json:"http_status,omitempty"`
+	Error            string             `json:"error,omitempty"`
+	Hydrated         bool               `json:"hydrated,omitempty"`
+	UserID           int                `json:"user_id"`
+	UserName         string             `json:"user_name,omitempty"`
+	APIKeyID         int                `json:"api_key_id,omitempty"`
+	APIKeyName       string             `json:"api_key_name,omitempty"`
+	ClientLabel      string             `json:"client_label"`
+	ClientIP         string             `json:"client_ip,omitempty"`
+	Endpoint         string             `json:"endpoint"`
+	SessionKey       string             `json:"session_key,omitempty"`
+	Model            string             `json:"model"`
+	ReasoningEffort  string             `json:"reasoning_effort,omitempty"`
+	AccessPlanName   string             `json:"access_plan_name,omitempty"`
+	GroupName        string             `json:"group_name,omitempty"`
+	RouteMode        string             `json:"route_mode,omitempty"`
+	StickyEnabled    bool               `json:"sticky_enabled,omitempty"`
+	StickyHit        bool               `json:"sticky_hit,omitempty"`
+	Candidates       []RoutingCandidate `json:"candidates"`
+	Tries            []RoutingTry       `json:"tries"`
+	BytesSent        int64              `json:"bytes_sent,omitempty"`
+	ContentAt        int64              `json:"content_at,omitempty"`
+	EstOutputTokens  int                `json:"est_output_tokens,omitempty"`
+	TTFTMs           int64              `json:"ttft_ms,omitempty"`
+	TotalMs          int64              `json:"total_ms,omitempty"`
+	GatewayMs        int64              `json:"gateway_ms,omitempty"`
+	UpstreamMs       int64              `json:"upstream_ms,omitempty"`
+	PromptTokens     int                `json:"prompt_tokens,omitempty"`
+	Rerouted         bool               `json:"rerouted"`
+	InputTokens      int                `json:"input_tokens,omitempty"`
+	OutputTokens     int                `json:"output_tokens,omitempty"`
+	CacheReadTokens  int                `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int                `json:"cache_write_tokens,omitempty"`
+	Cost             float64            `json:"cost,omitempty"`
+	ServedModel      string             `json:"served_model,omitempty"`
+	Prompt           *RoutingPrompt     `json:"prompt,omitempty"`
 }
 type RoutingSummary struct {
 	Total    int `json:"total"`
@@ -129,10 +129,10 @@ const (
 // Traces are mutated only under the write lock, so subscribers always receive a
 // detached copy and never observe a half-written slice.
 type routingTraceStore struct {
-	mu          sync.RWMutex
-	traces      map[uint64]*RoutingTrace
-	watchers    map[chan RoutingTrace]struct{}
-	progressAt  map[uint64]time.Time
+	mu         sync.RWMutex
+	traces     map[uint64]*RoutingTrace
+	watchers   map[chan RoutingTrace]struct{}
+	progressAt map[uint64]time.Time
 }
 
 var routingTraceState = &routingTraceStore{
@@ -283,8 +283,12 @@ func GetRoutingSnapshot(userID int, limit int) RoutingSnapshot {
 func (trace *RoutingTrace) HasReroute() bool {
 	first := 0
 	for _, try := range trace.Tries {
-		if try.ChannelID <= 0 || try.Status == "skipped" { continue }
-		if first != 0 && try.ChannelID != first { return true }
+		if try.ChannelID <= 0 || try.Status == "skipped" {
+			continue
+		}
+		if first != 0 && try.ChannelID != first {
+			return true
+		}
 		first = try.ChannelID
 	}
 	return false

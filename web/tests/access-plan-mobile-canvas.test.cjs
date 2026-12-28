@@ -169,7 +169,7 @@ test('target card: the 轮询 numeric priority stays visible, the 优先 branch 
     const fillFirst = sliceBetween(targetCard, '{data.fillFirst ? (', ') : data.spreadFamily ? (', 'fillFirst branch');
     const spread = sliceBetween(targetCard, ') : data.spreadFamily ? (', '// 兜底：spreadFamily = !fillFirst', 'spread branch');
 
-    const numeric = /<span className="min-w-3\.5 text-center font-semibold text-foreground">\{priority\}<\/span>/;
+    const numeric = /<span className="min-w-3\.5 text-center font-semibold text-foreground"[^>]*>\s*\{accessPlanText\('routes\.priorityLabel'\)\} \{priority\}\s*<\/span>/;
     assert.match(spread, numeric, '轮询 shows the live tier number between − and +');
     assert.doesNotMatch(fillFirst, numeric, 'the number belongs to 轮询 only');
     assert.equal(occurrences(cards, 'min-w-3.5'), 1, 'exactly one numeric priority pill in the file');

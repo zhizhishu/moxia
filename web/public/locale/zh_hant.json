@@ -3144,6 +3144,14 @@
       "quickEdit": "編輯",
       "orderLabel": "順位 {order}",
       "priorityLabel": "優先級",
+      "sameTierRotation": "同級輪詢",
+      "fixedOrder": "固定順序",
+      "highFirst": "高優先級先用",
+      "attempt": {
+        "trying": "嘗試中",
+        "success": "嘗試成功",
+        "error": "嘗試失敗"
+      },
       "moveDown": "往後",
       "moveUp": "往前",
       "tierDown": "降低優先級",

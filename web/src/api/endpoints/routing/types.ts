@@ -23,6 +23,7 @@ export interface RoutingCandidate {
 
 /** 一次尝试：试的哪个渠道、第几轮、结果与耗时。 */
 export interface RoutingTry {
+    route_model?: string;
     channel_id: number;
     channel_name?: string;
     channel_type?: number;
@@ -70,6 +71,7 @@ export interface RoutingPrompt {
 
 /** 一条请求的路由轨迹；同一 id 的后续更新带更大的 seq。 */
 export interface RoutingTrace {
+    canvas_plan_id?: number;
     id: number;
     /** 同一 id 的更新水位，只进不退；缺省时按到达顺序。 */
     seq?: number;
@@ -134,6 +136,7 @@ export interface RoutingUserSeen {
 
 /** GET /api/v1/routing/snapshot 与 SSE 'snapshot' 事件的完整载荷。 */
 export interface RoutingSnapshot {
+    canvas_plan_id?: number;
     /** 服务端时钟，毫秒时间戳，用于算本地偏移。 */
     server_time_ms: number;
     gateway_label: string;

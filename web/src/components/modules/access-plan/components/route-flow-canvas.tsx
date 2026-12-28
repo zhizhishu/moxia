@@ -6,6 +6,8 @@ import '@xyflow/react/dist/style.css';
 import { MapIcon, Maximize2, Minimize2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { buildRouteFlow } from '../build-route-flow';
+import { sameActivity, type CanvasActivity } from '../canvas-activity';
+import { RouteCanvasLive } from './route-canvas-live';
 import { canvasViewSignature, decideCanvasViewport, rememberCanvasViewport, savedCanvasViewport, type CanvasViewKey } from '../canvas-viewport';
 import { flowNodeSize, miniMapNodeColor } from '../flow-layout';
 import type { FlowNode, RouteFlowCanvasProps } from '../flow-types';
@@ -35,7 +37,7 @@ const useIsNarrowScreen = () => useMediaQuery(NARROW_QUERY, subscribeNarrow);
 
 function RouteFlowCanvasInner({
     plan, rows: configuredRows, channels, channelMappings, onEditRequest, onPriorityChange, onPriorityHover, onOpenJson,
-    onSave, saveDisabled, saveBusy, staleTargetCount = 0,
+    onSave, saveDisabled, saveBusy, draft, saveFailed, configError, staleTargetCount = 0,
 }: RouteFlowCanvasProps) {
     const t = accessPlanText;
     const rows = useMemo(() => withChannelState(configuredRows, channels), [configuredRows, channels]);
@@ -114,6 +116,21 @@ function RouteFlowCanvasInner({
 
     const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(flow.nodes);
     const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(flow.edges);
+    const [activity, setActivity] = useState<CanvasActivity>(() => new Map());
+    const onActivity = useCallback((next: CanvasActivity) => {
+        setActivity(prev => sameActivity(prev, next) ? prev : next);
+    }, []);
+    const visibleActivity = draft || saveBusy || saveFailed || configError || !plan.enabled ? undefined : activity;
+    const markedNodes = useMemo(() => {
+        if (!visibleActivity?.size) return nodes;
+        return nodes.map(node => {
+            if (node.type !== 'target' || !node.data.enabled || !node.data.activityKey) return node;
+            const mark = visibleActivity.get(node.data.activityKey);
+            return mark ? { ...node, data: { ...node.data, activity: mark } } : node;
+        });
+    }, [nodes, visibleActivity]);
+    const live = <RouteCanvasLive planID={plan.id} onActivity={onActivity} disabled={!plan.enabled}
+        busy={saveBusy} draft={draft} failed={saveFailed} configError={configError} />;
 
     // 视口只在「换视图」时自动 fit（首次挂载 / 换方案 / 换筛选 / 由空变有），
     // 数据编辑（+1/−1、弹窗保存、增删映射、保存后回刷）只原地换节点，平移和缩放保持不动。
@@ -207,6 +224,7 @@ function RouteFlowCanvasInner({
                 } : undefined}
                 save={{ disabled: saveDisabled === true, busy: saveBusy === true, onSave: () => onSave?.() }}
                 staleTargetCount={staleTargetCount}
+                liveStatus={canvasFullscreen ? null : live}
             />
             {/* 主图没有可画的线路时：真没规则 / 全是待配 / 被筛选筛空 三种情况分开说，
                 且即使只剩映射带，指引与「打开待配渠道」入口也照旧可见（不丢掉首个可绑定的入口）。 */}
@@ -230,7 +248,7 @@ function RouteFlowCanvasInner({
                     'transition-[height]',
                 )}>
                     <ReactFlow<FlowNode, Edge>
-                        nodes={nodes}
+                        nodes={markedNodes}
                         edges={edges}
                         onNodesChange={onNodesChange}
                         onEdgesChange={onEdgesChange}
@@ -247,6 +265,7 @@ function RouteFlowCanvasInner({
                         zoomOnDoubleClick={false}
                         proOptions={{ hideAttribution: true }}
                     >
+                        {canvasFullscreen && <Panel position="top-left">{live}</Panel>}
                         <Background variant={BackgroundVariant.Dots} gap={32} size={1} />
                         <Controls
                             showInteractive={false}
@@ -310,6 +329,7 @@ function RouteFlowCanvasInner({
             {/* 手机默认看列表：全尺寸、不缩放的优先级和编辑都在这里，只吃已绑定的行。 */}
             {showList ? (
                 <RouteMobileList
+                    activity={visibleActivity}
                     rows={filteredRows}
                     channelNameByID={channelNameByID}
                     onEditRequest={onEditRequest}

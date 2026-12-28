@@ -306,6 +306,11 @@ func (h *relayHandlerPhases) recordRoutingTryStart(channelID int, channelName st
 		RaceMode:      raceMode,
 		Sticky:        sticky,
 	}
+	// A fallback may change h.group mid-request. Attribute only this attempt;
+	// a race wave's representative is not evidence that this channel won.
+	if h.group.PlanRoute && h.internalTestChannel == nil && !raceMode {
+		try.CanvasPlanID, try.CanvasModel = h.group.AccessPlanID, h.group.Name
+	}
 	s := routingTraceState
 	s.mu.Lock()
 	defer s.mu.Unlock()

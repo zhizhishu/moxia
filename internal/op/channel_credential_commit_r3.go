@@ -97,11 +97,16 @@ func publishChannelSetLocked(merged map[int]model.Channel, keySnapshot map[int]m
 	channelCache.ReplaceAll(merged)
 	callChannelCachePublishStageHook("full_channels_published_before_keys")
 	channelKeyCache.ReplaceAll(keySnapshot)
+	canvasChanged := len(previous) != len(merged)
 	for id, previousChannel := range previous {
 		currentChannel, ok := merged[id]
 		if !ok {
 			currentChannel = model.Channel{ID: previousChannel.ID}
 		}
+		canvasChanged = canvasChanged || !ok || previousChannel.Enabled != currentChannel.Enabled || previousChannel.Name != currentChannel.Name
 		notifyChannelCredentialTransition(previousChannel, currentChannel)
+	}
+	if canvasChanged {
+		signalRouteCanvasChange()
 	}
 }

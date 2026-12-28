@@ -57,6 +57,7 @@ func accessPlanRefreshCache(ctx context.Context) error {
 	accessPlanSlugCache.ReplaceAll(bySlug)
 	apiKeyAccessPlanCache.ReplaceAll(byAPIKeyID)
 	userAccessPlanCache.ReplaceAll(byUserID)
+	signalRouteCanvasChange()
 	return nil
 }
 

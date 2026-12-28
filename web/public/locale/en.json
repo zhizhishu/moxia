@@ -3144,6 +3144,14 @@
       "quickEdit": "Edit",
       "orderLabel": "Order {order}",
       "priorityLabel": "Tier",
+      "sameTierRotation": "Same-tier rotation",
+      "fixedOrder": "Fixed order",
+      "highFirst": "Higher tier first",
+      "attempt": {
+        "trying": "Trying",
+        "success": "Succeeded",
+        "error": "Failed"
+      },
       "moveDown": "Move later",
       "moveUp": "Move earlier",
       "tierDown": "Lower tier",

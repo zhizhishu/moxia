@@ -36,6 +36,7 @@ export type RouteCanvasToolbarProps = {
     paneToggle?: { label: string; pressed: boolean; onToggle: () => void };
     save: { disabled: boolean; busy: boolean; onSave: () => void };
     staleTargetCount: number;
+    liveStatus?: import('react').ReactNode;
 };
 
 /**
@@ -43,7 +44,7 @@ export type RouteCanvasToolbarProps = {
  * 刻意不渲染方案名，也不渲染方案级线路数：那两样在方案栏已经各有一份，重复只会挤掉筛选。
  */
 export function RouteCanvasToolbar({
-    filters, onFiltersChange, channelOptions, modelOptions, pending, onOpenJson, paneToggle, save, staleTargetCount,
+    filters, onFiltersChange, channelOptions, modelOptions, pending, onOpenJson, paneToggle, save, staleTargetCount, liveStatus,
 }: RouteCanvasToolbarProps) {
     const t = accessPlanText;
     return (
@@ -51,6 +52,7 @@ export function RouteCanvasToolbar({
             <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-black">
                 <GitBranch className="size-4 shrink-0 text-primary" />
                 <span className="min-w-0 truncate">{t('routes.canvasTitle')}</span>
+                {liveStatus}
                 {onOpenJson ? (
                     <Button
                         type="button"
@@ -87,7 +89,7 @@ export function RouteCanvasToolbar({
                     </button>
                 ) : null}
             </div>
-            <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 text-[11px] text-muted-foreground">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 text-[11px] text-muted-foreground max-md:basis-full">
                 <div className="inline-flex shrink-0 items-center rounded-full border border-border/70 bg-background/60 p-0.5 text-xs">
                     {VIEW_MODES.map((item) => (
                         <button
@@ -129,7 +131,7 @@ export function RouteCanvasToolbar({
                     />
                 ) : null}
 
-                <div className="relative w-full min-w-0 sm:w-auto sm:min-w-[10rem] sm:flex-1 sm:max-w-[14rem] lg:w-44 lg:flex-none">
+                <div className="relative w-full min-w-0 max-sm:min-w-32 max-sm:flex-1 sm:w-auto sm:min-w-[10rem] sm:flex-1 sm:max-w-[14rem] lg:w-44 lg:flex-none">
                     <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                     <input
                         value={filters.query}

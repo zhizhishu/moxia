@@ -37,6 +37,9 @@ export function RouteTargetsEditor(props: RouteTargetsEditorProps) {
                 onSave={() => save()}
                 saveDisabled={invalid || saveBusy}
                 saveBusy={saveBusy}
+                draft={editor.localDirty}
+                saveFailed={editor.saveFailed}
+                configError={props.configError}
                 staleTargetCount={staleTargetCount}
             />
 

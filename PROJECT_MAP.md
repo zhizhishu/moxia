@@ -53,7 +53,8 @@ Administrator sections are grouped; other roles use the flat user sequence. Unkn
 Root: `web/src/components/modules/`; production TS/TSX only; counts include nested files.
 Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted).
 
-- [access-plan](web/src/components/modules/access-plan/index.tsx) (36 files): `access-plan`, `channel`, `model`, `setting`, `user`
+- [access-plan](web/src/components/modules/access-plan/index.tsx) (38 files): `access-plan`, `channel`, `model`, `routing/index`, `setting`,
+  `user`
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
 - [channel](web/src/components/modules/channel/index.tsx) (55 files): `access-plan`, `channel`, `channel/hooks/list`,
   `channel/hooks/testing`, `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `request-audit`, `stats`
@@ -363,10 +364,10 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (112 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (380 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (382 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (704 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (705 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (5 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (12 Go files, including tests): shared cache snapshots and narrow runtime ports.

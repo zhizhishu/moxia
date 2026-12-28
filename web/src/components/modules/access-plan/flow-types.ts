@@ -25,6 +25,8 @@ export type TargetNodeData = {
     priority: number;
     orderIndex: number;
     role: TargetRole;
+    activityKey?: string;
+    activity?: import('./canvas-activity').AttemptMark;
     fillFirst: boolean;
     // 轮询家族（纯轮询或分层轮询）：显示数字 + −/+ 步进器，数字越大越先尝试。
     spreadFamily: boolean;
@@ -71,6 +73,9 @@ export type RouteFlowCanvasProps = {
     /** 原编辑器顶栏同一条口径：invalid || saveBusy。 */
     saveDisabled?: boolean;
     saveBusy?: boolean;
+    draft?: boolean;
+    saveFailed?: boolean;
+    configError?: boolean;
     /** 已失效（渠道已删除或不再提供该模型）的线路数：原编辑器顶栏说，现在只在画布顶栏说一次。 */
     staleTargetCount?: number;
 };

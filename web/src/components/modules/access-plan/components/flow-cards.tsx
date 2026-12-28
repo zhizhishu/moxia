@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { PLAN_W, PLAN_H, REQ_W, REQ_H, TGT_W, TGT_H } from '../flow-layout';
 import type { PlanFlowNode, RequestFlowNode, TargetFlowNode, FamilyBandFlowNode, MapFromFlowNode, MapToFlowNode, ChannelMapBandFlowNode } from '../flow-types';
+import { activityTime } from '../canvas-activity';
 import { clampRoutePriority, formatMultiplier, isSpreadMode } from '../helpers';
 import { FAMILY_STYLES } from '../model-family';
 import { MODE_SPREAD_TIERED } from '../route-mode';
@@ -79,7 +80,10 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
         if (next === priority) return;
         data.onPriorityChange(data.targetId, next);
     };
-    const roleLabel = accessPlanText(`routes.role.${data.role}`);
+    const rotating = data.role === 'primaryRotation' || data.role === 'backupRotation';
+    const roleLabel = !data.enabled ? accessPlanText('routes.mappingDisabled')
+        : rotating ? accessPlanText('routes.sameTierRotation')
+        : data.fillFirst ? accessPlanText('routes.fixedOrder') : accessPlanText('routes.highFirst');
     const backup = data.role === 'backup' || data.role === 'backupRotation';
     const upstreamModel = data.upstreamModel || accessPlanText('routes.unset');
     return (
@@ -98,7 +102,7 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                     <span className="truncate text-sm font-bold text-foreground" title={data.channelName}>{data.channelName}</span>
                     <span className="max-w-[7ch] shrink-0 truncate text-[10px] text-muted-foreground" title={`#${data.channelId}`}>#{data.channelId}</span>
                 </div>
-                <div className={cn('truncate text-[10px] leading-4', data.enabled ? 'text-primary' : 'text-muted-foreground')} title={roleLabel}>{roleLabel}</div>
+                <div className={cn('truncate text-[11px] font-medium leading-4', data.enabled ? 'text-primary' : 'text-muted-foreground')} title={roleLabel}>{roleLabel}</div>
                 <div className="flex min-w-0 items-center gap-1 text-[10px] text-muted-foreground">
                     {data.fillFirst ? (
                         <>
@@ -143,9 +147,8 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                         // 轮询：数字就是优先级，越大越先被尝试；数字一样的轮流。
                         // 这里 + 是「抬数字」= 更优先，与上面「优先」的顺位语义相反（顺位越小越先）。
                         <>
-                            <span className="min-w-0 truncate font-medium text-foreground/80">{accessPlanText('routes.priorityLabel')}</span>
                             <div
-                                className="nodrag nopan pointer-events-auto ml-0.5 inline-flex shrink-0 items-center gap-0.5 [&>span]:max-w-[8ch] [&>span]:truncate"
+                                className="nodrag nopan pointer-events-auto ml-0.5 inline-flex shrink-0 items-center gap-0.5 [&>span]:max-w-[15ch] [&>span]:truncate"
                                 onPointerDown={(event) => event.stopPropagation()}
                                 onPointerEnter={(event) => { if (event.pointerType === 'mouse') data.onPriorityHover?.(true); }}
                                 onPointerLeave={() => data.onPriorityHover?.(false)}
@@ -164,7 +167,9 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                                 >
                                     −
                                 </button>
-                                <span className="min-w-3.5 text-center font-semibold text-foreground">{priority}</span>
+                                <span className="min-w-3.5 text-center font-semibold text-foreground" title={accessPlanText('routes.priorityLabel') + ' ' + priority}>
+                                    {accessPlanText('routes.priorityLabel')} {priority}
+                                </span>
                                 <button
                                     type="button"
                                     data-compact="true"
@@ -193,6 +198,10 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                 <div className="mt-0.5 truncate font-mono text-xs font-semibold text-foreground" title={upstreamModel}>
                     {upstreamModel}
                 </div>
+                {data.activity && <div className={cn('truncate text-[11px] font-medium tabular-nums',
+                    data.activity.status === 'error' ? 'text-destructive' : 'text-primary')} data-attempt={data.activity.status}>
+                    {accessPlanText('routes.attempt.' + data.activity.status)} · {activityTime(data.activity)}
+                </div>}
             </div>
             {data.showMultiplier !== false && <div className="max-w-[10ch] truncate text-right text-xs font-bold tabular-nums text-foreground" title={`${formatMultiplier(data.multiplier)}×`}>
                 {formatMultiplier(data.multiplier)}×

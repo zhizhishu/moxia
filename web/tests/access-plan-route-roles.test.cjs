@@ -69,7 +69,7 @@ test('target cards actually render the localized role, the effective multiplier 
     const lines = [target(1, 6, 3), target(2, 6, 1), target(3, 6, 1)];
     const [item] = project(lines, { filters: { query: 'bravo' } });
     const jsx = (type, props) => ({ type, props });
-    for (const [locale, expected] of [['en', 'Backup · round-robin'], ['zh_hans', '备用 · 同级轮询'], ['zh_hant', '備用 · 同級輪詢']]) {
+    for (const [locale, expected] of [['en', 'Same-tier rotation'], ['zh_hans', '同级轮询'], ['zh_hant', '同級輪詢']]) {
         const messages = require('../public/locale/' + locale + '.json').accessPlan;
         const { flowNodeTypes } = load(mod + '/components/flow-cards.tsx', {
             ...aliases, react: { memo: (fn) => fn }, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
@@ -88,6 +88,8 @@ test('target cards actually render the localized role, the effective multiplier 
         const tree = flowNodeTypes.target({ data: item });
         const visible = renderedText(tree);
         assert.ok(visible.includes(expected));
+        assert.doesNotMatch(visible, /备用|備用|主用|Backup|Primary/i);
+        assert.ok(visible.includes(messages.routes.priorityLabel + ' 1'), 'actual tier stays visible with hidden peers');
         assert.ok(visible.includes('Bravo') && visible.includes('up-2'));
         const multiplierCell = tree.props.children.at(-1);
         assert.equal(renderedText(multiplierCell), '1.8×', 'route-specific rule × plan default; no billing or fallback prose');

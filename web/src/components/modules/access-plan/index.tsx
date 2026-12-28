@@ -37,7 +37,7 @@ export function AccessPlan() {
     // 列表未成功前，“0 个方案”只是 data 默认值，不是真的没有方案：
     // 新建入口保持禁用，避免拿加载中 / 失败的空列表去抢默认方案。
     const listReady = isPlanListReady({ isSuccess, hasData: planData !== undefined });
-    const { data: channelData = [] } = useChannelList();
+    const { data: channelData = [], error: channelError } = useChannelList();
     const { data: modelData = [] } = useModelList();
     const {
         data: channelModels = [],
@@ -184,6 +184,7 @@ export function AccessPlan() {
                         // 只按方案 id 换实例，绝不能带随保存变化的字段（会重挂载画布、视口跳回 fit-all）。
                         // 服务器数据刷新由 RouteTargetsEditor 内部按路由内容原地同步。
                         key={`routes-${selectedPlan.id}`}
+                        configError={Boolean(error || channelError)}
                         plan={selectedPlan}
                         channels={channels}
                         channelMappings={channelMappings}

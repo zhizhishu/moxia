@@ -138,6 +138,16 @@ func serveRoutingStream(c *gin.Context, deps routingTraceDeps) {
 		}
 		filterUserID = ticket.filter.UserID
 	}
+	canvasID := 0
+	var changes <-chan struct{}
+	if raw, canvas := c.Request.URL.Query()["canvas_plan_id"]; canvas {
+		id, err := strconv.Atoi(raw[0])
+		if err != nil || len(raw) != 1 || id <= 0 || filterUserID != 0 || ticket.filter != (model.RelayLogScope{}) {
+			resp.Error(c, http.StatusBadRequest, "invalid canvas scope")
+			return
+		}
+		canvasID, changes = id, op.RouteCanvasChanges()
+	}
 	traces := deps.subscribe(ctx)
 	defer deps.unsubscribe(traces)
 	c.Header("Content-Type", "text/event-stream")
@@ -148,11 +158,7 @@ func serveRoutingStream(c *gin.Context, deps routingTraceDeps) {
 		data, err := json.Marshal(payload)
 		return err == nil && authorized() && writeStreamFrame(c, fmt.Sprintf("event: %s\ndata: %s\n\n", event, data))
 	}
-	query, cancel := context.WithTimeout(ctx, streamQueryTimeout)
-	snapshot := loadSignedRoutingSnapshot(query, deps, filterUserID, routingSnapshotDefaultLimit, ticket.filter)
-	expired := query.Err() != nil
-	cancel()
-	if expired || !writeEvent("snapshot", snapshot) {
+	if !sendRoutingStart(ctx, deps, filterUserID, ticket, canvasID, writeEvent) {
 		return
 	}
 	heartbeat := time.NewTicker(deps.heartbeat)
@@ -161,7 +167,19 @@ func serveRoutingStream(c *gin.Context, deps routingTraceDeps) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-changes:
+			changes = op.RouteCanvasChanges()
+			if !writeEvent("canvas-config", canvasID) {
+				return
+			}
 		case <-heartbeat.C:
+			if canvasID > 0 {
+				// Resync if a saturated subscriber missed a terminal update.
+				if !writeEvent("canvas-snapshot", canvasSnapshot(deps, canvasID)) {
+					return
+				}
+				continue
+			}
 			if !authorized() || !writeLogStreamComment(c, "heartbeat") {
 				return
 			}
@@ -171,6 +189,12 @@ func serveRoutingStream(c *gin.Context, deps routingTraceDeps) {
 			}
 			if (filterUserID > 0 && trace.UserID != filterUserID) || !routeMatchesTicket(trace, ticket.filter) {
 				if !authorized() {
+					return
+				}
+				continue
+			}
+			if canvasID > 0 {
+				if item, ok := canvasTrace(trace, canvasID); ok && !writeEvent("canvas-route", item) {
 					return
 				}
 				continue

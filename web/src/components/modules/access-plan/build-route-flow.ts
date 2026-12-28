@@ -5,6 +5,7 @@ import { BAND_HEADER_H, BAND_PAD, BAND_W, BAND_X, FAMILY_GAP, PLAN_H, PLAN_W, PL
 import type { FlowNode, RouteCanvasRow, TargetRole } from './flow-types';
 import { billingModelName, effectiveMultiplier, isSpreadMode } from './helpers';
 import { groupRowsByFamily, modelFamilyKey } from './model-family';
+import { laneKey } from './canvas-activity';
 import { displayPriority, tryLevels } from './route-mode';
 import { accessPlanText } from './text';
 import type { ChannelModelMapping } from './types';
@@ -117,6 +118,7 @@ export function buildRouteFlow(
                         priority: displayPriority(target, rowMode),
                         orderIndex: row.ranks?.[targetIndex] ?? targetIndex + 1,
                         role,
+                        activityKey: laneKey(row.requestModel, target.channel_id, target.upstream_model ?? ''),
                         fillFirst: isFillFirstMode,
                         spreadFamily: !isFillFirstMode,
                         upstreamModel: routeModelLabel(target.upstream_model || ''),

@@ -4,6 +4,8 @@ import { apiClient, API_BASE_URL } from '../log/client';
 import type { RoutingSnapshot, RoutingSummary, RoutingTrace, RoutingUserSeen } from './types';
 
 export interface UseRoutingStreamOptions {
+    canvasPlanID?: number;
+    onCanvasChange?: () => void;
     enabled?: boolean;
     /** 0 或缺省看全部用户，>0 只看这个用户。 */
     userID?: number;
@@ -105,6 +107,9 @@ function mergeUserSeen(prev: RoutingUserSeen[], trace: RoutingTrace, isNewTrace:
 export function useRoutingStream(options?: UseRoutingStreamOptions): UseRoutingStreamResult {
     const enabled = options?.enabled ?? true;
     const userID = options?.userID ?? 0;
+    const canvas = options?.canvasPlanID ?? 0;
+    const onChange = useRef(options?.onCanvasChange);
+    onChange.current = options?.onCanvasChange;
     const [routes, setRoutes] = useState<RoutingTrace[]>([]);
     const [summary, setSummary] = useState<RoutingSummary>(EMPTY_SUMMARY);
     const [usersSeen, setUsersSeen] = useState<RoutingUserSeen[]>([]);
@@ -132,6 +137,8 @@ export function useRoutingStream(options?: UseRoutingStreamOptions): UseRoutingS
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
         let attempt = 0;
         let eventSeq = 0;
+        let synced = false;
+        let watchdog: ReturnType<typeof setTimeout> | undefined;
         let snapshotSeq = -1;
         let metaSeq = -1;
         const seqByID = new Map<number, number>();
@@ -186,6 +193,7 @@ export function useRoutingStream(options?: UseRoutingStreamOptions): UseRoutingS
         };
 
         const fetchSnapshot = async (): Promise<void> => {
+            if (canvas) return;
             const startedSeq = eventSeq;
             const snapshot = await apiClient.get<RoutingSnapshot>(`/api/v1/routing/snapshot${query}`);
             if (!cancelled) applySnapshot(snapshot, startedSeq);
@@ -194,6 +202,11 @@ export function useRoutingStream(options?: UseRoutingStreamOptions): UseRoutingS
         function scheduleReconnect() {
             if (cancelled) return;
             setIsConnected(false);
+            if (canvas) {
+                synced = false;
+                setRoutes([]);
+                clearTimeout(watchdog);
+            }
             const delay = Math.min(RECONNECT_BASE_MS * 2 ** Math.min(attempt++, 4), RECONNECT_MAX_MS);
             if (reconnectTimer) clearTimeout(reconnectTimer);
             reconnectTimer = setTimeout(() => {
@@ -209,31 +222,58 @@ export function useRoutingStream(options?: UseRoutingStreamOptions): UseRoutingS
                 // EventSource 带不了 Authorization：沿用持久化日志的短期一次性 token。
                 const { token } = await apiClient.get<{ token: string }>('/api/v1/log/stream-token');
                 if (cancelled) return;
-                const scope = userID > 0 ? `&user_id=${userID}` : '';
+                const scope = canvas ? `&canvas_plan_id=${canvas}` : userID > 0 ? `&user_id=${userID}` : '';
                 const next = new EventSource(`${API_BASE_URL}/api/v1/routing/stream?token=${encodeURIComponent(token)}${scope}`);
                 source = next;
                 next.onopen = () => {
                     if (cancelled) return;
                     attempt = 0;
-                    setIsConnected(true);
+                    if (!canvas) setIsConnected(true);
                 };
                 const onEvent = (type: 'snapshot' | 'route') => (event: Event) => {
-                    if (cancelled) return;
+                    if (cancelled || source !== next) return;
                     try {
                         const raw = JSON.parse((event as MessageEvent<string>).data) as RoutingSnapshot | RoutingTrace;
+                        if (canvas) {
+                            if (raw.canvas_plan_id !== canvas || (!synced && type !== 'snapshot')) return;
+                            if (type === 'snapshot') {
+                                if (!synced) onChange.current?.();
+                                synced = true;
+                                setIsConnected(true);
+                                seqByID.clear();
+                                sseAtByID.clear();
+                                armWatchdog();
+                            }
+                        }
                         if (type === 'snapshot') applySnapshot(raw as RoutingSnapshot, eventSeq);
                         else applyRoute(raw as RoutingTrace);
                     } catch (err) {
                         logger.error(`[RoutingStream] ${type} parse error:`, err);
                     }
                 };
-                next.addEventListener('snapshot', onEvent('snapshot'));
-                next.addEventListener('route', onEvent('route'));
-                next.onerror = () => {
+                const lost = () => {
+                    if (cancelled || source !== next) return;
                     next.close();
-                    if (source === next) source = null;
-                    if (!cancelled) scheduleReconnect();
+                    source = null;
+                    scheduleReconnect();
                 };
+                function armWatchdog() {
+                    clearTimeout(watchdog);
+                    watchdog = setTimeout(lost, 35_000);
+                }
+                if (canvas) {
+                    // An open socket alone is not proof that this plan is live.
+                    armWatchdog();
+                    next.addEventListener('canvas-snapshot', onEvent('snapshot'));
+                    next.addEventListener('canvas-route', onEvent('route'));
+                    next.addEventListener('canvas-config', event => {
+                        if (!cancelled && source === next && Number((event as MessageEvent).data) === canvas) onChange.current?.();
+                    });
+                } else {
+                    next.addEventListener('snapshot', onEvent('snapshot'));
+                    next.addEventListener('route', onEvent('route'));
+                }
+                next.onerror = lost;
             } catch (err) {
                 if (cancelled) return;
                 logger.error('[RoutingStream] Connect error:', err);
@@ -258,13 +298,14 @@ export function useRoutingStream(options?: UseRoutingStreamOptions): UseRoutingS
 
         return () => {
             cancelled = true;
+            clearTimeout(watchdog);
             refreshRef.current = null;
             source?.close();
             source = null;
             if (reconnectTimer) clearTimeout(reconnectTimer);
             setIsConnected(false);
         };
-    }, [enabled, userID]);
+    }, [enabled, userID, canvas]);
 
     const refresh = useCallback(async () => {
         await (refreshRef.current?.() ?? Promise.resolve());

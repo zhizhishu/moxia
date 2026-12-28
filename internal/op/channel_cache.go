@@ -160,6 +160,9 @@ func publishChannelSnapshotLockedWithDirty(channel model.Channel, dirty map[int]
 		}
 		notifyChannelCredentialTransition(old, channel)
 	}
+	if !exists || old.Enabled != channel.Enabled || old.Name != channel.Name {
+		signalRouteCanvasChange()
+	}
 	return true
 }
 
