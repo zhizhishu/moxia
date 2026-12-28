@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronRight, Copy, FilePenLine, Flag, Loader2, Square, Trash2 } from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { ArrowUp, Check, ChevronRight, Flag, Loader2, Square, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { PET_DRAFT, petPreference, targetKey, type PetScope } from './assistant';
 import type { usePetChat } from './use-pet-chat';
@@ -19,6 +20,10 @@ const suggestions: Record<PetScope, string> = {
     none: '在墨匣里，通用前置审查与决策复判有什么区别？',
 };
 const tiny = 'inline-flex min-h-8 items-center justify-center gap-1 rounded-lg px-2 text-xs hover:bg-muted max-md:min-h-11 disabled:opacity-50';
+
+const pill = 'shrink-0 gap-1 rounded-full px-4 max-md:min-h-11 max-[360px]:px-2 max-[360px]:text-xs';
+const softPill = pill + ' bg-foreground/5 text-foreground hover:bg-foreground/10 hover:text-foreground';
+const draftPill = pill + ' bg-neutral-900 text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200';
 
 export function ModelChoice({ chat }: { chat: Chat }) {
     const options = (chat.targets ?? []).map(t => ({ value: targetKey(t), label: t.model + ' · ' + t.channel_name,
@@ -62,7 +67,7 @@ function Evidence({ chat }: { chat: Chat }) {
     </section>;
 }
 
-function ReplyTools({ reply, audit, close }: { reply: string; audit: boolean; close: () => void }) {
+function ReplyTools({ reply, audit, close, mark }: { reply: string; audit: boolean; close: () => void; mark?: ReactNode }) {
     const [hint, setHint] = useState('');
     const copy = async () => {
         try { await navigator.clipboard.writeText(reply); setHint('已复制'); }
@@ -74,10 +79,13 @@ function ReplyTools({ reply, audit, close }: { reply: string; audit: boolean; cl
         if (!window.dispatchEvent(event)) close();
         else setHint('请先关闭已有编辑框，或复制到规则编辑器');
     };
-    return <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
-        <button type="button" className={tiny} onClick={copy}><Copy className="size-3" />复制</button>
-        {audit && <button type="button" className={tiny + ' text-primary'} onClick={draft}><FilePenLine className="size-3" />带入规则草稿</button>}
-        {hint && <span role="status" className="text-xs">{hint}</span>}
+    return <div className="space-y-2 pt-2">
+        <div role="group" aria-label="回复操作" className="flex flex-wrap items-center justify-end gap-2">
+            <Button type="button" variant="ghost" className={softPill + ' text-muted-foreground'} onClick={copy}>复制</Button>
+            {mark}
+            {audit && <Button type="button" className={draftPill} onClick={draft}>带入规则草稿</Button>}
+        </div>
+        {hint && <p role="status" className="text-right text-xs text-muted-foreground">{hint}</p>}
     </div>;
 }
 
@@ -90,12 +98,11 @@ function ReviewMark({ chat, userID, id }: { chat: Chat; userID: number; id: numb
         if (!marked) chat.setInput('我认为这条判断有误。请先核实审查阶段，给出误判可能性、能区分的正反例和可验证的修正建议，证据不足时明确说明。');
         else chat.setInput('');
     }
-    return <div className="flex flex-wrap items-center gap-1 text-xs">
-        <button type="button" aria-pressed={marked} className={tiny + ' bg-muted'} disabled={!!chat.pending} onClick={toggle}>
-            {marked ? <Check className="size-4" /> : <Flag className="size-4" />}{marked ? '撤销误判标记' : '标记疑似误判'}
-        </button>
-        <span className="text-muted-foreground">仅本次会话，不改原判</span>
-    </div>;
+    return <Button type="button" variant="ghost" aria-pressed={marked} className={softPill}
+        aria-label={marked ? '撤销误判标记' : '标记疑似误判'} title={marked ? '点击撤销误判标记' : '仅本次会话，不改原判'}
+        disabled={!!chat.pending} onClick={toggle}>
+        {marked ? <Check aria-hidden /> : <Flag aria-hidden />}{marked ? '已标记' : '标记疑似误判'}
+    </Button>;
 }
 
 export function PetChat({ chat, route, userID, close, settings }: {
@@ -108,13 +115,17 @@ export function PetChat({ chat, route, userID, close, settings }: {
         const el = stream.current;
         if (el) el.scrollTop = messages.length || pending || chat.failure ? el.scrollHeight : 0;
     }, [messages, pending, chat.failure]);
+    const mark = context.record_id ? <ReviewMark key={context.record_id} id={context.record_id} userID={userID} chat={chat} /> : null;
     const canSend = !!target && chat.input.trim() !== '' && (context.scope === 'none' || !!chat.evidence);
     const starter = (text: string) => { chat.setInput(text); input.current?.focus({ preventScroll: true }); };
     return <>
         <div ref={stream} className="min-h-0 min-w-0 flex-auto space-y-3 overflow-y-auto overscroll-y-contain px-4 pb-3">
             {!target && <ModelChoice chat={chat} />}
             <Evidence chat={chat} />
-            {context.record_id && <ReviewMark key={context.record_id} id={context.record_id} userID={userID} chat={chat} />}
+            {mark && !messages.length && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {mark}
+                <span>仅本次会话，不改原判</span>
+            </div>}
             {!messages.length && !pending && <div className="space-y-2">
                 <p className="text-sm font-medium">想先看什么？</p>
                 <button type="button" className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm hover:bg-muted"
@@ -124,7 +135,8 @@ export function PetChat({ chat, route, userID, close, settings }: {
             {messages.map((m, i) => m.role === 'user'
                 ? <p key={i} className="ml-6 whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary/10 px-3 py-2 text-sm [overflow-wrap:anywhere]">{m.content}</p>
                 : <div key={i} className="space-y-1"><p className="whitespace-pre-wrap text-sm leading-6 [overflow-wrap:anywhere]">{m.content}</p>
-                    <ReplyTools key={m.content.slice(0, 36)} reply={m.content} audit={route === 'risk-audit'} close={close} /></div>)}
+                    <ReplyTools key={m.content.slice(0, 36)} reply={m.content} audit={route === 'risk-audit'} close={close}
+                        mark={i === messages.length - 1 ? mark : null} /></div>)}
             {pending && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 motion-safe:animate-spin" />正在分析，未修改站内数据…</p>}
             {chat.failure && <p role="alert" className="text-sm text-destructive">{chat.failure}</p>}
         </div>
