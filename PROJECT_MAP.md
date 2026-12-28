@@ -363,7 +363,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (112 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (377 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (380 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
 - [internal/relay](internal/relay) (704 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.

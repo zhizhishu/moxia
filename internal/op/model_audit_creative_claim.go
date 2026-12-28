@@ -40,6 +40,19 @@ func creativeRoundOf(ctx context.Context, id int64) (string, error) {
 	return item.RoundID, err
 }
 
+// A pending row has no execution clock before claim, while an earlier auto-retry
+// is already spending its bounded retry window. Do not let later rows take the
+// single lane and outlive that window; wait for the retry's backoff to elapse.
+func creativeEarlierRetryBackoff(tx *gorm.DB, id int64, now time.Time) (bool, error) {
+	var n int64
+	err := creativeRows(tx).
+		Where("id < ? AND status = ? AND next_retry_at IS NOT NULL AND next_retry_at > ? AND COALESCE(stop_requested, ?) = ?",
+			id, model.CreativeRetryWait, now, false, false).
+		Where(creativeOpenSQL).
+		Count(&n).Error
+	return n > 0, err
+}
+
 func ModelAuditCreativeClaimNext(ctx context.Context) (*model.ModelAuditCreative, error) {
 	database := db.GetDB().WithContext(ctx)
 	now := time.Now()
@@ -50,6 +63,11 @@ func ModelAuditCreativeClaimNext(ctx context.Context) (*model.ModelAuditCreative
 	}
 	if err != nil {
 		return nil, err
+	}
+	if blocked, err := creativeEarlierRetryBackoff(database, item.ID, now); err != nil {
+		return nil, err
+	} else if blocked {
+		return nil, nil
 	}
 	var claimed bool
 	err = database.Transaction(func(tx *gorm.DB) error {
@@ -106,7 +124,12 @@ func ModelAuditCreativeMarkDispatched(ctx context.Context, id int64, generation 
 			return err
 		}
 		if row.AttemptDeadline != nil && !now.Before(*row.AttemptDeadline) {
-			return q.Updates(map[string]any{"status": model.CreativeTimeout, "dispatch_phase": nil, "finished_at": now, "wait_reason": "deadline_exceeded", "error": "超过本次世代的执行期限，未发出请求"}).Error
+			errMsg := "超过本次世代的执行期限，未发出请求"
+			if row.RetryCount > 0 {
+				// A scheduled retry means an earlier attempt in this generation was sent.
+				errMsg = "超过本次世代的执行期限；本次未发出请求（此前尝试已发出，可能已计费）"
+			}
+			return q.Updates(map[string]any{"status": model.CreativeTimeout, "dispatch_phase": nil, "finished_at": now, "wait_reason": "deadline_exceeded", "error": errMsg}).Error
 		}
 		if row.RetryCount > 0 {
 			if err := charge(1); err != nil {
@@ -276,12 +299,32 @@ func ModelAuditCreativeReclaim(ctx context.Context, now time.Time) (int64, error
 }
 
 func ModelAuditCreativeNextDueTime(ctx context.Context) (*time.Time, error) {
-	var row model.ModelAuditCreative
-	err := creativeRows(db.GetDB().WithContext(ctx)).Select("next_retry_at").Where("status IN ? AND next_retry_at IS NOT NULL AND COALESCE(stop_requested, ?) = ?", creativeRunnable, false, false).Where(creativeOpenSQL).Order("next_retry_at ASC").Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
+	now := time.Now()
+	query := func(futureOnly bool) (*time.Time, error) {
+		var row model.ModelAuditCreative
+		q := creativeRows(db.GetDB().WithContext(ctx)).Select("next_retry_at").
+			Where("status IN ? AND next_retry_at IS NOT NULL AND COALESCE(stop_requested, ?) = ?", creativeRunnable, false, false)
+		if futureOnly {
+			q = q.Where("next_retry_at > ?", now)
+		}
+		err := q.Where(creativeOpenSQL).Order("next_retry_at ASC").Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return row.NextRetryAt, nil
 	}
-	return row.NextRetryAt, err
+	// A due retry blocked behind an earlier retry's future backoff must not wake
+	// the lane on its past timestamp. Prefer the next future instant; only when
+	// none remains fall back to an already-due row so a boundary race still wakes
+	// promptly instead of spinning.
+	due, err := query(true)
+	if err != nil || due != nil {
+		return due, err
+	}
+	return query(false)
 }
 
 // ModelAuditCreativeStopPending fences a best-effort runtime notification to its generation.

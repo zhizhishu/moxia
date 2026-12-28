@@ -70,6 +70,33 @@ func TestCreativeTimeoutMessageUsesTheActualTier(t *testing.T) {
 	}
 }
 
+// 已出首段但被档位死线截断的响应是超时，不是成品，也不是「没返回合法 SVG」；
+// 只有完整作品恰好赶在死线前结束时才保留成功。
+func TestCreativeDeadlineAfterFirstSegmentIsTimeoutNotFragment(t *testing.T) {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>`
+	for _, tc := range []struct {
+		name, raw, finish, want, wantContent string
+	}{
+		{"unclosed first segment", "<svg><circle", "", model.CreativeTimeout, ""},
+		{"complete draft then partial tail", "```svg\n" + svg + "\n```\n```svg\n<svg><path", "", model.CreativeTimeout, ""},
+		{"complete response raced deadline", "```svg\n" + svg + "\n```", "", model.CreativeDone, svg},
+		{"content filter wins over deadline", svg, "content_filter", model.CreativeFailed, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := creativeResponseOutcome(
+				modelverify.Response{Content: tc.raw, FinishReason: tc.finish},
+				nil, "xhigh", nil, context.DeadlineExceeded, creativeTimeoutForEffort("xhigh"),
+			)
+			if out.Status != tc.want || out.Raw != tc.raw || out.Content != tc.wantContent {
+				t.Fatalf("outcome = %+v, want status=%s content=%q", out, tc.want, tc.wantContent)
+			}
+			if tc.want == model.CreativeTimeout && (out.Error != "超时（360 秒没出完）" || out.WaitReason != "deadline_exceeded") {
+				t.Fatalf("timeout metadata = %q/%q", out.Error, out.WaitReason)
+			}
+		})
+	}
+}
+
 // assertCreativeRunBound 断言「出图的 context 上限 = 档位与父死线中更早的那个」。
 func assertCreativeRunBound(t *testing.T, parent context.Context, effort string, want time.Duration) {
 	t.Helper()

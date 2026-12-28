@@ -10,8 +10,24 @@ func (m *RelayMetrics) freezeSubmittedMessages() {
 		return
 	}
 	b, err := json.Marshal(m.InternalRequest.Messages)
-	if err != nil || len(b) > logContentColumnLimit {
+	if err != nil {
 		return
+	}
+	// Keep the accepted transcript even when it exceeds one stored column. The
+	// storage copy is bounded later by capLogColumn (after inline-binary stripping);
+	// dropping the freeze here would let a long session or attachment fall back to
+	// the rewritten outbound request instead of the administrator-visible original.
+	// Do not keep an unbounded second copy for the entire upstream stream.
+	// Very large inputs keep their accepted, binary-stripped prefix and a marker;
+	// raw bytes must not be used to reconstruct an outbound transcript later.
+	if len(b) > 2*logContentColumnLimit {
+		clean := stripInlineBinaryForLog(string(b))
+		if len(clean) > logContentColumnLimit {
+			m.submittedTruncated = true
+			m.submittedMessages = []byte(capLogColumn(clean))
+			return
+		}
+		b = []byte(clean)
 	}
 	m.submittedMessages = b
 }
@@ -38,6 +54,9 @@ func (m *RelayMetrics) requestTranscriptForLog(c *imageCapture) string {
 		for k, v := range override {
 			fields[k] = v
 		}
+	}
+	if m.submittedTruncated {
+		return string(m.submittedMessages)
 	}
 	fields["messages"] = m.submittedMessages
 	merged, err := json.Marshal(fields)

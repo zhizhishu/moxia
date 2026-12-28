@@ -10,8 +10,10 @@ import (
 	"time"
 )
 
-// Only due items in open rounds have a queue position; all currently running
-// items occupy the lane before any due job, even after an older id was deferred.
+// Only due items in open rounds have a queue position, plus a future retry_wait
+// that keeps its place ahead of later rows while its backoff elapses; all
+// currently running items occupy the lane before any due job, even after an
+// older id was deferred.
 func creativeQueuePositions(ctx context.Context) (map[int64]int, error) {
 	type row struct {
 		ID     int64
@@ -21,8 +23,8 @@ func creativeQueuePositions(ctx context.Context) (map[int64]int, error) {
 	now := time.Now()
 	err := creativeRows(db.GetDB().WithContext(ctx)).
 		Select("id, status").
-		Where("status = ? OR (status IN ? AND COALESCE(stop_requested, ?) = ? AND (next_retry_at IS NULL OR next_retry_at <= ?) AND "+creativeOpenSQL+")",
-			model.CreativeRunning, creativeRunnable, false, false, now).
+		Where("status = ? OR (status IN ? AND COALESCE(stop_requested, ?) = ? AND (next_retry_at IS NULL OR next_retry_at <= ?) AND "+creativeOpenSQL+") OR (status = ? AND COALESCE(stop_requested, ?) = ? AND "+creativeOpenSQL+")",
+			model.CreativeRunning, creativeRunnable, false, false, now, model.CreativeRetryWait, false, false).
 		Order("id ASC").
 		Find(&rows).Error
 	if err != nil {

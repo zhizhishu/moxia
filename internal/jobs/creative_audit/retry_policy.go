@@ -54,11 +54,15 @@ func combineUsage(row *model.ModelAuditCreative, out *op.CreativeOutcome) {
 	}
 }
 
+func creativeTail(raw string) string {
+	tail := strings.TrimSpace(raw)
+	return strings.TrimSpace(strings.TrimSuffix(tail, "```"))
+}
+
 // A previous complete draft before an unfinished final one isn't a result.
 // Require an exact closing boundary AND one balanced standalone root at length.
 func completeLengthArtifact(raw, content, format string) bool {
-	tail := strings.TrimSpace(raw)
-	tail = strings.TrimSpace(strings.TrimSuffix(tail, "```"))
+	tail := creativeTail(raw)
 	if !strings.HasSuffix(tail, content) || (format != "svg" && format != "html") {
 		return false
 	}
@@ -90,6 +94,12 @@ func completeLengthArtifact(raw, content, format string) bool {
 		}
 	}
 	return depth == 0 && roots == 1
+}
+
+// A complete artifact must end the reply; an earlier draft followed by a cut-off
+// final block is a fragment, not a finished work.
+func completeTailArtifact(raw, content string) bool {
+	return content != "" && strings.HasSuffix(creativeTail(raw), content)
 }
 
 func safeFinishReason(s string) string {

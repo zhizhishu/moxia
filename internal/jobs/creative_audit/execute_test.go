@@ -92,6 +92,16 @@ func TestInFlightCancellationSettlesAndReleasesSharedSlot(t *testing.T) {
 	}
 }
 
+func TestCreativeUnsentReasonKeepsPriorAttemptHistory(t *testing.T) {
+	if got := creativeUnsentReason(&model.ModelAuditCreative{}, "渠道不可用，本次未发"); got != "渠道不可用，本次未发" {
+		t.Fatalf("first attempt reason changed: %q", got)
+	}
+	got := creativeUnsentReason(&model.ModelAuditCreative{RetryCount: 1}, "剩余执行时间不足，本次未发")
+	if !strings.Contains(got, "剩余执行时间不足，本次未发") || !strings.Contains(got, "此前尝试已发出") {
+		t.Fatalf("retry unsent reason lost prior attempt history: %q", got)
+	}
+}
+
 func TestCanceledClaimFinishesWithoutResend(t *testing.T) {
 	setupCreativeDB(t)
 	row := model.ModelAuditCreative{RoundID: "cancel", Model: "m", Status: model.CreativePending, CreatedAt: time.Now()}

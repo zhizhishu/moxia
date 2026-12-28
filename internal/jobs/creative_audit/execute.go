@@ -17,6 +17,15 @@ import (
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
+// A row with RetryCount > 0 already had an earlier attempt sent in this generation;
+// an unsent follow-up attempt must not erase that paid history.
+func creativeUnsentReason(row *model.ModelAuditCreative, reason string) string {
+	if row.RetryCount > 0 {
+		return reason + "（此前尝试已发出，可能已计费）"
+	}
+	return reason
+}
+
 func creativePanicSummary(v any) string {
 	s := strings.TrimSpace(fmt.Sprint(v))
 	if s == "" {
@@ -86,7 +95,7 @@ func (s *Service) ExecuteClaimed(ctx context.Context, row *model.ModelAuditCreat
 		until = prior.until
 	}
 	if !until.After(started) || (row.RetryCount == 0 && !slotLimit.After(started)) {
-		fail("已超过排队期限；本次未发")
+		fail(creativeUnsentReason(row, "已超过排队期限；本次未发"))
 		return
 	}
 	channel, err := op.ChannelGet(row.ChannelID, ctx)
@@ -94,12 +103,12 @@ func (s *Service) ExecuteClaimed(ctx context.Context, row *model.ModelAuditCreat
 		return
 	}
 	if err != nil || channel == nil || !channel.Enabled {
-		fail("渠道不可用，本次未发")
+		fail(creativeUnsentReason(row, "渠道不可用，本次未发"))
 		return
 	}
 	authorized, err := modeltest.CreativeChannelSnapshot(*channel)
 	if err != nil {
-		fail("渠道配置无法验证，本次未发")
+		fail(creativeUnsentReason(row, "渠道配置无法验证，本次未发"))
 		return
 	}
 	upstreamModel := row.Model
@@ -114,7 +123,7 @@ func (s *Service) ExecuteClaimed(ctx context.Context, row *model.ModelAuditCreat
 		}
 	}
 	if !selected {
-		fail("模型已不在渠道启用清单，本次未发")
+		fail(creativeUnsentReason(row, "模型已不在渠道启用清单，本次未发"))
 		return
 	}
 	sender, err := modeltest.NewRelaySender(*channel, row.Model, op.AuditEndpointForChannel(*channel))
@@ -132,7 +141,7 @@ func (s *Service) ExecuteClaimed(ctx context.Context, row *model.ModelAuditCreat
 			limit = slotLimit
 		}
 		if !limit.After(time.Now()) {
-			fail("等候共享槽或渠道名额已到上限，本次未发")
+			fail(creativeUnsentReason(row, "等候共享槽或渠道名额已到上限，本次未发"))
 			return
 		}
 		next := time.Now().Add(time.Second)
@@ -162,7 +171,7 @@ func (s *Service) ExecuteClaimed(ctx context.Context, row *model.ModelAuditCreat
 		}
 	}
 	if until.Sub(time.Now()) < creativeMinWindow {
-		fail("剩余执行时间不足，本次未发")
+		fail(creativeUnsentReason(row, "剩余执行时间不足，本次未发"))
 		return
 	}
 	runCtx, cancel := context.WithDeadline(ctx, until)
@@ -188,10 +197,10 @@ func (s *Service) ExecuteClaimed(ctx context.Context, row *model.ModelAuditCreat
 	}
 	out := creativeResponseOutcome(res, err, sender.LastCreativeEffectiveEffort(), ctx.Err(), runCtx.Err(), budget)
 	if err != nil && !facts.Sent && ctx.Err() == nil && runCtx.Err() == nil {
-		out.Error = "固定渠道或传输条件不可用；本次未发"
+		out.Error = creativeUnsentReason(row, "固定渠道或传输条件不可用；本次未发")
 	}
 	if facts.Denied {
-		out.Error = "未获派发许可，本次未发"
+		out.Error = creativeUnsentReason(row, "未获派发许可，本次未发")
 	}
 	if err != nil && errors.Is(context.Cause(ctx), errCreativeCanceled) {
 		out.Status = model.CreativeCanceled
@@ -251,6 +260,10 @@ func creativeRunContext(parent context.Context, timeout time.Duration) (context.
 	return context.WithTimeout(parent, timeout)
 }
 
+func creativeTimeoutMessage(timeout time.Duration) string {
+	return "超时（" + strconv.Itoa(int(timeout.Seconds())) + " 秒没出完）"
+}
+
 // Capture paid response evidence before classifying errors. A successful Ask is
 // still a completed response when shutdown races its return; cancellation must
 // not replace it with an evidence-free interruption or cause another send.
@@ -276,8 +289,8 @@ func creativeResponseOutcome(res modelverify.Response, err error, effort string,
 			out.Error = "执行中断（服务停止），可能已经发过请求；为避免重复花钱不自动重发：" + out.Error
 		} else if errors.Is(runErr, context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 			out.Status = model.CreativeTimeout
-			// 文案里的秒数取本次实际用的档位总超时（240 / 360），不是写死的常量。
-			out.Error = "超时（" + strconv.Itoa(int(timeout.Seconds())) + " 秒没出完）"
+			// 文案里的秒数取本次实际用的档位总超时（240 / 360 / 600），不是写死的常量。
+			out.Error = creativeTimeoutMessage(timeout)
 		}
 		return out
 	}
@@ -292,6 +305,14 @@ func creativeResponseOutcome(res modelverify.Response, err error, effort string,
 		out.Error = "达到长度上限，最终作品不完整"
 		out.ArtifactTruncated = true
 		out.WaitReason = "truncated_output"
+		return out
+	}
+	// A committed stream cut by our own tier deadline can return a partial
+	// response without an error. It is a timeout, never a finished fragment.
+	if callerErr == nil && errors.Is(runErr, context.DeadlineExceeded) && (!okExtract || !completeTailArtifact(out.Raw, content)) {
+		out.Status = model.CreativeTimeout
+		out.Error = creativeTimeoutMessage(timeout)
+		out.WaitReason = "deadline_exceeded"
 		return out
 	}
 	if !okExtract {

@@ -120,10 +120,17 @@ func relayBodySweepBeforeLiveEviction(ctx context.Context, maxChunks int) (delet
 			}
 			var locked []int64
 			if e := relayBodyLock(tx).Model(&model.RelayLogBodyRef{}).Where("id IN ?", part).
-				Order("log_id, hash").Pluck("id", &locked).Error; e != nil || len(locked) == 0 {
+				Order("log_id, hash").Pluck("id", &locked).Error; e != nil {
 				return e
 			}
-			return tx.Where("id IN ?", locked).Where(bodyNoOwner).Delete(&model.RelayLogBodyRef{}).Error
+			if len(locked) > 0 {
+				if e := tx.Where("id IN ?", locked).Where(bodyNoOwner).Delete(&model.RelayLogBodyRef{}).Error; e != nil {
+					return e
+				}
+			}
+			// Direct sweeps already removed the candidate set; do not leave stale
+			// work-queue hints for refs that are gone or verified live here.
+			return relayBodyAck(tx, bodyWorkRef, relayBodyIDKeys(part))
 		})
 		if err != nil {
 			return
@@ -149,7 +156,10 @@ func relayBodySweepBeforeLiveEviction(ctx context.Context, maxChunks int) (delet
 			}
 			var e error
 			n, b, e = relayBodyDeleteLocked(tx, locked, bodyNoRef)
-			return e
+			if e != nil {
+				return e
+			}
+			return relayBodyAck(tx, bodyWorkChunk, part)
 		})
 		if err != nil {
 			return
