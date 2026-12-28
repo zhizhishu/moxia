@@ -18,11 +18,12 @@ import {
     renderChannelTestResultTable,
     renderChannelTestSummaryTable,
 } from './channel-test-results';
+import { ChannelAttemptHistory } from './channel-attempt-history';
 import { MAX_REPEAT, useChannelTestDialogState } from './useChannelTestDialogState';
 
 const pillClass = (selected: boolean) =>
     cn(
-        'nodrag rounded-full border px-2 py-1 text-xs font-medium transition-colors',
+        'nodrag min-h-8 max-sm:min-h-9 rounded-full border px-2 py-1 text-xs font-medium transition-colors',
         selected
             ? 'border-primary/50 bg-primary/15 text-primary'
             : 'border-border/70 bg-background/60 text-muted-foreground hover:bg-muted',
@@ -50,11 +51,12 @@ function AdvancedChannelTestDialog({
         imageSize, setImageSize, imageQuality, setImageQuality,
         identityQuery, identity, selectedShapes, repeatInput, setRepeatInput, repeat,
         mismatches, plan, testing, runTest, summaryRows, resultRows,
+        enabledKeys, keyChoice, setKeyChoice, keysValid, testKeys,
     } = useChannelTestDialogState(channel, open);
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] max-w-3xl overflow-hidden rounded-3xl p-0">
+            <DialogContent className="flex max-h-[92dvh] w-[calc(100vw-1rem)] max-w-4xl flex-col gap-0 overflow-hidden rounded-3xl p-0 sm:max-w-4xl">
                 <DialogHeader className="border-b border-border/70 px-5 py-4">
                     <DialogTitle className="flex min-w-0 items-center gap-2">
                         <span className="shrink-0">测试渠道</span>
@@ -62,7 +64,7 @@ function AdvancedChannelTestDialog({
                     </DialogTitle>
                 </DialogHeader>
 
-                <div className="max-h-[74dvh] space-y-4 overflow-y-auto px-5 py-4">
+                <div className="min-h-0 min-w-0 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
                     {/* 端点多选 */}
                     <div className="space-y-1.5">
                         <div className="text-xs font-bold tracking-[0.14em] text-muted-foreground">测试接口（多选）</div>
@@ -184,7 +186,7 @@ function AdvancedChannelTestDialog({
                                 {allFilteredSelected ? '全不选' : '全选'}
                             </Button>
                         </div>
-                        <Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="过滤模型…" className="h-8 text-xs" />
+                        <Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="过滤模型…" className="h-9 text-sm max-sm:h-11 max-sm:text-base" />
                         <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-border/60 bg-muted/10 p-2 max-sm:max-h-56">
                             {filteredModels.length === 0 ? (
                                 <span className="p-2 text-xs text-muted-foreground">该渠道没有可测模型</span>
@@ -198,7 +200,24 @@ function AdvancedChannelTestDialog({
                         </div>
                     </div>
 
-                    {/* 重复次数 */}
+                    {(enabledKeys.length > 0 || keyChoice !== 'auto') && (
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+                            <label htmlFor={`probe-key-${channel.id}`} className="text-xs font-medium">渠道 Key</label>
+                            <Select disabled={testing} value={keyChoice} onValueChange={setKeyChoice}>
+                                <SelectTrigger id={`probe-key-${channel.id}`} className="min-h-10 min-w-0 max-w-full rounded-xl text-sm max-sm:min-h-11">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="auto">按渠道策略选择</SelectItem>
+                                    {enabledKeys.map(id => <SelectItem key={id} value={String(id)}>Key #{id}</SelectItem>)}
+                                    {enabledKeys.length > 1 && <SelectItem value="all">逐一测试全部启用 Key（{enabledKeys.length}）</SelectItem>}
+                                    {!keysValid && <SelectItem value={keyChoice} disabled>所选 Key 已不可用</SelectItem>}
+                                </SelectContent>
+                            </Select>
+                            {keyChoice !== 'auto' && <span className="text-xs leading-5 text-muted-foreground">仅测所选 Key，不换用其他 Key</span>}
+                        </div>
+                    )}
+                {/* 重复次数 */}
                     <div className="flex flex-wrap items-center gap-2 text-sm">
                         <RotateCw className="size-4 shrink-0 text-muted-foreground" />
                         <span className="shrink-0 text-xs font-medium">重复次数</span>
@@ -210,11 +229,11 @@ function AdvancedChannelTestDialog({
                             value={repeatInput}
                             onChange={(event) => setRepeatInput(event.target.value)}
                             onBlur={() => setRepeatInput(String(repeat))}
-                            className="h-8 w-20 text-center text-xs"
+                            className="h-9 w-20 text-center text-sm max-sm:h-11 max-sm:text-base"
                         />
                         <span className="text-xs text-muted-foreground">
                             {repeat > 1
-                                ? `汇总模式：跑 ${repeat} 轮 · 共 ${plan.jobs.length * repeat} 次请求 · 不逐条写日志 · 看成功率`
+                                ? `汇总模式：跑 ${repeat} 轮 · 共 ${plan.jobs.length * repeat * testKeys.length} 次请求 · 不逐条写日志 · 看成功率`
                                 : `默认 1 次（照常写日志）· 填 99 做容量/稳定性压测`}
                         </span>
                     </div>
@@ -226,15 +245,16 @@ function AdvancedChannelTestDialog({
                     }, testing)}
 
                     {/* 运行 */}
-                    <Button type="button" className="w-full rounded-xl" onClick={runTest} disabled={testing || plan.jobs.length === 0}>
+                    <Button type="button" className="h-auto min-h-11 w-full whitespace-normal rounded-xl py-2" onClick={runTest} disabled={testing || !keysValid || plan.jobs.length === 0}>
                         {testing ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
                         {/* 计数 = 勾选端点 × 模型的真实组数（无自动匹配/去重）；轮次单独标。 */}
-                        测试选中（{plan.jobs.length} 组端点×模型{repeat > 1 ? ` × ${repeat} 轮` : ''}）
+                        测试选中（{plan.jobs.length} 组端点×模型{testKeys.length > 1 ? ` × ${testKeys.length} 把 Key` : ''}{repeat > 1 ? ` × ${repeat} 轮` : ''}）
                     </Button>
 
                     {/* 汇总结果（重复次数 > 1）与单次结果 */}
                     {renderChannelTestSummaryTable(summaryRows)}
                     {renderChannelTestResultTable(resultRows)}
+                {open && <ChannelAttemptHistory channelID={channel.id} keyID={Number(keyChoice) || 0} />}
                 </div>
             </DialogContent>
         </Dialog>

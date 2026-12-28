@@ -10,6 +10,7 @@ import { Disclosure } from './risk-fields';
 import { renderDecisionBaseCard } from './decision-base-card';
 import { renderOpenAIMethodCard } from './risk-methods';
 import { RiskQuickStart } from './risk-quickstart';
+import { OperatorControls } from './operator-controls';
 import { renderRiskRecords } from './risk-records';
 import { renderRiskRules } from './risk-rules';
 import { RiskScope } from './risk-scope';
@@ -87,6 +88,7 @@ export function RiskTabs({ state, initialTab }: Props) {
                 {tab === 'records' ? (
                     <>
                         {renderRiskCost(state, { defaultOpen: true })}
+                        <OperatorControls keys={state.keys} locale={state.locale} />
                         {renderRiskRecords(state)}
                     </>
                 ) : null}

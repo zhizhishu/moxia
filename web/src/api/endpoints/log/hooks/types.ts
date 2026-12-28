@@ -9,6 +9,7 @@ export type AttemptStatus = 'success' | 'failed' | 'circuit_break' | 'skipped' |
  * 实时请求状态（SSE 推送）
  */
 export interface RequestState {
+    client_session_key?: string;
     id: number;
     row_version?: number;
     // 公开 request id = 本请求持久日志 ID 的字符串形式（与 id 这个进程内控制键刻意分开）：

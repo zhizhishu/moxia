@@ -44,10 +44,10 @@ export const FAMILY_HEX: Record<ModelFamilyKey, string> = {
     glm: '#8b5cf6', qwen: '#f43f5e', kimi: '#d946ef', grok: '#71717a', meta: '#3b82f6', other: '#64748b',
 };
 
-type RouteFamilyGroup = { key: ModelFamilyKey; label: string; rows: RouteTargetGroup[]; targetTotal: number };
+type RouteFamilyGroup<T extends RouteTargetGroup> = { key: ModelFamilyKey; label: string; rows: T[]; targetTotal: number };
 
-export function groupRowsByFamily(rows: RouteTargetGroup[]): RouteFamilyGroup[] {
-    const map = new Map<ModelFamilyKey, RouteTargetGroup[]>();
+export function groupRowsByFamily<T extends RouteTargetGroup>(rows: T[]): RouteFamilyGroup<T>[] {
+    const map = new Map<ModelFamilyKey, T[]>();
     for (const row of rows) {
         const key = modelFamilyKey(row.requestModel);
         const bucket = map.get(key) ?? [];

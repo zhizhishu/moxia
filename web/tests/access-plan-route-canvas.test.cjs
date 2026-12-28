@@ -102,6 +102,22 @@ test('split: pending rules leave the graph, a disabled target is still a real li
 });
 
 // ── (2) buildRouteFlow ──────────────────────────────────────────────────────
+test('flow: rates are shown once and links distinguish actual primaries, reserves and offline targets', () => {
+    const plan = planOf({ default_multiplier: 2, billing_rules: [{ model_name: 'gpt-5.2', multiplier: 1.5, enabled: true }] });
+    const input = [targetOf({ id: 1, priority: 2 }), targetOf({ id: 2, channel_id: 77, priority: 1 }), targetOf({ id: 3, enabled: false })];
+    const before = JSON.stringify(input);
+    const graph = flow.buildRouteFlow(plan, core.groupedRouteTargets(input, rulesOf('gpt-5.2')), names, () => {});
+    assert.equal(JSON.stringify(input), before);
+    assert.equal(graph.nodes.find(n => n.type === 'request').data.sharedMultiplier, 3);
+    const targets = graph.nodes.filter(n => n.type === 'target');
+    const styles = new Map(targets.map(n => [n.data.role, graph.edges.find(e => e.target === n.id).style]));
+    assert.deepEqual(targets.map(n => n.data.multiplier), [3, 3, 3]);
+    assert.ok(targets.every(n => n.data.showMultiplier === false));
+    assert.equal(styles.get('primary').strokeDasharray, undefined);
+    assert.ok(styles.get('backup').strokeDasharray);
+    assert.notEqual(styles.get('disabled').strokeDasharray, styles.get('backup').strokeDasharray);
+});
+
 test('flow: only bound rows are drawn, no empty band, no plan-only pseudo graph', () => {
     const plan = planOf();
     const rows = core.groupedRouteTargets([

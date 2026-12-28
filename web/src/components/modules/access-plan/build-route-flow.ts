@@ -61,6 +61,12 @@ export function buildRouteFlow(
             // 分组前已经丢掉空行，走到这里的行至少有一个目标，行高不再需要「空行也要占一格」的兵底。
             const targetsH = nT * TGT_H + (nT - 1) * TGT_GAP;
             const rowH = Math.max(REQ_H, targetsH);
+            // These are display annotations only. Compute against the complete
+            // rule so filtering out a backup cannot turn its peer into a primary.
+            const rates = new Set((row.ruleTargets ?? row.targets).map(target =>
+                effectiveMultiplier(plan, billingModelName(target)).multiplier));
+            const sharedRate = nT > 1 && rates.size === 1 ? rates.values().next().value : undefined;
+            const defaultRate = plan.default_multiplier ?? 1;
             nodes.push({
                 id: reqId,
                 type: 'request',
@@ -68,6 +74,7 @@ export function buildRouteFlow(
                 zIndex: 1,
                 data: {
                     requestModel: routeModelLabel(row.requestModel),
+                    sharedMultiplier: sharedRate !== defaultRate ? sharedRate : undefined,
                     family: modelFamilyKey(row.requestModel),
                     // 行级 mode 来自分组（同一条规则只有一份）。
                     mode: row.mode,
@@ -93,6 +100,8 @@ export function buildRouteFlow(
                 const tgtId = `tgt:${reqId}:${target.id ?? targetIndex}`;
                 const channelName = channelNameByID.get(target.channel_id) ?? `#${target.channel_id}`;
                 const billing = effectiveMultiplier(plan, billingModelName(target));
+                const role = roles.get(target) ?? 'disabled';
+                const backup = role === 'backup' || role === 'backupRotation';
                 nodes.push({
                     id: tgtId,
                     type: 'target',
@@ -107,12 +116,13 @@ export function buildRouteFlow(
                         laneId: reqId,
                         priority: displayPriority(target, rowMode),
                         orderIndex: row.ranks?.[targetIndex] ?? targetIndex + 1,
-                        role: roles.get(target) ?? 'disabled',
+                        role,
                         fillFirst: isFillFirstMode,
                         spreadFamily: !isFillFirstMode,
                         upstreamModel: routeModelLabel(target.upstream_model || ''),
                         enabled: target.enabled,
                         multiplier: billing.multiplier,
+                        showMultiplier: sharedRate == null && billing.multiplier !== defaultRate,
                         onPriorityChange,
                         onPriorityHover,
                     },
@@ -122,9 +132,11 @@ export function buildRouteFlow(
                     source: reqId,
                     target: tgtId,
                     type: 'default',
-                    style: target.enabled
-                        ? { stroke: '#f59e0b', strokeWidth: 1.5, strokeOpacity: 0.5 }
-                        : { stroke: '#f59e0b', strokeWidth: 1.5, strokeOpacity: 0.25, strokeDasharray: '4 4' },
+                    style: role === 'disabled'
+                        ? { stroke: 'var(--muted-foreground)', strokeWidth: 1.25, strokeOpacity: 0.42, strokeDasharray: '4 4' }
+                        : backup
+                            ? { stroke: 'var(--primary)', strokeWidth: 1.5, strokeOpacity: 0.72, strokeDasharray: '7 4' }
+                            : { stroke: 'var(--primary)', strokeWidth: 2, strokeOpacity: 0.9 },
                 });
             });
             rowY += rowH + ROW_GAP;

@@ -71,6 +71,7 @@ test('three segments keep scope and feedback in review, then reply and records',
         './risk-methods': { renderOpenAIMethodCard: show('openai') },
         './risk-rules': { renderRiskRules: show('rules') },
         './reply-guard-card': { ReplyGuardCard: 'ReplyGuardCard' },
+        './operator-controls': { OperatorControls: 'OperatorControls' },
         './risk-cost': { renderRiskCost: (_, options) => { calls.push(options.defaultOpen); return null; } },
         './risk-records': { renderRiskRecords: show('records') },
     });

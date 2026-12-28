@@ -184,13 +184,13 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                     </div>
 
                     <label className="mt-2 flex min-h-11 min-w-0 cursor-pointer items-start gap-2 py-2">
-                    <input type="checkbox" className="mt-1 size-4 shrink-0 accent-primary" checked={value.review_tool_intent === true}
-                        disabled={saving} onChange={event => set({ review_tool_intent: event.target.checked })} />
-                    <span className="min-w-0 text-sm">
-                        {td('toolIntent')}
-                        <span className="mt-1 block text-xs leading-5 text-muted-foreground">{td('toolIntentHint')}</span>
-                    </span>
-                </label>
+                        <input type="checkbox" className="mt-1 size-4 shrink-0 accent-primary" checked={value.review_tool_intent === true}
+                            disabled={saving} onChange={event => set({ review_tool_intent: event.target.checked })} />
+                        <span className="min-w-0 text-sm">
+                            {td('toolIntent')}
+                            <span className="mt-1 block text-xs leading-5 text-muted-foreground">{td('toolIntentHint')}</span>
+                        </span>
+                    </label>
                 {/* 字面词条（next-1130-3）：本地规则的第一段匹配。一行一条，大小写不敏感
                         子串匹配；命中即按本条动作处理，不打任何上游。与自然语言说明是两种
                         独立写法，可单用一种也可叠加——绝不把已有自然语言暗中改写成关键词。 */}

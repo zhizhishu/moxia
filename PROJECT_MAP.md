@@ -55,7 +55,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 
 - [access-plan](web/src/components/modules/access-plan/index.tsx) (36 files): `access-plan`, `channel`, `model`, `setting`, `user`
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
-- [channel](web/src/components/modules/channel/index.tsx) (54 files): `access-plan`, `channel`, `channel/hooks/list`,
+- [channel](web/src/components/modules/channel/index.tsx) (55 files): `access-plan`, `channel`, `channel/hooks/list`,
   `channel/hooks/testing`, `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `request-audit`, `stats`
 - [command](web/src/components/modules/command/command-palette.tsx) (2 files): `channel`, `user`
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
@@ -74,7 +74,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [prompt](web/src/components/modules/prompt/index.tsx) (19 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (11 files): `access-plan`, `channel`, `redact`, `setting`
-- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (38 files): `access-plan`, `apikey`, `channel`, `decision-base`, `log`,
+- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (39 files): `access-plan`, `apikey`, `channel`, `decision-base`, `log`,
   `model`, `request-audit`, `request-audit-contract`, `request-audit-guard`, `request-audit-reply-guard`, `request-audit-rule-policy`,
   `setting`, `user`
 - [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,

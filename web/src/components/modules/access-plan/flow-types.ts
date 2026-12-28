@@ -6,6 +6,7 @@ import type { ChannelModelMapping, RouteChannelModel, RouteTargetGroup } from '.
 export type PlanNodeData = { slug: string; name: string; multiplier: number };
 export type RequestNodeData = {
     requestModel: string;
+    sharedMultiplier?: number;
     family: ModelFamilyKey;
     mode?: number;
     /** Stable edit target; shared callback avoids per-node closures that bust memo on pan/zoom. */
@@ -30,6 +31,7 @@ export type TargetNodeData = {
     upstreamModel: string;
     enabled: boolean;
     multiplier: number;
+    showMultiplier?: boolean;
     onPriorityChange?: (targetId: number, priority: number) => void;
     /** 鼠标停在 +/− 上：冻结的排序先不放开（触屏没有悬停，松手即算离开）。 */
     onPriorityHover?: (hovering: boolean) => void;

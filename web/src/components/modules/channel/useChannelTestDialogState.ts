@@ -47,6 +47,11 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
     const [repeatInput, setRepeatInput] = useState('1');
     const repeat = Math.max(1, Math.min(MAX_REPEAT, Math.floor(Number(repeatInput)) || 1));
     const [testing, setTesting] = useState(false);
+    const [keyChoice, setKeyChoice] = useState('auto');
+    const [lastKeys, setLastKeys] = useState<number[]>([0]);
+    const enabledKeys = channel.keys.filter(key => key.enabled && Number.isSafeInteger(key.id) && key.id > 0).map(key => key.id);
+    const testKeys = keyChoice === 'auto' ? [0] : keyChoice === 'all' ? enabledKeys : enabledKeys.filter(id => String(id) === keyChoice);
+    const keysValid = testKeys.length > 0 && new Set(testKeys).size === testKeys.length;
     const identityQuery = useChannelTestIdentity(channel.id, open);
 
     // 🔴 Scheme A（channel-test.go:150-181）：人选的端点就是被测对象，计划是「端点 × 模型」的
@@ -230,7 +235,7 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
     }, [allModels, filter]);
 
     const allFilteredSelected = filteredModels.length > 0 && filteredModels.every((m) => models.has(m));
-    const cellKey = (endpoint: ModelTestEndpoint, model: string) => `${endpoint}|${model}`;
+    const cellKey = (endpoint: ModelTestEndpoint, model: string, keyID: number) => `${keyID}:${endpoint}|${model}`;
 
     const toggleEndpoint = (endpoint: ModelTestEndpoint) =>
         setEndpoints((prev) => {
@@ -255,13 +260,15 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
     const runTest = async () => {
         // 请求清单 = plan.jobs = 当前勾选的「端点 × 模型」诚实乘积（Scheme A：不按模型名
         // 换端点，也不偷偷多/少发任何一条）。
-        const plannedJobs = plan.jobs;
+        if (testing || !keysValid) return;
+        const plannedJobs = plan.jobs.flatMap(job => testKeys.map(keyID => ({ ...job, keyID })));
         if (plannedJobs.length === 0) {
             toast.error('请至少选一个端点和一个模型');
             return;
         }
         const times = Math.max(1, Math.min(Math.floor(repeat) || 1, MAX_REPEAT));
         const summaryMode = times > 1;
+        setLastKeys([...testKeys]);
         setTesting(true);
 
         if (summaryMode) {
@@ -270,23 +277,23 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
             setSummaries(() => {
                 const next: Record<string, CellSummary> = {};
                 for (const job of plannedJobs)
-                    next[cellKey(job.endpoint, job.model)] = { total: times, done: 0, ok: 0, capacity: 0, timeout: 0, other: 0, msSum: 0 };
+                    next[cellKey(job.endpoint, job.model, job.keyID)] = { total: times, done: 0, ok: 0, capacity: 0, timeout: 0, other: 0, msSum: 0 };
                 return next;
             });
         } else {
             setSummaries({});
             setResults(() => {
                 const next: Record<string, CellResult> = {};
-                for (const job of plannedJobs) next[cellKey(job.endpoint, job.model)] = { status: 'testing' };
+                for (const job of plannedJobs) next[cellKey(job.endpoint, job.model, job.keyID)] = { status: 'testing' };
                 return next;
             });
         }
 
         // 每个「端点 × 模型」各发一个独立单模型请求（重复模式下发 times 次），谁先测完谁先填
         // 那一格；慢模型不卡快模型。后端逐模型 fan-out，故上游请求数 = plan.jobs.length × times。
-        const bump = (endpoint: ModelTestEndpoint, model: string, ok: boolean, ms: number, err?: string, detail?: string) =>
+        const bump = (keyID: number, endpoint: ModelTestEndpoint, model: string, ok: boolean, ms: number, err?: string, detail?: string) =>
             setSummaries((prev) => {
-                const cur = prev[cellKey(endpoint, model)];
+                const cur = prev[cellKey(endpoint, model, keyID)];
                 if (!cur) return prev;
                 const c: CellSummary = { ...cur, done: cur.done + 1 };
                 if (ok) { c.ok += 1; c.msSum += ms || 0; }
@@ -301,20 +308,21 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
                         else if (kind === 'other' && !c.otherError) c.otherError = clean;
                     }
                 }
-                return { ...prev, [cellKey(endpoint, model)]: c };
+                return { ...prev, [cellKey(endpoint, model, keyID)]: c };
             });
 
         const jobs: Array<() => Promise<void>> = [];
         // Run-local counts, not a stale React state snapshot from before the last worker.
         const counts = { passed: 0, failed: 0, skipped: 0, canceled: 0, withoutText: 0 };
         // 只按计划发：计划就是「勾选端点 × 勾选模型」，没有任何改写。
-        for (const { endpoint, model } of plannedJobs) {
+        for (const { endpoint, model, keyID } of plannedJobs) {
             const prompt = makeModelTestPrompt(endpoint);
             const runOnce = async () => {
                 try {
                     const data = await modelTest.mutateAsync({
                         models: [model],
                         channel_id: channel.id,
+                        ...(keyID > 0 ? { channel_key_id: keyID } : {}),
                         test_upstream_endpoint: true,
                         endpoint,
                         prompt,
@@ -324,7 +332,10 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
                         timeout_seconds: DEFAULT_MODEL_TEST_TIMEOUT_SECONDS,
                         audit_log: !summaryMode,
                     });
-                    const r = data.results?.[0];
+                    const reported = data.results?.[0];
+                    const mismatched = reported?.success && keyID > 0 &&
+                        (reported.channel_key_id !== keyID || (reported.channel_id != null && reported.channel_id !== channel.id));
+                    const r = mismatched ? { ...reported, success: false, error: '未确认由指定渠道与 Key 完成，不能判为通过' } : reported;
                     if (r?.success) {
                         counts.passed++;
                         if (r.response_kind === 'tool_call' || r.response_kind === 'reasoning') counts.withoutText++;
@@ -333,11 +344,11 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
                     else counts.failed++;
                     const detail = r?.success ? undefined : failure.result(r);
                     if (summaryMode) {
-                        bump(endpoint, model, !!r?.success, r?.duration_ms || 0, r?.error, detail);
+                        bump(keyID, endpoint, model, !!r?.success, r?.duration_ms || 0, r?.error, detail);
                     } else {
                         setResults((prev) => ({
                             ...prev,
-                            [cellKey(endpoint, model)]: r
+                            [cellKey(endpoint, model, keyID)]: r
                                 ? {
                                     status: r.success ? 'success' : 'error',
                                     ms: r.duration_ms,
@@ -356,8 +367,8 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
                     const msg = failure.request(error);
                     if (error instanceof Error && error.name === 'AbortError') counts.canceled++;
                     else counts.failed++;
-                    if (summaryMode) bump(endpoint, model, false, 0, error instanceof Error ? error.message : undefined, msg);
-                    else setResults((prev) => ({ ...prev, [cellKey(endpoint, model)]: { status: 'error', error: msg } }));
+                    if (summaryMode) bump(keyID, endpoint, model, false, 0, error instanceof Error ? error.message : undefined, msg);
+                    else setResults((prev) => ({ ...prev, [cellKey(endpoint, model, keyID)]: { status: 'error', error: msg } }));
                 }
             };
             for (let i = 0; i < times; i++) jobs.push(runOnce);
@@ -395,24 +406,24 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
     const resultRows = useMemo(() => {
         const rows: Array<{ endpoint: ModelTestEndpoint; model: string; result: CellResult }> = [];
         for (const e of MODEL_TEST_ENDPOINTS) {
-            for (const m of allModels) {
-                const result = results[cellKey(e.value, m)];
-                if (result) rows.push({ endpoint: e.value, model: m, result });
+            for (const m of allModels) for (const keyID of lastKeys) {
+                const result = results[cellKey(e.value, m, keyID)];
+                if (result) rows.push({ endpoint: e.value, model: keyID ? `Key #${keyID} · ${m}` : m, result });
             }
         }
         return rows;
-    }, [allModels, results]);
+    }, [allModels, results, lastKeys]);
 
     const summaryRows = useMemo(() => {
         const rows: Array<{ endpoint: ModelTestEndpoint; model: string; s: CellSummary }> = [];
         for (const e of MODEL_TEST_ENDPOINTS) {
-            for (const m of allModels) {
-                const s = summaries[cellKey(e.value, m)];
-                if (s) rows.push({ endpoint: e.value, model: m, s });
+            for (const m of allModels) for (const keyID of lastKeys) {
+                const s = summaries[cellKey(e.value, m, keyID)];
+                if (s) rows.push({ endpoint: e.value, model: keyID ? `Key #${keyID} · ${m}` : m, s });
             }
         }
         return rows;
-    }, [allModels, summaries]);
+    }, [allModels, summaries, lastKeys]);
 
     const identity = identityQuery.data;
     const selectedShapes = useMemo(() => {
@@ -432,5 +443,6 @@ export function useChannelTestDialogState(channel: Channel, open: boolean) {
         imageSize, setImageSize, imageQuality, setImageQuality,
         identityQuery, identity, selectedShapes, repeatInput, setRepeatInput, repeat,
         mismatches, plan, testing, runTest, summaryRows, resultRows,
+        enabledKeys, keyChoice, setKeyChoice, keysValid, testKeys,
     };
 }

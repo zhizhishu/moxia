@@ -65,34 +65,35 @@ function Stage({ method, rows, locale }: { method: AuditCloudUsage['method']; ro
     const attempts = (v: Totals) => v.legacy_rounds ? (v.dispatches ? '≥ ' + count(v.dispatches) : '—') : count(v.dispatches);
     const missingAll = (v: Totals) => v.rounds > 0 && !v.input_tokens && !v.output_tokens && (v.missing_usage_calls > 0 || v.unknown_rounds > 0);
     const label = cloudAmount(totals, locale);
-    const [cost, ...notes] = label.split(' · ');
-    const amountFirst = cost.startsWith('$') || cost.startsWith('<$');
+    const amountKnown = totals.cost > 0 || (!totals.unpriced_rounds && !totals.unknown_rounds);
+    const cost = amountKnown ? formatAuditCost(totals.cost, 0, '') : '—';
+    const notes = amountKnown ? label.slice(cost.length).replace(/^ · /, '') : label;
     const metrics = [
         [t.rounds, count(totals.rounds)], [t.calls, attempts(totals)], [t.cache, count(totals.cache_hits)],
         [t.input, missingAll(totals) ? '—' : count(totals.input_tokens)],
         [t.output, missingAll(totals) ? '—' : count(totals.output_tokens)], [t.blocked, count(totals.blocked)],
     ];
     return (
-        <section aria-label={t[method]} className="min-w-0 py-4 first:pt-0 md:py-0 md:first:pr-6 md:last:pl-6">
+        <section aria-label={t[method]} className="flex min-w-0 flex-col py-3 first:pt-0 last:pb-0 md:py-0 md:first:pr-6 md:last:pl-6">
             <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                 <h3 className="text-sm font-semibold">{t[method]}</h3>
-                <span className="min-w-0 text-base font-semibold tabular-nums [overflow-wrap:anywhere]">{amountFirst ? cost : '—'}</span>
+                <span className="min-w-0 text-base font-semibold tabular-nums [overflow-wrap:anywhere]">{cost}</span>
             </div>
-            <dl className="mt-4 grid min-w-0 grid-cols-3 gap-x-2 gap-y-3 text-xs">
+            <dl className="mt-3 grid min-w-0 grid-cols-3 gap-x-2 gap-y-2 text-xs">
                 {metrics.map(([name, value]) => <div key={name} className="min-w-0">
                     <dt className="text-muted-foreground [overflow-wrap:anywhere]">{name}</dt>
                     <dd className="mt-1 text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{value}</dd>
                 </div>)}
             </dl>
-            {(notes.length > 0 || !amountFirst || totals.legacy_rounds > 0) && (
+            {(notes || totals.missing_usage_calls > 0 || totals.legacy_rounds > 0) && (
                 <p className="mt-3 text-xs leading-5 text-muted-foreground">{[
-                    !amountFirst && cost, ...notes,
+                    notes,
                     totals.legacy_rounds > 0 && t.history,
                     totals.missing_usage_calls > 0 && (missingAll(totals) ? t.noUsage : t.partial),
                 ].filter(Boolean).join(' · ')}</p>
             )}
-            {models.size > 0 && <details className="mt-2 min-w-0">
-                <summary className="cursor-pointer py-2 text-sm font-medium text-foreground max-md:min-h-11">{t.models} ({models.size})</summary>
+            {models.size > 0 && <details className="mt-auto min-w-0 pt-1">
+                <summary className="cursor-pointer py-2 text-sm font-medium text-primary max-md:min-h-11">{t.models} ({models.size})</summary>
                 <ul className="divide-y divide-hairline">
                     {Array.from(models, ([name, entries]) => {
                         const m = cloudTotals(entries);
@@ -110,7 +111,7 @@ function Stage({ method, rows, locale }: { method: AuditCloudUsage['method']; ro
 }
 
 export function PlatformExpense({ rows, locale }: { rows: AuditCloudUsage[]; locale: string }) {
-    return <div className="mx-4 mb-4 grid min-w-0 gap-0 divide-y divide-hairline border-b border-hairline pb-4 sm:mx-6 md:grid-cols-2 md:divide-x md:divide-y-0">
+    return <div className="mx-4 mb-4 grid min-w-0 gap-0 divide-y divide-hairline border-b border-hairline pb-2 sm:mx-6 md:grid-cols-2 md:divide-x md:divide-y-0">
         <Stage rows={rows} method="openai" locale={locale} />
         <Stage rows={rows} method="decisions" locale={locale} />
     </div>;

@@ -61,7 +61,10 @@ const RequestFlowCard = memo(function RequestFlowCard({ data }: NodeProps<Reques
                     <PencilLine className="size-3" />{accessPlanText('routes.quickEdit')}
                 </Button>
             </div>
-            <div className="mt-1 line-clamp-2 break-all font-mono text-[13px] font-black leading-snug text-foreground" title={data.requestModel}>{data.requestModel}</div>
+            <div className="mt-1 flex min-w-0 items-center gap-2">
+                <div className="min-w-0 line-clamp-2 break-all font-mono text-[13px] font-black leading-snug text-foreground" title={data.requestModel}>{data.requestModel}</div>
+                {data.sharedMultiplier != null && <span className="ml-auto max-w-[11ch] shrink-0 truncate text-xs font-semibold tabular-nums" title={formatMultiplier(data.sharedMultiplier) + '×'}>{formatMultiplier(data.sharedMultiplier)}×</span>}
+            </div>
             <Handle type="source" position={Position.Right} className="!size-2 !border-2 !border-background !bg-amber-500" />
         </div>
     );
@@ -77,13 +80,14 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
         data.onPriorityChange(data.targetId, next);
     };
     const roleLabel = accessPlanText(`routes.role.${data.role}`);
+    const backup = data.role === 'backup' || data.role === 'backupRotation';
     const upstreamModel = data.upstreamModel || accessPlanText('routes.unset');
     return (
         <div
             className={cn(
                 'grid grid-cols-[minmax(84px,1.1fr)_minmax(96px,1.4fr)_auto] max-md:grid-cols-[minmax(180px,1.1fr)_minmax(96px,1.4fr)_auto] items-center gap-3 rounded-2xl border bg-card/90 px-3 py-1',
                 // 停用线路（渠道关了 / 这条线被停）：灰边 + 虚线 + 文字标，和启用线路一眼分得开。
-                data.enabled ? 'border-emerald-500/25 shadow-sm' : 'border-dashed border-border opacity-65',
+                !data.enabled ? 'border-dashed border-border opacity-65' : backup ? 'border-primary/30' : 'border-primary/45 shadow-sm',
             )}
             style={{ width: TGT_W, height: TGT_H }}
         >
@@ -190,9 +194,9 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                     {upstreamModel}
                 </div>
             </div>
-            <div className="max-w-[12ch] truncate text-right text-xs font-bold tabular-nums text-foreground" title={`${formatMultiplier(data.multiplier)}×`}>
+            {data.showMultiplier !== false && <div className="max-w-[10ch] truncate text-right text-xs font-bold tabular-nums text-foreground" title={`${formatMultiplier(data.multiplier)}×`}>
                 {formatMultiplier(data.multiplier)}×
-            </div>
+            </div>}
         </div>
     );
 });
