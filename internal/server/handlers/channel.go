@@ -32,6 +32,10 @@ func registerChannelRoutes() {
 				Handle(listChannel),
 		).
 		AddRoute(
+			router.NewRoute("/attempts", http.MethodGet).
+				Handle(listChannelAttempts),
+		).
+		AddRoute(
 			router.NewRoute("/create", http.MethodPost).
 				Handle(createChannel),
 		).

@@ -117,6 +117,15 @@ func APIKeyAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		// Block new inference calls before reserving any quota. Keep account
+		// management and retrieval of already submitted results available.
+		if !isAPIManagementPath(c.Request.URL.Path) && (c.Request.Method == http.MethodPost || strings.EqualFold(c.GetHeader("Upgrade"), "websocket")) {
+			if paused, _ := op.UserPauseActive(c.Request.Context(), owner.ID, "", time.Now()); paused {
+				resp.ErrorWithCode(c, http.StatusForbidden, "moxia_user_paused", "request paused by administrator")
+				c.Abort()
+				return
+			}
+		}
 		// 「用户 × 方案 请求次数限制」的唯一闸门（next-1129b 第 2/3 件，见 request_limit.go）
 		// 在本函数的**成功出口、c.Next() 之前**判定（报告 R1）——也就是下面这些门全过了之后，
 		// 调用点见函数末尾。所有挂 APIKeyAuth 的出口（chat/图片/视频/MJ/任务/实时语音/raw）

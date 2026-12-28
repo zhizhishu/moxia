@@ -90,6 +90,18 @@ func registerLogRoutes() {
 			// 期间没有任何入口可以立刻收缩)。
 			router.NewRoute("/cleanup", http.MethodPost).
 				Handle(runLogCleanup),
+		).
+		AddRoute(
+			router.NewRoute("/scoped-debug", http.MethodGet).
+				Handle(getScopedDebugStatus),
+		).
+		AddRoute(
+			router.NewRoute("/scoped-debug/enable", http.MethodPost).
+				Handle(enableScopedDebug),
+		).
+		AddRoute(
+			router.NewRoute("/scoped-debug/disable", http.MethodPost).
+				Handle(disableScopedDebug),
 		)
 }
 

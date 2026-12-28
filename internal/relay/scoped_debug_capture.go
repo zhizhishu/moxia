@@ -3,8 +3,9 @@ package relay
 // 进程内、按 API Key ID 显式启用的安全诊断捕获。
 //
 // 这是独立于 log_mode=debug 的可选路径：不读数据库设置、不读环境变量、不写持久开关、
-// 不改变运行日志级别，默认关闭。只有调用 enableScopedDebugCapture(正整数) 的当前进程
-// 会为那个精确的 API Key ID 挂上记录器；ID<=0 或其他 ID 都不采集。
+// 不改变运行日志级别，默认关闭。只有当前进程显式调用 enableScopedDebugCapture(正整数)
+// 或 EnableScopedDebugGrant(正整数, ttl) 时，才会为那个精确的 API Key ID 挂上记录器；
+// ID<=0 或其他 ID 都不采集。
 //
 // 只保存协议字段的安全投影与时序：入站认证头/Cookie 不落任何值，未知头只留头名与
 // 隐藏标记；响应头里的 Set-Cookie/颁发凭据和任意回显凭据都隐藏；超长值先检查再截断。
@@ -54,6 +55,9 @@ func enableScopedDebugCapture(apiKeyID int) (func(), error) {
 func scopedDebugCaptureActive(apiKeyID int) bool {
 	if apiKeyID <= 0 {
 		return false
+	}
+	if scopedDebugGrantActive(apiKeyID) {
+		return true
 	}
 	scopedDebugCaptureMu.RLock()
 	_, ok := scopedDebugCaptureIDs[apiKeyID]

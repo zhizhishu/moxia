@@ -25,6 +25,23 @@ func registerRequestControlRoutes() {
 			router.NewRoute("/:id/rescue", http.MethodPost).
 				Handle(rescueRunningRequest),
 		)
+
+	router.NewGroupRouter("/api/v1/user").
+		Use(middleware.Auth()).
+		Use(middleware.AdminOnly()).
+		Use(middleware.RequireJSON()).
+		AddRoute(
+			router.NewRoute("/pause/list", http.MethodGet).
+				Handle(listUserPauses),
+		).
+		AddRoute(
+			router.NewRoute("/pause", http.MethodPost).
+				Handle(createUserPause),
+		).
+		AddRoute(
+			router.NewRoute("/pause/resume", http.MethodPost).
+				Handle(resumeUserPause),
+		)
 }
 
 type abortRunningRequestBody struct {

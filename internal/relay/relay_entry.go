@@ -80,13 +80,14 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 		policyReplay = loadPolicyReplayPlan(userID, apiKeyID, c.GetHeader("Content-Type"), internalRequest.RawRequest)
 	}
 	clientSession := deriveManagedClientSessionInfo(c.Request.Header, internalRequest)
+	if rejectPausedRelayRequest(c, inboundType, internalRequest, userID, clientSession.Key, testChannel == nil) {
+		return
+	}
 	clientSessionKey := clientSession.Key
-
 	// 渠道测试/模型检测（HandlerForChannelTest 进程内入口）：候选只有被测的那
 	// 一个渠道，不走常规选路、无兜底。值是完整 Channel（含「测试接口」下拉派生
 	// 出的 Type 副本），不能按 ID 回缓存查；HTTP 入口永远拿不到它（参数为 nil）。
 	internalTestChannel := testChannel
-
 	// 获取通道分组（status/message 只在非测试分支里有意义，err 是 parseRequest
 	// 传下来的错误变量，这里沿用不再重新声明）
 	var routeResult routeGroupResult

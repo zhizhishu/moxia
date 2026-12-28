@@ -47,6 +47,12 @@ func InitCache() error {
 // initCache publishes settings, ensures the deployment identity, then reloads the
 // remaining caches. It must not be called while holding settingWriteMu.
 func initCache(ctx context.Context) error {
+	// Load before accepting traffic; a restart must not revoke a pause.
+	if db.GetDB().Migrator().HasTable(&model.UserPause{}) {
+		if err := UserPauseRefreshCache(ctx); err != nil {
+			return fmt.Errorf("pause cache initialization: %w", err)
+		}
+	}
 	if err := settingRefreshCache(ctx); err != nil {
 		return fmt.Errorf("setting refresh cache error: %v", err)
 	}

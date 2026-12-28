@@ -21,7 +21,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
-// Frozen independently: 42 files, 64 groups, 305 unique METHOD FullPath pairs.
+// Frozen independently: 42 files, 65 groups, 312 unique METHOD FullPath pairs.
 // Never regenerate from the engine; MCP endpoints belong to Start, not this set.
 const routeContractBaseline = `DELETE /api/v1/access-plan/billing-model-rule/delete/:id
 DELETE /api/v1/access-plan/billing-profile/delete/:id
@@ -50,6 +50,7 @@ GET /api/v1/apikey/login
 GET /api/v1/apikey/models
 GET /api/v1/apikey/stats
 GET /api/v1/apikey/usage
+GET /api/v1/channel/attempts
 GET /api/v1/channel/circuits/:id
 GET /api/v1/channel/list
 GET /api/v1/channel/probe-stats
@@ -70,6 +71,7 @@ GET /api/v1/log/health
 GET /api/v1/log/image/:hash
 GET /api/v1/log/list
 GET /api/v1/log/model-facets
+GET /api/v1/log/scoped-debug
 GET /api/v1/log/state-snapshot
 GET /api/v1/log/storage
 GET /api/v1/log/stream
@@ -141,6 +143,7 @@ GET /api/v1/user/access/detail
 GET /api/v1/user/balance-log
 GET /api/v1/user/check-in/status
 GET /api/v1/user/list
+GET /api/v1/user/pause/list
 GET /api/v1/user/registration-options
 GET /api/v1/user/status
 GET /api/v1/user/telemetry
@@ -209,6 +212,8 @@ POST /api/v1/intervention/:id/retry
 POST /api/v1/log/cleanup
 POST /api/v1/log/running/:id/abort
 POST /api/v1/log/running/:id/rescue
+POST /api/v1/log/scoped-debug/disable
+POST /api/v1/log/scoped-debug/enable
 POST /api/v1/migration/newapi/jobs
 POST /api/v1/migration/newapi/jobs/:id/cancel
 POST /api/v1/model-audit/creative/clear-unpinned
@@ -272,6 +277,8 @@ POST /api/v1/user/check-in
 POST /api/v1/user/create
 POST /api/v1/user/login
 POST /api/v1/user/logout
+POST /api/v1/user/pause
+POST /api/v1/user/pause/resume
 POST /api/v1/user/quota
 POST /api/v1/user/register
 POST /api/v1/user/reset-password
@@ -332,7 +339,7 @@ PUT /api/v1/user-limits/:id`
 const routeContractFiles = `access_plan.go 1 26
 apikey.go 2 9
 batch_image.go 1 10
-channel.go 2 12
+channel.go 2 13
 circuit_probe.go 1 3
 count_tokens.go 1 1
 fingerprint_profile.go 1 4
@@ -340,7 +347,7 @@ gemini.go 1 3
 guest_key.go 1 8
 images.go 1 6
 intervention.go 1 4
-log.go 3 14
+log.go 3 17
 log_image.go 1 1
 mcp.go 1 1
 media_task.go 1 1
@@ -360,7 +367,7 @@ redteam_lab.go 1 5
 redteam_lab_v2.go 1 10
 relay.go 3 7
 request_audit.go 1 4
-request_control.go 1 2
+request_control.go 2 5
 routing_trace.go 2 2
 setting.go 1 7
 stats.go 3 11
@@ -404,8 +411,8 @@ func TestRouteContractRegisterAllOnTwoEngines(t *testing.T) {
 func routeContractWant(t *testing.T) []string {
 	t.Helper()
 	want := strings.Split(routeContractBaseline, "\n")
-	if len(want) != 305 || !sort.StringsAreSorted(want) {
-		t.Fatal("frozen baseline must have 305 sorted entries")
+	if len(want) != 312 || !sort.StringsAreSorted(want) {
+		t.Fatal("frozen baseline must have 312 sorted entries")
 	}
 	for i := 1; i < len(want); i++ {
 		if want[i] == want[i-1] {
@@ -507,8 +514,8 @@ func TestRouteContractAllRegistrationSourcesAndAuthAttachment(t *testing.T) {
 	sort.Strings(manifest)
 	sort.Strings(keys)
 	routeContractEqual(t, "registration file coverage", manifest, strings.Split(routeContractFiles, "\n"))
-	if groups != 64 {
-		t.Errorf("registration groups=%d, want 64", groups)
+	if groups != 65 {
+		t.Errorf("registration groups=%d, want 65", groups)
 	}
 	routeContractEqual(t, "all registration declarations", keys, routeContractWant(t))
 	_, coordinator := routeContractParse(t, filepath.Join("handlers", "routes.go"))

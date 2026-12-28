@@ -42,6 +42,8 @@ type RequestState struct {
 	// 标签由 ParseClientLabel 在构造时一次性解析。纯观测字段，不参与路由/计费/出站请求。
 	RequestUserAgent string `json:"request_user_agent,omitempty"`
 	ClientLabel      string `json:"client_label,omitempty"`
+	// ClientSessionKey 只给管理员视图（publicRequestState 白名单不复制）：供暂停会话定位。
+	ClientSessionKey string `json:"client_session_key,omitempty"`
 
 	// 救援干预关联
 	InterventionID string `json:"intervention_id,omitempty"`

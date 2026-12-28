@@ -61,6 +61,7 @@ func InitDB(dbType, dsn string, debug bool) error {
 	}
 	autoMigrateModels := []any{
 		&model.User{},
+		&model.UserPause{},
 		&model.UserCheckIn{},
 		&model.UserBalanceLog{},
 		&model.UserQuotaPolicy{},

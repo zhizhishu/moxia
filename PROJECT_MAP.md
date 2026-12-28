@@ -74,7 +74,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [prompt](web/src/components/modules/prompt/index.tsx) (19 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (11 files): `access-plan`, `channel`, `redact`, `setting`
-- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (37 files): `access-plan`, `apikey`, `channel`, `decision-base`, `log`,
+- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (38 files): `access-plan`, `apikey`, `channel`, `decision-base`, `log`,
   `model`, `request-audit`, `request-audit-contract`, `request-audit-guard`, `request-audit-reply-guard`, `request-audit-rule-policy`,
   `setting`, `user`
 - [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
@@ -160,7 +160,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-64 groups / 305 route declarations; paths below are group-relative.
+65 groups / 312 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -182,9 +182,9 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `GET /images/batches/:id/items/:custom_id/content`; `GET /images/batches/models`; `POST /images/batches`
   `POST /images/batches/:id/cancel`
 - [channel](internal/server/handlers/channel.go#L26) `/api/v1/channel` [Auth, AdminOnly, RequireJSON]
-  `DELETE /delete/:id`; `GET /circuits/:id`; `GET /list`; `GET /rpm`; `POST /create`; `POST /enable`
+  `DELETE /delete/:id`; `GET /attempts`; `GET /circuits/:id`; `GET /list`; `GET /rpm`; `POST /create`; `POST /enable`
   `POST /fetch-model`; `POST /reset-circuit`; `POST /test`; `POST /test-proxy`; `POST /update`
-- [channel](internal/server/handlers/channel.go#L74) `/api/v1/channel` [Auth, AdminOnly]
+- [channel](internal/server/handlers/channel.go#L78) `/api/v1/channel` [Auth, AdminOnly]
   `POST /import-csv`
 - [circuit_probe](internal/server/handlers/circuit_probe.go#L19) `/api/v1/channel` [Auth, AdminOnly]
   `GET /probe-stats`; `GET /probes/:id`; `POST /probe`
@@ -207,7 +207,8 @@ Group middleware order is preserved. `public` means no group middleware, not an 
 - [log](internal/server/handlers/log.go#L60) `/api/v1/log` [public]
   `GET /stream`; `GET /stream-state`
 - [log](internal/server/handlers/log.go#L71) `/api/v1/log` [Auth, AdminOnly]
-  `DELETE /clear`; `GET /diagnostics`; `GET /health`; `GET /storage`; `POST /cleanup`
+  `DELETE /clear`; `GET /diagnostics`; `GET /health`; `GET /scoped-debug`; `GET /storage`; `POST /cleanup`
+  `POST /scoped-debug/disable`; `POST /scoped-debug/enable`
 - [log_image](internal/server/handlers/log_image.go#L18) `/api/v1/log` [Auth, AdminOnly]
   `GET /image/:hash`
 - [mcp](internal/server/handlers/mcp.go#L15) `/api/v1/mcp` [Auth]
@@ -282,6 +283,8 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `DELETE /decision-cache`; `DELETE /policy-blocks/:id`; `GET /cost`; `GET /records`
 - [request_control](internal/server/handlers/request_control.go#L17) `/api/v1/log/running` [Auth, AdminOnly]
   `POST /:id/abort`; `POST /:id/rescue`
+- [request_control](internal/server/handlers/request_control.go#L29) `/api/v1/user` [Auth, AdminOnly, RequireJSON]
+  `GET /pause/list`; `POST /pause`; `POST /pause/resume`
 - [routing_trace](internal/server/handlers/routing_trace.go#L78) `/api/v1/routing` [Auth, AdminOnly]
   `GET /snapshot`
 - [routing_trace](internal/server/handlers/routing_trace.go#L82) `/api/v1/routing` [public]
@@ -330,14 +333,14 @@ Group middleware order is preserved. `public` means no group middleware, not an 
 
 Imports below are direct handler → admin package edges, not exclusive ownership of an HTTP group.
 
-- [account](internal/admin/account): `access_plans.go`, `profile.go`, `quota.go`, `session.go`, `users.go`
-  HTTP adapters: access_plan, user, user_quota
+- [account](internal/admin/account): `access_plans.go`, `pause.go`, `profile.go`, `quota.go`, `session.go`, `users.go`
+  HTTP adapters: access_plan, pause, user, user_quota
 - [audit](internal/admin/audit): `enqueue.go`, `hlwy.go`, `presentation.go`, `request_audit.go`, `run.go`
   HTTP adapters: model_audit, model_audit_hlwy, request_audit
-- [channel](internal/admin/channel): `orchestration.go`, `orchestration_systemone_test.go`, `service.go`
-  HTTP adapters: channel
-- [logs](internal/admin/logs): `export.go`, `image.go`, `service.go`
-  HTTP adapters: log, log_export, log_facets, log_image
+- [channel](internal/admin/channel): `attempts.go`, `orchestration.go`, `orchestration_systemone_test.go`, `service.go`
+  HTTP adapters: channel, channel_attempts
+- [logs](internal/admin/logs): `export.go`, `image.go`, `scoped_debug.go`, `scoped_debug_test.go`, `service.go`
+  HTTP adapters: log, log_export, log_facets, log_image, scoped_debug
 - [migration](internal/admin/migration): `service.go`
   HTTP adapters: migration
 - [promptrule](internal/admin/promptrule): `redteam_config.go`, `redteam_gate_wait_test.go`, `redteam_mapping_test.go`,
@@ -359,11 +362,11 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
-- [internal/model](internal/model) (111 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (372 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/model](internal/model) (112 Go files, including tests): persisted/domain structures and contracts.
+- [internal/op](internal/op) (377 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (699 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (704 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (5 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (12 Go files, including tests): shared cache snapshots and narrow runtime ports.

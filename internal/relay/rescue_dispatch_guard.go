@@ -18,8 +18,9 @@ import (
 const dispatchGuardKey = "moxia.internal.relay.dispatch-guard"
 
 type rescueDispatchGuard struct {
-	scope op.RescueDispatchScope
-	mu    sync.Mutex
+	scope      op.RescueDispatchScope
+	sessionKey string
+	mu         sync.Mutex
 
 	fallback bool
 	denied   bool
@@ -30,8 +31,9 @@ func (h *relayHandlerPhases) installDispatchGuard() {
 	if h.internalTestChannel != nil {
 		return // Only the in-process channel test can provide this object.
 	}
+	h.requestState.bindClientSessionKey(h.clientSessionKey)
 	if scope := originalDispatchScope(h.c, h.apiKeyID, h.userID, h.requestModel, h.originRoute, h.anthropicAliases); scope != nil {
-		h.c.Set(dispatchGuardKey, &rescueDispatchGuard{scope: *scope})
+		h.c.Set(dispatchGuardKey, &rescueDispatchGuard{scope: *scope, sessionKey: h.clientSessionKey})
 	}
 }
 
@@ -68,6 +70,16 @@ func originalDispatchScope(c *gin.Context, keyID, userID int, requestModel strin
 			s.OwnerMaster = true
 		}
 	}
+	// A paused user/session has no dispatch authority at all. Returning an
+	// invalid scope reuses the existing fail-closed send boundary (standalone
+	// paths and rescue) instead of adding a second forwarding chain.
+	headerSession := ""
+	if c.Request != nil {
+		headerSession = deriveClientSessionKeyFromHeaders(c.Request.Header)
+	}
+	if userPauseBlocksDispatch(c, s.UserID, headerSession) {
+		return &op.RescueDispatchScope{}
+	}
 	return &s
 }
 
@@ -102,6 +114,13 @@ func (g *rescueDispatchGuard) authorizeDispatch(ctx context.Context, ra *relayAt
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.pauseActive(ctx) {
+		g.denied = true
+		if g.cancel != nil {
+			g.cancel()
+		}
+		return errRescuePlanRevoked
+	}
 	if g.denied {
 		return errRescuePlanRevoked
 	}
@@ -247,7 +266,14 @@ func (h *relayHandlerPhases) stopDeniedDispatch(result attemptResult) bool {
 // state from authoritative removal of the last originally allowed plan target.
 func (h *relayHandlerPhases) hasCurrentDispatchTarget() bool {
 	g := dispatchGuard(h.c)
-	if g == nil || !g.scope.PlanRoute {
+	if g == nil {
+		return true
+	}
+	if g.pauseActive(h.c.Request.Context()) {
+		h.lastErr, h.fatalClientErr = errRescuePlanRevoked, errRescuePlanRevoked
+		return false
+	}
+	if !g.scope.PlanRoute {
 		return true
 	}
 	for _, item := range g.scope.OriginalTargets {
@@ -265,6 +291,10 @@ func (h *relayHandlerPhases) dispatchPrincipalCurrent() bool {
 	g := dispatchGuard(h.c)
 	if g == nil {
 		return true
+	}
+	if g.pauseActive(h.c.Request.Context()) {
+		h.lastErr, h.fatalClientErr = errRescuePlanRevoked, errRescuePlanRevoked
+		return false
 	}
 	if err := g.scope.CheckDispatch(h.c.Request.Context(), 0, "", false); err != nil {
 		h.lastErr, h.fatalClientErr = errRescuePlanRevoked, errRescuePlanRevoked
