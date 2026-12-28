@@ -213,6 +213,17 @@ func channelServedModels(ch model.Channel) map[string]servedModel {
 }
 
 // Resolve the actual spelling, not some other valid alias in its folded group.
+// ChannelRequestNames returns the exact public request names this channel serves,
+// keyed by normalized request name. Keep aliases in sync with route selection.
+func ChannelRequestNames(ch model.Channel) map[string]string {
+	served := channelServedModels(ch)
+	names := make(map[string]string, len(served))
+	for key, item := range served {
+		names[key] = item.request
+	}
+	return names
+}
+
 func channelWireModel(ch model.Channel, request string) (string, bool) {
 	wire := request
 	if mapped, ok := model.ModelMappingLookup(ch.ModelMapping, request); ok {

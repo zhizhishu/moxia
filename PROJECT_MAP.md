@@ -55,6 +55,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 
 - [access-plan](web/src/components/modules/access-plan/index.tsx) (38 files): `access-plan`, `channel`, `model`, `routing/index`, `setting`,
   `user`
+- [admin-pet](web/src/components/modules/admin-pet/index.tsx) (7 files): no direct endpoint imports
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
 - [channel](web/src/components/modules/channel/index.tsx) (55 files): `access-plan`, `channel`, `channel/hooks/list`,
   `channel/hooks/testing`, `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `request-audit`, `stats`
@@ -161,7 +162,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-65 groups / 312 route declarations; paths below are group-relative.
+66 groups / 317 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -173,6 +174,8 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `POST /prompt/update`; `POST /route-profile/create`; `POST /route-profile/update`; `POST /route-prompt/update`
   `POST /route-rule/create`; `POST /route-rule/update`; `POST /route-target/create`; `POST /route-target/update`
   `POST /update`
+- [admin_assistant](internal/server/handlers/admin_assistant.go#L63) `/api/v1/assistant` [Auth, AdminOnly]
+  `GET /targets`; `GET /theme/:name`; `POST /chat`; `POST /context`; `POST /theme`
 - [apikey](internal/server/handlers/apikey.go#L19) `/api/v1/apikey` [Auth, RequireJSON]
   `DELETE /delete/:id`; `GET /list`; `GET /models`; `GET /usage`; `POST /batch`; `POST /create`; `POST /update`
 - [apikey](internal/server/handlers/apikey.go#L50) `/api/v1/apikey` [APIKeyAuth]
@@ -336,6 +339,9 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 
 - [account](internal/admin/account): `access_plans.go`, `pause.go`, `profile.go`, `quota.go`, `session.go`, `users.go`
   HTTP adapters: access_plan, pause, user, user_quota
+- [assistant](internal/admin/assistant): `completion.go`, `completion_test.go`, `evidence.go`, `evidence_audit_record.go`,
+  `evidence_audit_record_test.go`, `evidence_scopes.go`, `evidence_test.go`, `targets.go`, `targets_test.go`
+  HTTP adapters: admin_assistant
 - [audit](internal/admin/audit): `enqueue.go`, `hlwy.go`, `presentation.go`, `request_audit.go`, `run.go`
   HTTP adapters: model_audit, model_audit_hlwy, request_audit
 - [channel](internal/admin/channel): `attempts.go`, `orchestration.go`, `orchestration_systemone_test.go`, `service.go`

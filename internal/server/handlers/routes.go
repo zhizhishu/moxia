@@ -9,6 +9,7 @@ var registerRoutesOnce sync.Once
 func RegisterRoutes() {
 	registerRoutesOnce.Do(func() {
 		registerAccessPlanRoutes()
+		registerAdminAssistantRoutes()
 		registerApikeyRoutes()
 		registerBatchImageRoutes()
 		registerChannelRoutes()

@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchLogById } from '@/api/endpoints/log';
+import { blankRequestAuditRule } from '@/api/endpoints/request-audit';
+import { PET_DRAFT } from '../admin-pet/assistant';
 import { LogCard } from '../log/Item';
 import { useRiskAuditPreset } from './risk-audit-preset';
 import { Loader2 } from 'lucide-react';
@@ -38,6 +40,24 @@ export function RiskAudit({ initialTab }: { initialTab?: RiskAuditTab } = {}) {
         retry: false,
     });
     const { t, error, isLoading, setSetting, draft, editing, setEditing, upsertRule, removeRule, decisionsIncomplete, otherMethodsActive } = state;
+    useEffect(() => {
+        if (isLoading || error || editing || state.baseSaving || setSetting.isPending) return;
+        const prepare = (event: Event) => {
+            const text: unknown = (event as CustomEvent).detail;
+            if (typeof text !== 'string' || !text.trim()) return;
+            const used = new Set(draft.rules.map(rule => rule.id));
+            let n = draft.rules.length + 1;
+            while (used.has('r' + n)) n++;
+            // A preview is never a write. Require explicit targets and administrator review.
+            const rule = blankRequestAuditRule(n, draft.threshold);
+            setEditing({ mode: 'create', rule: { ...rule, enabled: false, instructions: text.trim(),
+                action: 'warn', targets: {}, name: '小墨建议 · ' + rule.id } });
+            event.preventDefault();
+        };
+        window.addEventListener(PET_DRAFT, prepare);
+        return () => window.removeEventListener(PET_DRAFT, prepare);
+    }, [draft, editing, error, isLoading, setEditing, setSetting.isPending, state.baseSaving]);
+
     if (isLoading) {
         return (
             <div className="flex h-full min-w-0 max-w-full items-center justify-center text-muted-foreground">

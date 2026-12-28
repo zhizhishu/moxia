@@ -3,6 +3,7 @@
 
 import { Suspense, useState, useEffect, useRef } from 'react';
 import { AnimatePresence } from "motion/react"
+import dynamic from 'next/dynamic';
 import { useAuth } from '@/api/endpoints/user';
 import { getViewerScope } from '@/api/endpoints/user/auth-store';
 import { LoginForm } from '@/components/modules/login';
@@ -21,6 +22,8 @@ import { logger } from '@/lib/logger';
 import { Button } from '@/components/ui/button';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { BOOT_EVENT_NAME, installGlobalChunkRecovery } from '@/lib/client-recovery';
+
+const AdminPet = dynamic(() => import('./modules/admin-pet').then(m => m.AdminPet), { ssr: false });
 
 function timeout(ms: number) {
     return new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -404,6 +407,9 @@ export function AppContainer() {
                                     <CommandSearchButton />
                                 </div>
                                 <Toolbar />
+                                {isAdmin && !isAPIKeyAuth && user?.role === 'admin' && user.id > 0 && (
+                                    <AdminPet key={user.id} userID={user.id} route={activeRoute} />
+                                )}
                             </>
                         ) : (
                             <Button variant="outline" size="sm" className="rounded-xl" onClick={() => setShowLogin(true)}>

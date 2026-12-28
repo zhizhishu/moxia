@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useMemo, useState } from 'react';
+import { PET_RECORD } from '../admin-pet/assistant';
 import { Check, ChevronLeft, ChevronRight, Copy, Loader2, ShieldCheck } from 'lucide-react';
 import { Pill, btn } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
@@ -183,14 +184,17 @@ export function renderRiskRecords(state: RiskAuditState) {
     const abnormal = state.recordVerdictFilter === 'abnormal';
     const released = new Set(records.filter((r) => r.policy_event === 'admin_release').map((r) => r.policy_block_id));
     const rows = groupAuditRecords(records, expandedRecords).map(({ record, key: groupKey, open, count }) => {
-        const links = count && record.relay_log_id ? (
+        const reviewable = record.verdict !== 'pass' || !!record.reason || !!record.sample_text || !!record.rules_hit;
+        const links = (count && record.relay_log_id) || reviewable ? (
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-primary">
+                <button type="button" className="max-md:min-h-11" data-pet-record={record.id}
+                    onClick={() => window.dispatchEvent(new CustomEvent(PET_RECORD, { detail: record.id }))}>问小墨</button>
                 {count > 1 && <button type="button" aria-expanded={open} className="max-md:min-h-11" onClick={() => toggleRecord(groupKey)}>
                     {open ? t('records.collapse') : t('records.stages', { n: count })}
                 </button>}
-                <button type="button" className="max-md:min-h-11" onClick={() => state.setDetailLogID(record.relay_log_id)}>
+                {!!count && !!record.relay_log_id && <button type="button" className="max-md:min-h-11" onClick={() => state.setDetailLogID(record.relay_log_id)}>
                     {t('records.openLog')}
-                </button>
+                </button>}
             </div>
         ) : null;
         const method = recordMethod(record);

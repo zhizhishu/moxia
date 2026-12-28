@@ -21,7 +21,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
-// Frozen independently: 42 files, 65 groups, 312 unique METHOD FullPath pairs.
+// Frozen independently: 43 files, 66 groups, 317 unique METHOD FullPath pairs.
 // Never regenerate from the engine; MCP endpoints belong to Start, not this set.
 const routeContractBaseline = `DELETE /api/v1/access-plan/billing-model-rule/delete/:id
 DELETE /api/v1/access-plan/billing-profile/delete/:id
@@ -50,6 +50,8 @@ GET /api/v1/apikey/login
 GET /api/v1/apikey/models
 GET /api/v1/apikey/stats
 GET /api/v1/apikey/usage
+GET /api/v1/assistant/targets
+GET /api/v1/assistant/theme/:name
 GET /api/v1/channel/attempts
 GET /api/v1/channel/circuits/:id
 GET /api/v1/channel/list
@@ -193,6 +195,9 @@ POST /api/v1/access-plan/update
 POST /api/v1/apikey/batch
 POST /api/v1/apikey/create
 POST /api/v1/apikey/update
+POST /api/v1/assistant/chat
+POST /api/v1/assistant/context
+POST /api/v1/assistant/theme
 POST /api/v1/channel/create
 POST /api/v1/channel/enable
 POST /api/v1/channel/fetch-model
@@ -337,6 +342,7 @@ PUT /api/v1/redteam-lab/config
 PUT /api/v1/user-limits/:id`
 
 const routeContractFiles = `access_plan.go 1 26
+admin_assistant.go 1 5
 apikey.go 2 9
 batch_image.go 1 10
 channel.go 2 13
@@ -411,8 +417,8 @@ func TestRouteContractRegisterAllOnTwoEngines(t *testing.T) {
 func routeContractWant(t *testing.T) []string {
 	t.Helper()
 	want := strings.Split(routeContractBaseline, "\n")
-	if len(want) != 312 || !sort.StringsAreSorted(want) {
-		t.Fatal("frozen baseline must have 312 sorted entries")
+	if len(want) != 317 || !sort.StringsAreSorted(want) {
+		t.Fatal("frozen baseline must have 317 sorted entries")
 	}
 	for i := 1; i < len(want); i++ {
 		if want[i] == want[i-1] {
@@ -514,8 +520,8 @@ func TestRouteContractAllRegistrationSourcesAndAuthAttachment(t *testing.T) {
 	sort.Strings(manifest)
 	sort.Strings(keys)
 	routeContractEqual(t, "registration file coverage", manifest, strings.Split(routeContractFiles, "\n"))
-	if groups != 65 {
-		t.Errorf("registration groups=%d, want 65", groups)
+	if groups != 66 {
+		t.Errorf("registration groups=%d, want 66", groups)
 	}
 	routeContractEqual(t, "all registration declarations", keys, routeContractWant(t))
 	_, coordinator := routeContractParse(t, filepath.Join("handlers", "routes.go"))
