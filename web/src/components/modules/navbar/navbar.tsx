@@ -151,6 +151,7 @@ export function NavBar({ activeItem: controlledActiveItem, setActiveItem: contro
             {/* 手机底栏：贴底、跨满宽、5 等分 grid，每格 icon + 短标题，高度正好 h-14 = --mobile-nav-height 的内容段。
                 安全区由底栏自己的 pb-[env(safe-area-inset-bottom,0px)] 撑开，滚动容器的余量见 --mobile-nav-height。 */}
             <nav
+                data-mobile-dock
                 aria-label="Mobile Navigation"
                 className="fixed inset-x-0 bottom-0 z-[var(--z-dock)] grid grid-cols-5 gap-0 border-t border-border bg-background pb-[env(safe-area-inset-bottom,0px)] md:hidden"
             >

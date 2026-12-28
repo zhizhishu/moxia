@@ -46,7 +46,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                 onChange={(e) => { setSearchKeyword(e.target.value); setCurrentPage(1); }}
                 placeholder={isAdmin ? t('list.searchPlaceholder') : t('list.searchPlaceholderUser')}
                 title={isAdmin ? t('list.searchTitle') : t('list.searchTitleUser')}
-                className="h-12 w-full rounded-lg border border-input bg-background pl-9 pr-12 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring md:h-9 md:pr-8 md:text-xs"
+                className="h-12 w-full rounded-lg border border-input bg-background pl-9 pr-12 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring md:h-9 md:pr-8 md:text-sm md:placeholder-shown:pr-2"
             />
             {searchKeyword && (
                 <button
@@ -69,8 +69,8 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
     // 同一个元素两处用：桌面筛选行（状态文字常显）与手机筛选弹层（状态文字也显）。
     // 两者都需要可读名：只靠图标的按钮一律带 aria-label（含计数）。
     const renderDateSeverityBlock = ({ showSeverityLabels }: { showSeverityLabels: boolean }) => (
-        <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-center">
-            <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
+            <div className="flex min-w-0 items-center gap-2 md:shrink-0">
                 <div className="flex min-w-0 flex-1 items-center gap-1 rounded-lg bg-muted/60 p-1 md:flex-none">
                     {dateRangeShortcuts.map((shortcut) => {
                         const active = activeDateShortcut === shortcut.id;
@@ -117,7 +117,8 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     </PopoverContent>
                 </Popover>
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg bg-muted/60 p-1">
+            <div className={cn('min-w-0 items-center gap-1 rounded-lg bg-muted/60 p-1',
+                showSeverityLabels ? 'grid grid-cols-2' : 'flex max-w-full flex-wrap')}>
                 {severityFilters.filter((filter) => isAdmin || filter.id !== 'warn').map((filter) => {
                     const Icon = filter.icon;
                     const active = severityFilter === filter.id;
@@ -245,7 +246,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
 
     // 眼睛 / 下载 / 实时：桌面在筛选卡右侧，手机是筛选弹层里的两个整行按钮 + 顶部 48px 行的实时开关。
     const desktopActions = (
-        <div className="ml-auto flex shrink-0 flex-nowrap items-center gap-2">
+        <div className="ml-auto flex shrink-0 flex-nowrap items-center gap-2 @min-[45rem]/logbar:col-start-3">
             <Button
                 variant="ghost"
                 size="icon"
@@ -342,18 +343,22 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                 />
             </div>
             {/* 桌面（md=768px 起，跟 shell 侧边栏同断点）筛选卡；<768 一律走上面那行 48px + 筛选弹层（否则侧边栏一出现搜索框就被五列固定宽度挤成 0）。 */}
-            <div className="hidden flex-none shrink-0 flex-col gap-2 rounded-2xl border border-border bg-card p-4 shadow-sm md:flex">
-                {/* 第一块：搜索 + 端点/厂商/模型（+ 回显）。md 起是可换行 flex：搜索框 flex-1 最小 10rem，下拉各固定 8.5rem，放不下整列换行。 */}
-                <div className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
-                    <div className="flex min-w-0 md:min-w-40 md:flex-1">
+            <div className="@container/logbar hidden min-w-0 flex-none flex-col gap-2 rounded-2xl border border-border bg-card p-4 shadow-sm md:flex">
+                {/* 按侧栏以外的实际空间排版：管理员 1+7 项，中屏各 4 项；普通用户只有 1+4 项。 */}
+                <div data-log-filters className={cn('grid min-w-0 items-center gap-2',
+                    isAdmin
+                        ? 'grid-cols-[1.45fr_1fr_1.25fr_1fr] @min-[60rem]/logbar:grid-cols-[minmax(14rem,2.5fr)_1fr_1.25fr_repeat(5,minmax(0,1fr))]'
+                        : 'grid-cols-4 @min-[40rem]/logbar:grid-cols-[2fr_repeat(4,minmax(0,1fr))]',
+                )}>
+                    <div className={cn('flex min-w-0', !isAdmin && 'col-span-full @min-[40rem]/logbar:col-span-1')}>
                         {searchField}
                     </div>
                     {filterSelects}
                 </div>
-                {/* 第二块：1/7/30 + 日历 | 状态计数 */}
+                {/* 日期和状态按组换行，避免两组互相挤压。 */}
                 {renderDateSeverityBlock({ showSeverityLabels: false })}
-                {/* 第三块：总数/状态/重置 + 分页靠左；右下角固定 眼睛 / 下载 / 实时动态 */}
-                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                {/* 宽屏中间分页；窄屏按内容换行。 */}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 @min-[45rem]/logbar:grid @min-[45rem]/logbar:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
                     {countStatusBlock}
                     {desktopPagination}
                     {desktopActions}
@@ -387,16 +392,16 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                 <Dialog open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
                     <DialogContent
                         className={cn(
-                            'max-md:top-auto max-md:bottom-0 max-md:max-h-[85dvh] max-md:max-w-full',
+                            'max-md:top-auto max-md:bottom-0 max-md:flex max-md:max-h-[calc(100dvh-2rem)] max-md:w-full max-md:max-w-full max-md:flex-col max-md:overflow-hidden',
                             'max-md:translate-y-0 max-md:rounded-b-none max-md:rounded-t-2xl',
                             'max-md:pb-[max(1rem,env(safe-area-inset-bottom))]',
                             '[&_[data-slot=dialog-close]]:size-11'
                         )}
                     >
-                        <DialogHeader>
-                            <DialogTitle className="text-sm">{filtersSheetTitle}</DialogTitle>
+                        <DialogHeader className="shrink-0">
+                            <DialogTitle className="text-base">{filtersSheetTitle}</DialogTitle>
                         </DialogHeader>
-                        <div className="flex min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain">
+                        <div className="flex min-h-0 min-w-0 flex-auto flex-col gap-3 overflow-y-auto overscroll-y-contain [&>*]:shrink-0">
                             {filterSelects}
                             {renderDateSeverityBlock({ showSeverityLabels: true })}
                             {countStatusBlock}

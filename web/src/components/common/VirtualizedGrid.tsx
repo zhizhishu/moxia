@@ -43,6 +43,8 @@ interface VirtualizedGridProps<T> {
     overscan?: number;
     getItemKey: (item: T, index: number) => string | number;
     renderItem: (item: T, index: number) => ReactNode;
+    /** Scrolls with the rows; its measured height is not part of any item. */
+    header?: ReactNode;
     footer?: ReactNode;
     onReachEnd?: () => void;
     reachEndEnabled?: boolean;
@@ -77,6 +79,7 @@ export function VirtualizedGrid<T>({
     overscan = 4,
     getItemKey,
     renderItem,
+    header = null,
     footer = null,
     onReachEnd,
     reachEndEnabled = false,
@@ -93,6 +96,11 @@ export function VirtualizedGrid<T>({
     const [containerWidth, setContainerWidth] = useState(0);
     const containerRef = useRef<HTMLDivElement | null>(null);
     const reachEndTriggeredRef = useRef(false);
+    const hasHeader = header != null;
+    const headerRef = useRef<HTMLDivElement | null>(null);
+    const [headerHeight, setHeaderHeight] = useState(0);
+    const margin = hasHeader ? headerHeight : 0;
+    const listHeader = hasHeader ? <div ref={headerRef} data-grid-header>{header}</div> : null;
     // 两种渲染路径共用一个回调 ref：同时喂给内部 containerRef 和调用方的 scrollerRef。
     const setContainerRef = useCallback((el: HTMLDivElement | null) => {
         containerRef.current = el;
@@ -109,7 +117,9 @@ export function VirtualizedGrid<T>({
         const el = containerRef.current;
         if (!el) return;
 
+        const head = headerRef.current;
         const updateWidth = () => {
+            if (head) setHeaderHeight(head.offsetHeight);
             const nextWidth = el.clientWidth;
             setContainerWidth((prev) => (prev === nextWidth ? prev : nextWidth));
         };
@@ -119,11 +129,12 @@ export function VirtualizedGrid<T>({
         if (typeof ResizeObserver === 'undefined') return;
         const observer = new ResizeObserver(updateWidth);
         observer.observe(el);
+        if (head) observer.observe(head);
 
         return () => {
             observer.disconnect();
         };
-    }, []);
+    }, [hasHeader]);
 
     const columnCount = useMemo(() => {
         if (layout === 'list') return 1;
@@ -154,6 +165,8 @@ export function VirtualizedGrid<T>({
     const rowVirtualizer = useVirtualizer({
         count: rowCount,
         getScrollElement: () => containerRef.current,
+        // Starts are relative to the scrollport; transforms below are relative to the row area.
+        scrollMargin: margin,
         getItemKey: getVirtualRowKey,
         estimateSize: () => estimateItemHeight + gap,
         // Use layout height (not transformed visual height) to avoid scale-animation
@@ -207,6 +220,7 @@ export function VirtualizedGrid<T>({
                     onScroll={handlePlainScroll}
                     className={cn('relative h-full w-full overflow-y-auto overscroll-contain', scrollClassName ?? 'rounded-t-3xl')}
                 >
+                    {listHeader}
                     {items.length > 0 && (
                         <div
                             className="grid"
@@ -247,6 +261,7 @@ export function VirtualizedGrid<T>({
                 ref={setContainerRef}
                 className={cn('relative h-full w-full overflow-y-auto overscroll-contain', scrollClassName ?? 'rounded-t-3xl')}
             >
+                {listHeader}
                 {rowCount === 0 ? null : (
                     <div
                         className="relative w-full"
@@ -263,7 +278,7 @@ export function VirtualizedGrid<T>({
                                         ref={rowVirtualizer.measureElement}
                                         className="absolute left-0 top-0 w-full"
                                         style={{
-                                            transform: `translateY(${virtualRow.start}px)`,
+                                            transform: `translateY(${virtualRow.start - margin}px)`,
                                         }}
                                     >
                                         {footer}
@@ -283,7 +298,7 @@ export function VirtualizedGrid<T>({
                                     ref={rowVirtualizer.measureElement}
                                     className="absolute left-0 top-0 w-full"
                                     style={{
-                                        transform: `translateY(${virtualRow.start}px)`,
+                                        transform: `translateY(${virtualRow.start - margin}px)`,
                                     }}
                                 >
                                     <div

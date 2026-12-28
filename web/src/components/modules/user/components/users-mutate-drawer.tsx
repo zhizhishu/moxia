@@ -10,6 +10,7 @@ import {
 } from '@/api/endpoints/user';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { useMobileDialogStyle } from '@/components/modules/key/components/key-dialog-frame';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { Switch } from '@/components/ui/switch';
@@ -91,12 +92,13 @@ export function UsersMutateDrawer({ open, onOpenChange, user, plans, tab, onTabC
     onBalance: (user: User) => void; onDelete: (user: User) => void; onViewLogs: (user: User) => void;
     /** 这个人当前有几条 IP / 客户端异常提示（页签上点个小点）。 */ alertCount?: number;
 }) {
+    const frame = useMobileDialogStyle(open, '1rem');
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             {open && (
                 // 居中用 inset-0 + m-auto（不用 translate）：手机定高（dvh-2rem）、桌面 sm:h-fit，中间区用 flex-auto 拿固有高度。
-                <DialogContent showCloseButton={false} aria-describedby={undefined} data-user-dialog
-                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[860px]">
+                <DialogContent style={frame} showCloseButton={false} aria-describedby={undefined} data-user-dialog
+                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[min(860px,calc(100vw-2rem))]">
                     <DialogBody key={user?.id ?? 'new'} user={user} plans={plans} tab={user ? tab : 'profile'} onTabChange={onTabChange} onClose={() => onOpenChange(false)}
                         onBalance={onBalance} onDelete={onDelete} onViewLogs={onViewLogs} alertCount={alertCount} />
                 </DialogContent>
@@ -264,7 +266,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                     }))} />
                 </div>
             )}
-            <div ref={bodyRef} className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pt-4 pb-6 md:px-6">
+            <div ref={bodyRef} className="min-w-0 min-h-0 flex-auto overflow-y-auto overscroll-y-contain px-4 pt-4 pb-6 md:px-6">
                 <div key={user ? tab : 'new'} className="animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
                 {user && tab === 'keys' ? (
                     <UserAPIKeys user={user} onClose={onClose} />
@@ -284,7 +286,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                         <div className={stack}>
                             <section>
                                 <h4 className="mb-3 text-sm font-semibold">{t('drawer.basic')}</h4>
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-3">
                                     <label className="block"><div className={label}>{t('drawer.username')}</div><input className={input} value={draft.username} onChange={(e) => set({ username: e.target.value })} /></label>
                                     <label className="block"><div className={label}>{t('drawer.note')}</div><input className={input} value={draft.note} placeholder={t('drawer.notePlaceholder')} onChange={(e) => set({ note: e.target.value })} /></label>
                                     <div>
@@ -364,7 +366,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
             </div>
             {showFoot && (
                 // 三个动作视觉上必须能一眼分开：删除（危险色，靠左）/ 取消（描边）/ 保存（实心主色）。
-                <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-3 md:px-6 md:py-4">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-3 md:px-6 md:py-4">
                     {user && (
                         <button type="button" className={btnDanger} onClick={() => onDelete(user)}>
                             <Trash2 className="size-4" />{t('drawer.delete')}

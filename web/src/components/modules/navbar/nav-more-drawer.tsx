@@ -56,13 +56,13 @@ export function NavMoreDrawer({
                     event.preventDefault();
                 }}
                 className={cn(
-                    'flex max-h-[85dvh] w-[calc(100vw-1rem)] max-w-md flex-col gap-3 overflow-hidden rounded-3xl',
+                    'flex h-[calc(100dvh-2rem)] max-h-[min(45rem,calc(100dvh-2rem))] w-[calc(100vw-2rem)] max-w-md flex-col gap-3 overflow-hidden rounded-3xl sm:max-w-md',
                     'border-border bg-card p-4 text-card-foreground',
                     // 全面屏手机底部安全区：抽屉贴底时最后一行不会被 Home 指示条压住。
-                    'pb-[calc(env(safe-area-inset-bottom,0px)+1rem)]'
+                    'pb-[max(1rem,env(safe-area-inset-bottom,0px))] [&_[data-slot=dialog-close]]:right-2 [&_[data-slot=dialog-close]]:top-2'
                 )}
             >
-                <DialogHeader className="min-w-0 text-left">
+                <DialogHeader className="min-w-0 shrink-0 text-left">
                     <DialogTitle className="text-base font-semibold">{t('more')}</DialogTitle>
                     <DialogDescription className="sr-only">{t('more')}</DialogDescription>
                 </DialogHeader>
@@ -74,10 +74,10 @@ export function NavMoreDrawer({
                         handoffRef.current = true;
                         close();
                     }}
-                    className="h-11 w-full justify-start gap-2 rounded-xl border border-border bg-muted/20 px-3 text-foreground hover:bg-muted"
+                    className="h-11 w-full shrink-0 justify-start gap-2 rounded-xl border border-border bg-muted/20 px-3 text-foreground hover:bg-muted"
                 />
 
-                <div className="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-1">
+                <div className="min-h-0 min-w-0 flex-auto space-y-3 overflow-y-auto overscroll-y-contain pb-1 [@media(max-height:44rem)]:space-y-2">
                     {ADMIN_NAV_GROUPS.map((group) => (
                         <section key={group.labelKey} className="min-w-0 space-y-2">
                             <p className="min-w-0 truncate text-xs font-medium text-muted-foreground">
@@ -103,7 +103,7 @@ export function NavMoreDrawer({
                                                 close();
                                             }}
                                             className={cn(
-                                                'flex min-h-16 min-w-0 flex-col items-center justify-start gap-1 rounded-xl border px-1 py-2 text-center transition-colors',
+                                                'flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-xl border px-1 py-2 text-center [@media(max-height:44rem)]:min-h-12 [@media(max-height:44rem)]:py-1 transition-colors',
                                                 isActive
                                                     ? 'border-primary/40 bg-primary/10 text-foreground'
                                                     : 'border-border bg-muted/20 text-foreground hover:bg-muted/40'
@@ -114,7 +114,7 @@ export function NavMoreDrawer({
                                                 strokeWidth={2}
                                             />
                                             {/* 两行完整标签：不 truncate，长名（Access Plan / Risk Audit）换行显示全称。 */}
-                                            <span className="w-full min-w-0 whitespace-normal break-words text-[11px] font-medium leading-tight">
+                                            <span className="w-full min-w-0 whitespace-normal break-words text-xs font-medium leading-tight">
                                                 {label}
                                             </span>
                                         </button>
@@ -128,7 +128,7 @@ export function NavMoreDrawer({
                 <button
                     type="button"
                     onClick={close}
-                    className="mt-1 inline-flex min-h-11 w-full shrink-0 items-center justify-center rounded-xl border border-border text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                    className="inline-flex min-h-11 w-full shrink-0 items-center justify-center rounded-xl border border-border text-sm font-medium text-foreground transition-colors hover:bg-muted"
                 >
                     {t('close')}
                 </button>

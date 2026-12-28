@@ -24,5 +24,5 @@ export function LogHistoryIDPicker({ value, choices, label, hint, className, onC
     return <SearchableSelect ariaLabel={label} value={value ? String(value) : ''}
         onValueChange={(v) => onChange(v ? Number(v) : undefined)} options={options}
         searchQuery={query} onSearchQueryChange={setQuery} searchPlaceholder={hint}
-        placeholder={label} className={className} />;
+        placeholder={label} className={className} contentClassName="md:min-w-56" />;
 }

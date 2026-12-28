@@ -91,7 +91,7 @@ function mountVirtualizedGrid({ items, scrollerRef }) {
             useVirtualizer: (options) => {
                 virtualizerOptions = options;
                 return {
-                    getVirtualItems: () => (options.count > 0 ? [{ index: 0, key: 'row-0', start: 0 }] : []),
+                    getVirtualItems: () => (options.count > 0 ? [{ index: 0, key: 'row-0', start: options.scrollMargin ?? 0 }] : []),
                     getTotalSize: () => options.count * 100,
                     measureElement: () => {},
                 };
@@ -173,6 +173,7 @@ function renderModelPage() {
 function renderChannelPage() {
     const channel = { raw: { id: 1, name: 'relay-a', enabled: true }, formatted: {} };
     const { Channel } = load('src/components/modules/channel/index.tsx', {
+        '@/hooks/useIsMobile': { useIsMobile: () => false },
         react: reactStubs(),
         'next-intl': { useTranslations: () => (key) => key },
         '@/api/endpoints/channel': {
@@ -243,6 +244,44 @@ test('VirtualizedGrid renders a deterministic default, then measures its own ele
         global.window = previousWindow;
         global.ResizeObserver = previousResizeObserver;
     }
+});
+
+test('channel filters share the actual scrollport; wrapped filters do not shift virtual rows twice', () => {
+    const saved = global.ResizeObserver;
+    const watched = [];
+    let resize;
+    global.ResizeObserver = class {
+        constructor(fn) { resize = fn; }
+        observe(el) { watched.push(el); }
+        disconnect() {}
+    };
+    try {
+        for (const count of [80, 81]) {
+            const h = mountVirtualizedGrid({ items: Array.from({ length: count }, (_, id) => ({ id })) });
+            h.props.header = 'filter controls';
+            const tree = h.render();
+            const port = scrollerOf(tree);
+            const header = find(port, node => node.props?.['data-grid-header'])[0];
+            const measured = { offsetHeight: 232 };
+            header.props.ref.current = measured;
+            port.props.ref({ clientWidth: 358 });
+            h.runEffects();
+            assert.ok(watched.includes(measured));
+            for (const height of [232, 420, 136]) {
+                measured.offsetHeight = height;
+                resize();
+                const view = h.render();
+                assert.equal(h.virtualizerOptions.scrollMargin, height);
+                assert.equal(h.virtualizerOptions.count, count);
+                const row = find(view, node => node.props?.['data-index'] === 0)[0];
+                if (count === 81) assert.equal(row.props.style.transform, 'translateY(0px)');
+                else assert.equal(row, undefined);
+            }
+            h.props.header = null;
+            h.render();
+            assert.equal(h.virtualizerOptions.scrollMargin, 0, 'desktop has no filter offset');
+        }
+    } finally { global.ResizeObserver = saved; }
 });
 
 test('VirtualizedGrid mounts the virtual path and keeps scrollerRef attached', () => {

@@ -4,7 +4,7 @@
 //   matchesChannelPlanFilter / countChannelsByPlanFilter  与卡片徽章同源（resolveChannelBoundPlans）；
 //                                                         停用的档也算，已删 / 还没拉到的档视同 all
 //   页面  方案计数以协议子集为基数、协议计数以选中方案子集为基数，列表与 RPM 取交集；
-//         方案行在协议行上方、同一张卡片、两行共用 PillTabButton，方案行另有窄屏限高与限宽
+//         方案行在协议行上方、同一张卡片、两行共用 PillTabButton，窄屏与渠道列表一起滚动
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -160,7 +160,7 @@ const gridIds = (tree) => {
 const titleOf = (tree) => collect(tree, (node) => node.type === 'p')[0]?.props.children;
 const buttonWithText = (tree, text) => collect(tree, (node) => node.type === 'button' && node.props?.children === text)[0];
 
-function mountChannelPage({ channels, plans, searchTerm = '' }) {
+function mountChannelPage({ channels, plans, searchTerm = '', mobile = false }) {
     const slots = [];
     let cursor = 0;
     const state = { channels, plans, searchTerm, channelFilter: 'all' };
@@ -175,6 +175,7 @@ function mountChannelPage({ channels, plans, searchTerm = '' }) {
         useMemo(fn) { cursor += 1; return fn(); },
     };
     const { Channel } = load(PAGE, {
+        '@/hooks/useIsMobile': { useIsMobile: () => mobile },
         react,
         'react/jsx-runtime': JSX_RUNTIME,
         'next-intl': { useTranslations: (namespace) => (key) => `${namespace}.${key}` },
@@ -240,6 +241,48 @@ const PLANS = [
     { id: 4, slug: 'guest', display_name: 'Guest', sort: 4, enabled: true, member_channel_ids: [] },
 ];
 
+test('底栏跟随可视区域上移时只补高度差，复位或离开渠道页后解除', () => {
+    const page = mountChannelPage({ channels: CHANNELS, plans: PLANS, mobile: true });
+    const view = new EventTarget();
+    view.visualViewport = new EventTarget();
+    let measure;
+    view.requestAnimationFrame = fn => { measure = fn; return 1; };
+    view.cancelAnimationFrame = () => { measure = null; };
+    let bottom = 667;
+    const values = new Map();
+    const detach = page.render().props.ref({
+        ownerDocument: {
+            defaultView: view,
+            querySelector: key => key === '[data-mobile-dock]' && { clientTop: 1, getBoundingClientRect: () => ({ bottom, height: 57 }) },
+        },
+        style: { setProperty: (key, value) => values.set(key, value), removeProperty: key => values.delete(key) },
+        getBoundingClientRect: () => ({ bottom: 667 }),
+    });
+    for (const [host, event, edge, extra] of [[view, 'resize', 667, '1px'], [view.visualViewport, 'resize', 578, '90px'], [view.visualViewport, 'resize', 504, '164px'], [view.visualViewport, 'scroll', 670, '0px']]) {
+        bottom = edge;
+        host.dispatchEvent(new Event(event));
+        measure(); measure = null;
+        assert.equal(values.get('--channel-dock-lift'), extra);
+    }
+    detach();
+    view.visualViewport.dispatchEvent(new Event('resize'));
+    assert.equal(measure, null);
+    assert.equal(values.size, 0);
+});
+
+test('手机方案与协议筛选共享列表的滚动容器，桌面保留原位置', () => {
+    for (const mobile of [false, true]) {
+        const page = mountChannelPage({ channels: CHANNELS, plans: PLANS, mobile });
+        const tree = page.render();
+        const grid = collect(tree, node => node.type === 'VirtualizedGrid')[0];
+        assert.equal(Boolean(grid.props.header), mobile);
+        const filters = mobile ? grid.props.header : tree;
+        assert.ok(rowOf(filters, 'navbar.access-plan'));
+        assert.ok(rowOf(filters, 'channel.list.endpointFilter'));
+        if (mobile) assert.equal(collect(tree, n => n.type === PILL).length, 0, '不能多留一份固定筛选');
+    }
+});
+
 test('页面运行时：方案行在协议行上方、同一张圆角卡片，两行都复用 PillTabButton', () => {
     // 方案清单故意倒序传进去：顺序必须由 sortAccessPlansForDisplay 现场算，不是「本来就排好了」
     const page = mountChannelPage({ channels: CHANNELS, plans: [...PLANS].reverse() });
@@ -255,10 +298,8 @@ test('页面运行时：方案行在协议行上方、同一张圆角卡片，�
         assert.match(row.props.className, /flex-wrap/, '窄屏换行而不是横向溢出');
         assert.match(row.props.className, /min-w-0/, '行本身可收缩');
     }
-    // 几十档 / 超长展示名的边界只压在方案行上：窄屏限高 + 本行纵向可滚，sm 起单颗按钮限宽
-    for (const token of ['max-sm:max-h-32', 'max-sm:overflow-y-auto', 'sm:[&>button]:max-w-[12rem]']) {
-        assert.ok(planRow.props.className.includes(token), `方案行缺窄屏约束 ${token}`);
-    }
+    assert.ok(planRow.props.className.includes('sm:[&>button]:max-w-[12rem]'));
+    assert.doesNotMatch(planRow.props.className, /overflow-y-auto|max-h-/, '方案行不能再抢手机列表的滑动');
     assert.ok(!protocolRow.props.className.includes('max-h-'), '协议行不跟着限高');
     // 全部 → 每档（含 0 的 Guest / 停用的 Team，按 sort 升序）→ 未绑定
     const planButtons = page.planPills(tree);

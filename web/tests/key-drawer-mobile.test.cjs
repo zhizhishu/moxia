@@ -91,7 +91,7 @@ test('open phone frame follows a panning, shrinking keyboard; desktop has no siz
     let mobile = true;
     const focused = [];
     const ref = { current: { querySelector: (selector) => ({ focus: (opts) => focused.push([selector, opts]) }) } };
-    const { useKeyDialogFrame } = load(dir + 'key-dialog-frame.ts', {
+    const { useKeyDialogFrame, useMobileDialogStyle } = load(dir + 'key-dialog-frame.ts', {
         react: { useRef: () => ref, useState: () => [bounds, (update) => { bounds = update(bounds); }], useEffect: (next) => { effect = next; } },
         '@/hooks/useIsMobile': { useIsMobile: () => mobile, isMobileViewport: () => mobile },
     });
@@ -108,6 +108,12 @@ test('open phone frame follows a panning, shrinking keyboard; desktop has no siz
     assert.match(shown.style.height, /safe-area-inset-bottom/);
     assert.equal(shown.style.maxHeight, shown.style.height);
     assert.match(shown.style.top, /76px/);
+    const userStyle = useMobileDialogStyle(true, '1rem');
+    assert.match(userStyle.height, /337px/);
+    assert.match(userStyle.top, /76px/);
+    assert.match(userStyle.left, /max\(1rem,/);
+    assert.match(shown.style.left, /max\(0\.5rem,/);
+    assert.equal(useMobileDialogStyle(false, '1rem'), undefined);
     const focus = new Event('focus', { cancelable: true });
     shown.onOpenAutoFocus(focus);
     assert.equal(focus.defaultPrevented, true);

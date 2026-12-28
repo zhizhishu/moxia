@@ -47,7 +47,7 @@ export type LogFilterBarState = {
 
 // 手机弹层 2 列（每个控件满格）；44px 触控底线显式写在每个 trigger 上，不靠控件内部默认值。
 // 桌面 md:contents 后每个控件固定 8.5rem，不挤压搜索框的最小宽度。
-const triggerClass = 'max-sm:min-h-11 w-full min-w-0 md:w-[8.5rem] md:flex-none';
+const triggerClass = 'min-h-11 w-full min-w-0 rounded-xl bg-background md:min-h-9 md:gap-1 md:px-2';
 
 export function LogFilterBar({ state }: { state: LogFilterBarState }) {
     const {
@@ -112,6 +112,7 @@ export function LogFilterBar({ state }: { state: LogFilterBarState }) {
                 options={endpointOptions}
                 placeholder={t('list.filters.allEndpoints')}
                 searchPlaceholder={t('list.filters.searchEndpoint')}
+                contentClassName="md:min-w-56"
                 className={triggerClass}
             />
             <SearchableSelect
@@ -121,6 +122,7 @@ export function LogFilterBar({ state }: { state: LogFilterBarState }) {
                 options={providerOptions}
                 placeholder={t('list.filters.allProviders')}
                 searchPlaceholder={t('list.filters.searchProvider')}
+                contentClassName="md:min-w-56"
                 className={triggerClass}
             />
             <SearchableSelect
@@ -130,6 +132,7 @@ export function LogFilterBar({ state }: { state: LogFilterBarState }) {
                 options={availableModelOptions}
                 placeholder={t('list.filters.allModels')}
                 searchPlaceholder={t('list.filters.searchModel')}
+                contentClassName="md:min-w-56"
                 emptyText={t('list.filters.noMatchingModels')}
                 searchQuery={modelSearchQuery}
                 onSearchQueryChange={setModelSearchQuery}
@@ -164,7 +167,7 @@ export function LogFilterBar({ state }: { state: LogFilterBarState }) {
                 >
                     <SelectTrigger
                         aria-label={t('list.filters.echo')}
-                        className="max-sm:min-h-11 w-full min-w-0 px-3 md:w-[8.5rem] md:flex-none md:text-xs"
+                        className={triggerClass + ' max-md:col-span-2'}
                     >
                         <SelectValue />
                     </SelectTrigger>

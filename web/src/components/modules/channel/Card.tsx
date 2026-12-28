@@ -130,7 +130,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                                 <span className={cn('h-2 w-2 shrink-0 rounded-full', channel.enabled ? 'bg-emerald-500' : 'bg-muted-foreground/50')} />
                                 <Tooltip side="top" sideOffset={10} align="center">
                                     <TooltipTrigger asChild>
-                                        <h3 className="min-w-0 truncate text-sm font-semibold md:text-base">{channel.name}</h3>
+                                        <h3 className="min-w-0 truncate text-base font-semibold">{channel.name}</h3>
                                     </TooltipTrigger>
                                     <TooltipContent key={channel.name}>{channel.name}</TooltipContent>
                                 </Tooltip>
@@ -185,7 +185,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                     </div>
 
                     <dl className={cn(
-                        'grid min-w-0 gap-2 tabular-nums grid-cols-4 [&>*]:col-span-2 [&>*]:min-w-0',
+                        'grid min-w-0 gap-2 tabular-nums grid-cols-4 [&>*]:col-span-2 [&>*]:min-w-0 max-md:gap-y-3 max-md:[&_dt]:text-xs',
                         // 4/8/12 轨：列表卡手机每行 2、md 可见 3 项（6/8 轨）、lg 6 项各占 2 轨一整行；网格卡固定宽度，始终保持每行 2。
                         !isGridLayout && 'md:grid-cols-8 lg:grid-cols-12'
                     )}>
