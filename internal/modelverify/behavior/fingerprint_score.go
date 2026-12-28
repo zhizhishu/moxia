@@ -121,8 +121,9 @@ func fingerprintFindings(res Result, requestedModel string) []Finding {
 		}}
 	}
 
-	// 0.3 changes the scale of top-four gaps. Do not reuse the historical 0.15 risk threshold.
-	if stringOf(res.Data, "fingerprint_score_mode") == "shortlist_0.3" {
+	// 短名单重排（0.3 的 WASM 与 0.4 的原生 Go 核）改变了 top-4 分差量纲，不能沿用历史 0.15 风险阈值；
+	// 历史报告里的 shortlist_0.3 与新报告里的 shortlist_0.4 都只提示、不计风险分。
+	if strings.HasPrefix(stringOf(res.Data, "fingerprint_score_mode"), "shortlist_") {
 		rank, _ := declaredCandidate(analysis.Results, requestedModel)
 		if rank > 1 {
 			return []Finding{{

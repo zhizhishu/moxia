@@ -43,8 +43,15 @@ func TestSequenceGatePassesRealModelReplies(t *testing.T) {
 	if len(a.AnomalousSamples) != 0 {
 		t.Fatalf("真模型回答不该被标异常: %v", a.AnomalousSamples)
 	}
-	if a.ModelCount != reviewedModelCount {
-		t.Fatalf("参考库应有 %d 个模型，得到 %d", reviewedModelCount, a.ModelCount)
+	det, err := LoadDetector()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.ModelCount != len(det.ModelIDs) {
+		t.Fatalf("参考库应有 %d 个模型，得到 %d", len(det.ModelIDs), a.ModelCount)
+	}
+	if det.BankBuiltAt == reviewedBankBuiltAt && a.ModelCount != reviewedModelCount {
+		t.Fatalf("reviewed 快照应有 %d 个模型，得到 %d", reviewedModelCount, a.ModelCount)
 	}
 }
 

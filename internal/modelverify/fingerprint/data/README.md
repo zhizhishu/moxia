@@ -1,7 +1,7 @@
 # 数据来源与许可
 
-本目录下的数据文件来自 **lm-detector**（https://github.com/Ikaleio/lm-detector，MIT），
-用于"随机数指纹"模型识别。
+本目录下的数据文件来自 **lm-detector**（https://github.com/Ikaleio/lm-detector，现名 Ikaleio/dubias，MIT），
+用于“随机数指纹”模型识别。
 
 ## 许可
 
@@ -29,29 +29,84 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 锁定制品
+## 锁定制品（P3-08 升级目标）
 
-lm-detector @ `99c77bca4a9e07c9d17b9f3e44fd0c274e3356b7`，MIT。参考库 2026-12-17T10:18:43.421Z，83 个模型，3,925 条参考回答。候选概率仅限该闭集，不是身份认证；库外模型也可能排名靠前。
+lm-detector @ `10d6bf291a03424066f7e6fa6854f51d58600371`，MIT。参考库 `built_at` `2026-12-27T08:59:18.383Z`，
+**90 个模型、4,357 条参考回答**（`unified_reference.jsonl` 218 个批次，逐条样本合计 4,357）。候选概率仅限该闭集，
+不是身份认证；库外模型也可能排名靠前。
 
 |文件|上游原始字节 SHA-256|
 |---|---|
-|shared_detector.bin → detector.bin|a209ffa4f8b88620c884bbb3ae4494308b2a81d95996672f034413cb759ebf0f|
-|sdk/go/rerank.wasm → ../rerank.wasm|de671313926e779dfd4e89fdb67428011b3bcaa88fadec5f4827bd708a507f4e|
-|unified_bank.json（仅投影为 models.json）|866ae73584299f1a443399d70ca410a9c3590057a14ee642aa1625f0ae15ed89|
-|unified_reference.jsonl（不随服务发布）|7421147ce74aff1bb66d467a75c494634bed3eb3cc51fb021a38c325b86abe0a|
-|enrollment-suite.json → suite.json（原 36 题不变）|18ccae737392254cbe3bc274a01d5adc8f896a64e79d2bacac0d3ac1444f40c9|
+|`data/shared_detector.bin` → `detector.bin`|`687a5804fc184ea7f714825363e85f2e4a94cd57f0d0d59c41dcc11ecf275512`|
+|`data/unified_bank.json`（仅投影为 `models.json`）|`b06b8a48d10214ec8248ac6a92b665b45c49db224fb702f3f20f47cec918b7c4`|
+|`data/unified_reference.jsonl`（不随服务发布）|`aa72b5b2c08c9b4637e34e31c10faa66b0e561526f02af40928d7817314ba168`|
+|`data/enrollment-suite.json` → `suite.json`（36 道固定题，字节未变）|`18ccae737392254cbe3bc274a01d5adc8f896a64e79d2bacac0d3ac1444f40c9`|
+|`sdk/go/rerank.wasm`（0.3 历史制品，文件保留但 0.4 原生核不再加载）|`de671313926e779dfd4e89fdb67428011b3bcaa88fadec5f4827bd708a507f4e`|
 
-首排 tau=6.046473388162649，完整三答 top-4 WASM 重排 tau=4.025871164111761。部分答只给首排、无概率；无核的构建明确标 first_pass_only，不使用旧风险分。近邻对占比门：老制品 7%，含 shortlist 的制品 8%。近邻表与内核不是一回事：前者从一阶段参考距离派生，须与 built_at 一致。
+上一快照（历史）：lm-detector @ `99c77bca4a9e07c9d17b9f3e44fd0c274e3356b7`，83 个模型，3,925 条参考回答。
+本仓库代码同时兼容旧制品：检测器缺省 `rerank_version` 按 v1 处理，用 `rerank_tau`；新制品的
+`rerank_version=2` 使用 transition 特征与 `transition_tau`。两者都不在缺失/不匹配时伪造概率。
 
-## Linux 离线验收
+校准参数（新制品）：`schema=shared-confidence-v2`、`method=ranking-temperature`、
+`tau=6.694377785929989`（首排）、`rerank_tau=4.334954664799259`（短名单 v1）、
+`transition_tau=4.319277081571435`（短名单 v2）、`calibration_run=20261227T085920200Z-f5e1f643`、
+`calibration_sha256=581842f14139f4b20ebfa6e65b59077441b99bbd1c67ebf4c4d79ab50fc63399`。
+近邻对占比门：老制品 7%，含 shortlist 的制品 8%。近邻表与内核不是一回事：前者从一阶段参考距离派生，须与 `built_at` 一致。
 
-主线程已在 `go.mod`/`go.sum` 固定纯 Go 运行时 `github.com/tetratelabs/wazero v1.9.0`（与上游 SDK 对齐、零 CGO、默认随正式构建一并编入）。内核实例串行执行，15s 超时，128 MiB 内存页上限。正常启用前校验固定集 top-1/3、NLL、近邻与误判风险阈值。不可混搭旧近邻、旧黄金或旧分差策略。
+## 数据升级与独立 TS 金标生成（Linux 验证主机执行）
+
+所有上游文件必须用 `git show <commit>:<path>` 精确取 blob；参考仓当前 HEAD 可能停在旧版，不能直接读工作树。
+升级脚本自身不联网、不读凭据，也不在测试里自动运行。
+
+### 1. 生成 90 模型 / 4,357 条参考回答的数据文件
+
+```sh
+node internal/modelverify/fingerprint/testdata/upgrade-data.mjs \
+  /path/to/lm-detector-git-repo \
+  /path/to/moxia-worktree/internal/modelverify/fingerprint \
+  --apply
+```
+
+脚本固定 `10d6bf291a03424066f7e6fa6854f51d58600371`，逐文件校验上表 SHA-256，并验证：
+
+- `unified_bank.json` 的 `models` 为 90 个（在旧 83 个基础上新增 `claude-opus-5.6`、`claude-sonnet-5.6`、
+  `gemini-helium`、`hy4.1-flash`、`kimi-k3.2-flash`、`mistral-5-flash`、`mistral-5-nano`），
+  `response_count` 合计 4,357；
+- `unified_reference.jsonl` 有 218 个批次、4,357 条样本、覆盖 90 个模型；
+- `shared_detector.bin` 为 `shared-detector-v2`、`rerank_version=2`，`response_counts`/`rerank` 行数与模型数一致，
+  校准 binding 与 bank/detector 配套，`transition_tau` 与上表一致。
+
+`--apply` 只写 `data/detector.bin`（上游字节）、`data/suite.json`（上游字节）、`data/models.json`（从
+`unified_bank.json` 投影，1 空格缩进 + 换行）。不改 `testdata/g_*.json`、`reference_manifest.json`、
+`data/neighbors.json` 或 `rerank.wasm`。
+
+### 2. 生成独立 TS 金标（不经过 Go 移植）
 
 ```sh
 node --experimental-strip-types internal/modelverify/fingerprint/testdata/generate-reference.mjs \
-  /path/to/lm-detector /path/to/evidence /path/to/baseline-octopus
+  /path/to/lm-detector-git-repo \
+  /path/to/evidence \
+  /path/to/old-checkout-or-fingerprint-dir
+```
+
+脚本用 `git show` 把上游 `shared/*.ts`/`shared/*.js`/`data/*` 精确抽到临时目录再 import 上游 TypeScript，
+因此不受参考仓旧 HEAD 影响；输出到 `evidence` 目录，绝不原地改 `testdata`：
+
+- `g_parse.json`、`g_feat.json`、`g_calib.json`、`g_full.json`：由上游 TS `shared/shared-detector.ts` 等现场导出，
+  浮点容差 1e-7；`g_full.json` 覆盖旧夹具、新增 7 个模型固定三答与高 effort 回归批次；
+- `rerank-reference.json`：每个夹具的 TS `baseRanking` 与 `rankSharedNumbers`（含 v2 transition）对照；
+- `catalog-legacy-ranking-comparison.json`：旧 83 模型制品与新 90 模型制品在同一夹具上的前后预测对比；
+- `reference_manifest.json`：记录 commit、SHA-256、`rerank_version`、`transition_tau` 与 TS 内核摘要。
+
+生成物由主线程统一审查后成套替换 `testdata/`，不要手改数字，也不要为了对齐旧分差调整 Go 算法。
+
+### 3. 重算近邻表并验收
+
+```sh
 MOXIA_REGEN_FP_NEIGHBORS=1 go test ./internal/modelverify/fingerprint -run TestRegenerateNeighbors
 go test ./internal/modelverify/fingerprint ./internal/modelverify/behavior
 ```
 
-第一步须用 Node 22.23.4、只读原始 LF blob 和旧版夹具。导出 g_parse、g_feat、g_calib、g_full 与 reference_manifest；不覆盖 detector、models、suite 或 WASM。增加三种新模型固定题与跨 effort 批次；不以预测结果挑样本。第二步才生成 neighbors.json。第三步对照独立 TS 黄金，浮点容差 1e-7。生成物应由主线程统一审查并成套发布。
+其中 `MOXIA_REGEN_FP_NEIGHBORS=1` 那步只在 `data/detector.bin` 换库后运行，生成与 `bank_built_at` 配套的 `data/neighbors.json`；随后对照独立
+TS 金标与 `catalog_test.go` 的 90 模型快照。无短名单核的构建会显式走 `first_pass_only`（只给首排排名、不给概率），
+不会退回旧 WASM 或旧风险分。

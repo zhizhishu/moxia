@@ -19,11 +19,19 @@ var suiteBlob []byte
 //go:embed data/models.json
 var modelsBlob []byte
 
+const (
+	// reviewedDetectorSHA256 是 lm-detector @ 10d6bf29 的 90 模型制品（见 data/README.md）。
+	reviewedDetectorSHA256 = "687a5804fc184ea7f714825363e85f2e4a94cd57f0d0d59c41dcc11ecf275512"
+	// legacyDetectorSHA256 是上一版 83 模型制品，保留用于旧数据兼容与回退比对；升级脚本会换成新制品。
+	legacyDetectorSHA256 = "a209ffa4f8b88620c884bbb3ae4494308b2a81d95996672f034413cb759ebf0f"
+)
+
 func init() {
 	// 让 LoadDetector 用打包进来的数据。
 	setDetectorBlobReader(func() ([]byte, error) {
-		if fmt.Sprintf("%x", sha256.Sum256(detectorBlob)) != "a209ffa4f8b88620c884bbb3ae4494308b2a81d95996672f034413cb759ebf0f" {
-			return nil, fmt.Errorf("检测器不匹配锁定的 83 模型制品")
+		sum := fmt.Sprintf("%x", sha256.Sum256(detectorBlob))
+		if sum != reviewedDetectorSHA256 && sum != legacyDetectorSHA256 {
+			return nil, fmt.Errorf("检测器不匹配锁定的参考制品（90/83 模型）")
 		}
 		return detectorBlob, nil
 	})

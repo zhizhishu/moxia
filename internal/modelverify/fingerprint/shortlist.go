@@ -1,128 +1,29 @@
-// Local adapter for lm-detector SDK 0.3 @ 99c77bca, MIT (see data/README.md).
+// 原生 Go 0.4 短名单重排核的接入点。
+//
+// 上游 lm-detector SDK 0.4 把短名单重排改成纯 Go（sdk/go/rerank.go @ 10d6bf291a03424066f7e6fa6854f51d58600371，
+// MIT License，Copyright (c) 2026 xqy2006；许可全文见 internal/modelverify/NOTICE.md），不再需要 WASM。
+// 旧 0.3 的 rerank.wasm 文件保留在目录里作历史制品，但运行时不加载它；新检测器的 rerank_version=2
+// 带 transition 特征与 transition_tau，旧检测器（缺省 rerank_version）走 v1 与 rerank_tau。
 package fingerprint
 
-import (
-	"context"
-	"crypto/sha256"
-	_ "embed"
-	"encoding/binary"
-	"errors"
-	"fmt"
-	"math"
-	"sort"
-	"sync"
-	"time"
+import "context"
 
-	"github.com/tetratelabs/wazero"
-)
+// init 把原生短名单核挂到 rank.go 的 adjustShortlist 上。该变量保持可置 nil（测试或裁剪构建），
+// 此时 Analyze 走 first_pass_only 降级路径：只给首排排名、不给概率。
+func init() { adjustShortlist = nativeAdjustShortlist }
 
-//go:embed rerank.wasm
-var wasmBytes []byte
-
-var kernelSlot = make(chan struct{}, 1)
-
-type compiledKernel struct {
-	rt  wazero.Runtime
-	mod wazero.CompiledModule
-}
-
-var loadCompiledKernel = sync.OnceValues(func() (*compiledKernel, error) {
-	if fmt.Sprintf("%x", sha256.Sum256(wasmBytes)) != "de671313926e779dfd4e89fdb67428011b3bcaa88fadec5f4827bd708a507f4e" {
-		return nil, errors.New("shortlist WASM hash mismatch")
+// nativeAdjustShortlist 对三条完整回答运行短名单重排；不足三条或回答过短时与上游一致地原样返回。
+func nativeAdjustShortlist(ctx context.Context, scores []float64, answers [][]int, det *Detector) error {
+	if det == nil || len(det.Rerank) == 0 || len(answers) != 3 {
+		return nil
 	}
-	cfg := wazero.NewRuntimeConfig().WithMemoryLimitPages(2048).WithCloseOnContextDone(true)
-	rt := wazero.NewRuntimeWithConfig(context.Background(), cfg)
-	mod, err := rt.CompileModule(context.Background(), wasmBytes)
-	if err != nil {
-		_ = rt.Close(context.Background())
-		return nil, fmt.Errorf("compile shortlist: %w", err)
+	transitions := det.RerankVersion == 2
+	kernel := det.native
+	if kernel == nil || kernel.transitions != transitions || len(kernel.references) != len(det.Rerank) {
+		kernel = newNativeShortlist(det.Rerank, transitions)
 	}
-	return &compiledKernel{rt: rt, mod: mod}, nil
-})
-
-func init() { adjustShortlist = wasmAdjust }
-
-func wasmAdjust(parent context.Context, scores []float64, answers [][]int, refs [][]float64) error {
-	if len(answers) != 3 || len(scores) == 0 || len(scores) != len(refs) {
-		return errors.New("shortlist shape mismatch")
-	}
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
-	defer cancel()
-	select {
-	case kernelSlot <- struct{}{}:
-		defer func() { <-kernelSlot }()
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	compiled, err := loadCompiledKernel()
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	top := make([]int, len(scores))
-	for i := range top {
-		top[i] = i
-	}
-	sort.SliceStable(top, func(i, j int) bool { return scores[top[i]] > scores[top[j]] })
-	top = top[:min(len(top), 4)]
-	words := []uint32{uint32(len(top))}
-	for _, i := range top {
-		for _, v := range refs[i] {
-			words = append(words, uint32(v))
-		}
-	}
-	for _, seq := range answers {
-		if len(seq) < 80 || len(seq) > 1<<16 {
-			return errors.New("invalid shortlist answer length")
-		}
-		words = append(words, uint32(len(seq)))
-		for _, v := range seq {
-			if v < 1 || v > 355 {
-				return errors.New("invalid shortlist answer")
-			}
-			words = append(words, uint32(v))
-		}
-	}
-	// Fresh isolated module per call from precompiled artifact; an interrupted call cannot poison the next request.
-	mod, err := compiled.rt.InstantiateModule(ctx, compiled.mod, wazero.NewModuleConfig().WithName(""))
-	if err != nil {
-		return fmt.Errorf("instantiate shortlist: %w", err)
-	}
-	defer mod.Close(context.Background())
-	alloc, adjust, mem := mod.ExportedFunction("allocate"), mod.ExportedFunction("adjust"), mod.Memory()
-	if alloc == nil || adjust == nil || mem == nil {
-		return errors.New("shortlist ABI mismatch")
-	}
-	addr, err := alloc.Call(ctx, uint64(len(words)))
-	if err != nil || len(addr) != 1 {
-		return fmt.Errorf("shortlist allocation failed: %w", err)
-	}
-	buf, ok := mem.Read(uint32(addr[0]), uint32(len(words)*4))
-	if !ok {
-		return errors.New("shortlist input outside memory")
-	}
-	for j, v := range words {
-		binary.LittleEndian.PutUint32(buf[4*j:], v)
-	}
-	output, err := adjust.Call(ctx)
-	if err != nil {
-		return fmt.Errorf("shortlist kernel failed: %w", err)
-	}
-	if len(output) != 1 || output[0] == 0 {
-		return errors.New("shortlist kernel failed")
-	}
-	out, ok := mem.Read(uint32(output[0]), uint32(len(top)*8))
-	if !ok {
-		return errors.New("shortlist output outside memory")
-	}
-	values := make([]float64, len(top))
-	for j, i := range top {
-		values[j] = scores[i] + math.Float64frombits(binary.LittleEndian.Uint64(out[8*j:]))
-		if math.IsNaN(values[j]) || math.IsInf(values[j], 0) {
-			return errors.New("non-finite shortlist output")
-		}
-	}
-	for j, i := range top {
-		scores[i] = values[j]
-	}
-	return nil
+	return kernel.adjust(ctx, scores, answers)
 }

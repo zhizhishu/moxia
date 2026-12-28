@@ -9,7 +9,7 @@
 |---|---|---|
 | `behavior/` 的用量差分（`token_delta`）与指纹采集的有界补采边界 | [Tencent/AI-Infra-Guard](https://github.com/Tencent/AI-Infra-Guard) 的 `services/api_checker/`（`relay_audit` 行为探针的用量差分 + `common.py` 的采样补采边界）；本文件记录的上游核对版次 `main` @ `97755a63` | Apache-2.0 |
 | `behavior/provenance.go` 的来源线索规则表 | 规则 1-6：[cc-proxy-detector](https://github.com/zxc123aa/cc-proxy-detector) `references/fingerprint-matrix.md:14-34`（核对 `main` @ `98cb298608ae`）；规则 7-9：[modelprint](https://github.com/unclecode/modelprint) `probes/net-headerdna.js:13-42`（核对 `main` @ `339525ad0632`）；规则 10：AI-Infra-Guard 的流完整性检查（其中规则 3b 的 `msg_bdrk_`、规则 5b 的 `toolu_bdrk_` 不在 cc-proxy-detector 矩阵里，是本仓库实测增补，见 `behavior/provenance.go` 的规则注释）。本仓库只重写规则表、不搬运上游代码，出处以 `behavior/provenance.go` 的 `ProvenanceHints` 注释为准 | cc-proxy-detector 与 modelprint 均 MIT，规则 10 随 AI-Infra-Guard 为 Apache-2.0；本仓库实现同本仓库 |
-| `fingerprint/`（含 `data/detector.bin` `suite.json` `models.json` `rerank.wasm`）、`behavior/fingerprint_probe.go` | [Ikaleio/lm-detector](https://github.com/Ikaleio/lm-detector)（上游仓库现名 `Ikaleio/dubias`），核对 `main` @ `99c77bca`，参考库 83 个模型 | MIT（正文见文末） |
+| `fingerprint/`（含 `data/detector.bin` `suite.json` `models.json`、0.3 历史 `rerank.wasm`）、`behavior/fingerprint_probe.go` | [Ikaleio/lm-detector](https://github.com/Ikaleio/lm-detector)（上游仓库现名 `Ikaleio/dubias`），核对 `main` @ `10d6bf29`，参考库 90 个模型 / 4,357 条参考回答；短名单重排移植自上游原生 Go SDK 0.4（`sdk/go/rerank*.go`） | MIT（正文见文末） |
 | `numberdist/`（数字习惯；独立入口，不进 Quick/Full 预设） | 项目名：[hanlinwenyuan/hlwy-ai-checker](https://github.com/hanlinwenyuan/hlwy-ai-checker)，核对 `main` @ `ae80671`，内置基准 11 份（上游 `baselines/index.json` 同一份清单）。本仓库数据的取数说明另记了不同的上游地址 `https://github.com/hlwy/ai-checker`（`numberdist/data/hlwy/README.md`），两者不假定等同；许可正文见 `numberdist/data/hlwy/LICENSE` | 基准数据 LGPL-2.1，算法按上游公开公式独立重写 |
 | `types.go` `observe.go` `jsonanswer.go` `collect.go`；`fingerprint/generator.go` `neighbors.go` `data/neighbors.json` | 本项目自写（不是上游来源） | 同本仓库 |
 
@@ -141,14 +141,15 @@ The `stats/`, `probe/` and `suite/` packages in this directory, their tests, and
 `data/unified_bank.json` 裁剪）。详见 `fingerprint/data/README.md`。
 
 - Source: <https://github.com/Ikaleio/lm-detector>（现名 <https://github.com/Ikaleio/dubias>）
-- Revision: `main` @ `99c77bca`，参考库 83 个模型，`built_at` `2026-12-17T10:18:43.421Z`（记在 `fingerprint/data/models.json`）
-- 历史版次：`main` @ `2033f176`（78 个模型）→ `main` @ `175355e8939c2ee7aaeeac2b22186fa5940412c3`（2026-10-30，64 个模型，`built_at` 2026-10-27）
+- Revision: `main` @ `10d6bf291a03424066f7e6fa6854f51d58600371`，参考库 90 个模型 / 4,357 条参考回答，`built_at` `2026-12-27T08:59:18.383Z`（记在 `fingerprint/data/models.json`；由 `testdata/upgrade-data.mjs` 精确升级）
+- 历史版次：`main` @ `99c77bca`（83 个模型，`built_at` 2026-12-17）→ `main` @ `2033f176`（78 个模型）→ `main` @ `175355e8939c2ee7aaeeac2b22186fa5940412c3`（2026-10-30，64 个模型，`built_at` 2026-10-27）
+- 原生重排移植：`fingerprint/rerank_native.go` `rerank_context.go` `rerank_sequence.go` `shortlist.go` 移植自上游 `sdk/go/rerank.go` `rerank_context.go` `rerank_sequence.go` @ `10d6bf29`（MIT）；支持旧数据缺省 `rerank_version` 的 v1（`rerank_tau`）与新数据 `rerank_version=2` 的 transition 特征（`transition_tau`），并保留无短名单核时的 `first_pass_only` 降级。0.3 的 `rerank.wasm` 仅作历史制品保留在目录内，不再由运行时加载。
 - Copyright: (c) 2026 xqy2006
 - License: MIT（全文见本文件末尾）
 
 口径：上游在入指纹前把每条回答截到题目期望的数量（`shared/fingerprint-core.js` 的 `requestedNumbers`），建库与检测两端同口径；本仓库的实现在 `fingerprint/feature.go` 的 `requestedNumbers`——形态判断与排名只看截断后的那一段（`fingerprint/analyze.go`），全部解析结果只进诊断。
 
-一致性：`fingerprint/testdata/` 的黄金数据与近邻表必须与参考库同批重算，`testdata` 由上游 TS 源码（`shared/shared-detector.ts` 等）对同一份 `shared_detector.bin` 现场导出，逐项容差 1e-7（换库流程见 `fingerprint/data/README.md`）。
+一致性：`fingerprint/testdata/` 的黄金数据与近邻表必须与参考库同批重算。`testdata/generate-reference.mjs` 通过 `git show <commit>:<path>` 抽取上游 TS 源码与数据（不读参考仓旧 HEAD），由上游 `shared/shared-detector.ts` 等对同一份 `shared_detector.bin` 现场导出，逐项容差 1e-7；`testdata/upgrade-data.mjs` 负责可复现升级 90 模型 / 4,357 条参考回答的数据文件（换库流程见 `fingerprint/data/README.md`）。
 
 移植的判定语义：解析规则、`max(80, ceil(0.55N))` 采信门槛、两路排名、温度校准、
 「序列形态」把关（相邻自相关 ≤ −0.23、小步占比 ≤ 5%、或 lag 1–3 差值 ≤ 20 的近邻对占比 ≤ 7% 三者任一合格即算像模型手写，全不通过才判不像，界限取自上游公布的

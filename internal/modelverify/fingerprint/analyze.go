@@ -62,6 +62,16 @@ const (
 	DecisionNotModel = "not_model"
 )
 
+// ScoreMode 取值，说明本次排名实际走的打分路径（探针/报告据此区分量纲）。
+const (
+	// ScoreModeFirstPassOnly 是当前构建没有短名单核时的降级：只跑首排、不给概率。
+	ScoreModeFirstPassOnly = "first_pass_only"
+	// ScoreModeFirstPass 是首排路径（有效回答不足三条，或检测器没有短名单数据）。
+	ScoreModeFirstPass = "first_pass"
+	// ScoreModeShortlist 是原生 Go 0.4 短名单重排路径；具体版本见 Analysis.RerankVersion。
+	ScoreModeShortlist = "shortlist_0.4"
+)
+
 // 判定原因文案。
 //
 // 有些模型（GLM / DeepSeek 等）默认开着思考，探针虽然要求关思考，上游也可能
@@ -77,18 +87,22 @@ const (
 
 // Analysis 是一次指纹检测的完整结论。
 type Analysis struct {
-	ScoreMode       string       `json:"score_mode,omitempty"`
-	Decision        string       `json:"decision"`
-	Prediction      string       `json:"prediction"`
-	PredictionName  string       `json:"prediction_name"`
-	Family          string       `json:"family_prediction"`
-	FamilyName      string       `json:"family_prediction_name"`
-	Results         []Candidate  `json:"results"`
-	RankingScore    float64      `json:"ranking_score"`
-	Probability     *float64     `json:"probability"`
-	ProbabilityNote string       `json:"probability_scope"`
-	UsedOutputs     int          `json:"used_outputs"`
-	Diagnostics     []Diagnostic `json:"diagnostics"`
+	ScoreMode string `json:"score_mode,omitempty"`
+	// RerankVersion 是检测器使用的短名单版本：0 无短名单，1 旧版（rerank_tau），2 含 transition（transition_tau）。
+	RerankVersion   int         `json:"rerank_version,omitempty"`
+	Decision        string      `json:"decision"`
+	Prediction      string      `json:"prediction"`
+	PredictionName  string      `json:"prediction_name"`
+	Family          string      `json:"family_prediction"`
+	FamilyName      string      `json:"family_prediction_name"`
+	Results         []Candidate `json:"results"`
+	RankingScore    float64     `json:"ranking_score"`
+	Probability     *float64    `json:"probability"`
+	ProbabilityNote string      `json:"probability_scope"`
+	// CalibrationTau 是本次概率使用的温度；没有概率时为 0。
+	CalibrationTau float64      `json:"calibration_tau,omitempty"`
+	UsedOutputs    int          `json:"used_outputs"`
+	Diagnostics    []Diagnostic `json:"diagnostics"`
 	// Reason 是给用户看的一句话解释（为何不足/为何没概率）。
 	Reason string `json:"reason"`
 	// ReferenceBuiltAt 暴露参考库版本，方便判断结论是否已经过时。
@@ -190,6 +204,7 @@ func AnalyzeContext(ctx context.Context, outputs []Output) (*Analysis, error) {
 	}
 
 	base := &Analysis{
+		RerankVersion:    det.rerankVersion(),
 		UsedOutputs:      len(usable),
 		Diagnostics:      diagnostics,
 		ReferenceBuiltAt: det.BankBuiltAt,
@@ -217,7 +232,7 @@ func AnalyzeContext(ctx context.Context, outputs []Output) (*Analysis, error) {
 
 	// 排名之前先看形态：脚本凑出来的数字照样能排出一个"最像"的候选，
 	// 那种排名只会误导人。形态与排名都用截断后的 usable（见 requestedNumbers）。
-	shape := sequenceShapeWithDetector(usable, det.Rerank != nil)
+	shape := sequenceShapeWithDetector(usable, len(det.Rerank) > 0)
 	base.Sequence = &shape
 	if !shape.ModelLike {
 		base.Decision = DecisionNotModel
@@ -237,15 +252,16 @@ func AnalyzeContext(ctx context.Context, outputs []Output) (*Analysis, error) {
 		return base, nil
 	}
 	var ranking []float64
-	missingKernel := len(usable) == 3 && det.Rerank != nil && adjustShortlist == nil
+	hasShortlist := len(det.Rerank) > 0
+	missingKernel := len(usable) == 3 && hasShortlist && adjustShortlist == nil
 	if missingKernel {
-		base.ScoreMode = "first_pass_only"
+		base.ScoreMode = ScoreModeFirstPassOnly
 		ranking, err = baseRank(usable, det)
 	} else {
 		ranking, err = rankNumbersContext(ctx, usable, det)
-		base.ScoreMode = "first_pass"
-		if len(usable) == 3 && det.Rerank != nil {
-			base.ScoreMode = "shortlist_0.3"
+		base.ScoreMode = ScoreModeFirstPass
+		if len(usable) == 3 && hasShortlist {
+			base.ScoreMode = ScoreModeShortlist
 		}
 	}
 	if err != nil {
@@ -254,6 +270,11 @@ func AnalyzeContext(ctx context.Context, outputs []Output) (*Analysis, error) {
 	var probabilities []float64
 	if len(usable) == 3 && !missingKernel {
 		probabilities = Calibrate(ranking, det)
+		if probabilities != nil {
+			if tau, ok := det.rankingTemperature(); ok {
+				base.CalibrationTau = tau
+			}
+		}
 	}
 
 	order := make([]int, len(det.ModelIDs))

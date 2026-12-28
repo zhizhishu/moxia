@@ -286,13 +286,15 @@ func TestFailedAttemptEvidenceIsBoundedAndSanitized(t *testing.T) {
 }
 
 func TestShortlistDifferencesNeverInheritHistoricalRiskPoints(t *testing.T) {
-	res := Result{OK: true, Data: map[string]any{
-		"fingerprint_decision":   fingerprint.DecisionScorable,
-		"fingerprint_score_mode": "shortlist_0.3",
-		"fingerprint_candidates": []map[string]any{{"model": "muse-ember-1.1", "score": 3.0}, {"model": "gpt-6.3-astra", "score": 1.0}},
-	}}
-	f := fingerprintFindings(res, "gpt-6.3-astra")
-	if len(f) != 1 || f[0].Score != 0 {
-		t.Fatalf("uncalibrated inter-model gap produced risk points: %+v", f)
+	for _, mode := range []string{"shortlist_0.3", "shortlist_0.4"} {
+		res := Result{OK: true, Data: map[string]any{
+			"fingerprint_decision":   fingerprint.DecisionScorable,
+			"fingerprint_score_mode": mode,
+			"fingerprint_candidates": []map[string]any{{"model": "muse-ember-1.1", "score": 3.0}, {"model": "gpt-6.3-astra", "score": 1.0}},
+		}}
+		f := fingerprintFindings(res, "gpt-6.3-astra")
+		if len(f) != 1 || f[0].Score != 0 {
+			t.Fatalf("%s: uncalibrated inter-model gap produced risk points: %+v", mode, f)
+		}
 	}
 }

@@ -207,6 +207,12 @@ func runFingerprint(ctx context.Context, s modelverify.Sender, targetModel strin
 	res.Data["fingerprint_probability_scope"] = analysis.ProbabilityNote
 	res.Data["fingerprint_model_count"] = analysis.ModelCount
 	res.Data["fingerprint_score_mode"] = analysis.ScoreMode
+	if analysis.RerankVersion != 0 {
+		res.Data["fingerprint_rerank_version"] = analysis.RerankVersion
+	}
+	if analysis.CalibrationTau != 0 {
+		res.Data["fingerprint_calibration_tau"] = analysis.CalibrationTau
+	}
 	for i, diagnostic := range fingerprintSamples(analysis, challenges) {
 		for k, v := range diagnostic {
 			samples[i][k] = v

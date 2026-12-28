@@ -1,22 +1,27 @@
 {
   "source_repository": "https://github.com/Ikaleio/lm-detector",
-  "source_commit": "99c77bca4a9e07c9d17b9f3e44fd0c274e3356b7",
-  "bank_built_at": "2026-12-17T10:18:43.421Z",
-  "model_count": 83,
-  "scorer": "lm-detector-sdk-0.3.0",
-  "kernel_sha256": "de671313926e779dfd4e89fdb67428011b3bcaa88fadec5f4827bd708a507f4e",
+  "source_commit": "10d6bf291a03424066f7e6fa6854f51d58600371",
+  "bank_built_at": "2026-12-27T08:59:18.383Z",
+  "model_count": 90,
+  "reference_count": 4357,
+  "scorer": "lm-detector-sdk-0.4.0",
+  "rerank_version": 2,
+  "rerank_kernel": "native-go-0.4",
+  "ts_rerank_wasm_sha256": "cd6eed00ebec2dcfd67e8259f2fbd7609b84fc06a639ac90fd0c0368924d1d34",
   "sample_mode": "fixed",
-  "detector_sha256": "a209ffa4f8b88620c884bbb3ae4494308b2a81d95996672f034413cb759ebf0f",
-  "bank_sha256": "866ae73584299f1a443399d70ca410a9c3590057a14ee642aa1625f0ae15ed89",
-  "reference_sha256": "7421147ce74aff1bb66d467a75c494634bed3eb3cc51fb021a38c325b86abe0a",
+  "detector_sha256": "687a5804fc184ea7f714825363e85f2e4a94cd57f0d0d59c41dcc11ecf275512",
+  "bank_sha256": "b06b8a48d10214ec8248ac6a92b665b45c49db224fb702f3f20f47cec918b7c4",
+  "reference_sha256": "aa72b5b2c08c9b4637e34e31c10faa66b0e561526f02af40928d7817314ba168",
   "suite_sha256": "18ccae737392254cbe3bc274a01d5adc8f896a64e79d2bacac0d3ac1444f40c9",
   "calibration": {
     "schema": "shared-confidence-v2",
     "method": "ranking-temperature",
-    "tau": 6.046473388162649,
-    "rerank_tau": 4.025871164111761,
-    "base_sha256": "8fc8190caed41debe5bbf3441c5a1c029b96df8b54dfca043de057818b95d092",
-    "reference_sha256": "7421147ce74aff1bb66d467a75c494634bed3eb3cc51fb021a38c325b86abe0a"
+    "run": "20261227T085920200Z-f5e1f643",
+    "tau": 6.694377785929989,
+    "rerank_tau": 4.334954664799259,
+    "transition_tau": 4.319277081571435,
+    "base_sha256": "e87fb99eda887cf3bee76ba8fb7fd516ed96178a8f0d67d031ed5312ff4de33f",
+    "reference_sha256": "aa72b5b2c08c9b4637e34e31c10faa66b0e561526f02af40928d7817314ba168"
   },
   "fixture_sources": [
     "claude-opus-4.6",
@@ -42,7 +47,14 @@
     "gpt-6-astra:511ab9f5-405f-47de-b507-e198f87467d5",
     "gpt-6-astra:07e3824b-cae9-4cda-a830-db51cd82e081",
     "gpt-6-astra:3491aeea-8bd8-4235-aeec-b40cabe74955",
-    "gpt-6-astra:e9ad20e0-84ce-4106-ac4e-e55d2f81175e"
+    "gpt-6-astra:e9ad20e0-84ce-4106-ac4e-e55d2f81175e",
+    "claude-opus-5.6",
+    "claude-sonnet-5.6",
+    "gemini-helium",
+    "hy4.1-flash",
+    "kimi-k3.2-flash",
+    "mistral-5-flash",
+    "mistral-5-nano"
   ],
   "note": "Closed-set relative scores and probabilities are not proof of model identity. All expected values are exported from the reference TypeScript."
 }

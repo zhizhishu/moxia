@@ -138,23 +138,30 @@ func baseline(blocks [][]float64, bank Bank) []float64 {
 //	positional = z(每条回答的位置判别值取平均)
 //	ranking   = 0.5*frequency + 0.5*positional
 //
-// adjustShortlist is provided only in the audited WASM build. No hidden network or host executable.
-var adjustShortlist func(context.Context, []float64, [][]int, [][]float64) error
+// adjustShortlist 由原生 Go 0.4 短名单核提供（见 shortlist.go）。nil 表示当前构建没有短名单核，
+// Analyze 会退化为 first_pass_only（只给首排排名、不给概率）；内核只做本地计算，不联网、不执行宿主程序。
+var adjustShortlist func(ctx context.Context, scores []float64, answers [][]int, det *Detector) error
 
 func RankNumbers(sequences [][]int, det *Detector) ([]float64, error) {
 	return rankNumbersContext(context.Background(), sequences, det)
 }
 
 func rankNumbersContext(ctx context.Context, sequences [][]int, det *Detector) ([]float64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ranking, err := baseRank(sequences, det)
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(det.Rerank) > 0 && len(sequences) == 3 {
 		if adjustShortlist == nil {
-			return nil, fmt.Errorf("未编入锁定的 WASM 重排核")
+			return nil, fmt.Errorf("未编入短名单重排核")
 		}
-		if err := adjustShortlist(ctx, ranking, sequences, det.Rerank); err != nil {
+		if err := adjustShortlist(ctx, ranking, sequences, det); err != nil {
 			return nil, err
 		}
 	}
@@ -242,6 +249,9 @@ func baseRank(sequences [][]int, det *Detector) ([]float64, error) {
 // 校准参数与当前检测器一旦不匹配（数据换了、模型数变了），直接返回 nil 表示
 // "只排名、不给置信度"，绝不拿错配的校准编造一个看起来很像真的概率。
 func Calibrate(ranking []float64, det *Detector) []float64 {
+	if det == nil {
+		return nil
+	}
 	head := det.Calibration
 	if head == nil {
 		return nil
@@ -250,11 +260,8 @@ func Calibrate(ranking []float64, det *Detector) []float64 {
 	if head.Schema != "shared-confidence-v2" || head.Method != "ranking-temperature" {
 		return nil
 	}
-	tau := head.Tau
-	if det.Rerank != nil {
-		tau = head.RerankTau
-	}
-	if math.IsNaN(tau) || math.IsInf(tau, 0) || tau < 0.001 || tau > 1000 {
+	tau, ok := det.rankingTemperature()
+	if !ok || math.IsNaN(tau) || math.IsInf(tau, 0) || tau < 0.001 || tau > 1000 {
 		return nil
 	}
 	if binding.BaseSHA256 != det.BaseSHA256 || binding.ReferenceSHA256 != det.SourceReferenceSHA256 {

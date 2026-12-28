@@ -25,26 +25,34 @@ import (
 // 字段与上游 shared-detector-v2 一一对应；命名保持英文是为了让两边可以逐字段对照，
 // 排查移植偏差时不用再做一次心算翻译。
 type Detector struct {
-	Schema                string       `json:"schema"`
-	BaseSHA256            string       `json:"base_sha256"`
-	SourceReferenceSHA256 string       `json:"source_reference_sha256"`
-	BankBuiltAt           string       `json:"bank_built_at"`
-	ModelIDs              []string     `json:"model_ids"`
-	ResponseCounts        []int        `json:"response_counts"`
-	Calibration           *Calibration `json:"calibration"`
-	Rerank                [][]float64  `json:"-"`
-	Ranker                Ranker       `json:"ranker"`
+	Schema                string   `json:"schema"`
+	BaseSHA256            string   `json:"base_sha256"`
+	SourceReferenceSHA256 string   `json:"source_reference_sha256"`
+	BankBuiltAt           string   `json:"bank_built_at"`
+	ModelIDs              []string `json:"model_ids"`
+	ResponseCounts        []int    `json:"response_counts"`
+	// RerankVersion 是短名单特征版本：缺省（旧数据）与 1 走 v1，2 走含 transition 的 v2。
+	RerankVersion     int          `json:"rerank_version"`
+	CalibrationSHA256 *string      `json:"calibration_sha256"`
+	Calibration       *Calibration `json:"calibration"`
+	Rerank            [][]float64  `json:"-"`
+	Ranker            Ranker       `json:"ranker"`
+	native            *nativeShortlist
 }
 
 // Calibration 是参考库内的温度 softmax 参数。
 //
-// Tau 缺失或 binding 与检测器不匹配时**不出置信度**，只出排名——这是上游的铁律，
+// 三个温度对应三条打分路径：Tau 用于首排（无短名单）；RerankTau 用于短名单 v1
+// （旧检测器缺省 rerank_version 或显式 1）；TransitionTau 用于短名单 v2
+// （rerank_version=2，含 transition 特征）。v2 缺 TransitionTau 时**不出置信度**，
+// 绝不退回 RerankTau；binding 与检测器不匹配时同样只出排名——这是上游的铁律，
 // 我们照搬：宁可说"排第一的是 X"，也不能拿一个对不上的校准去编造概率。
 type Calibration struct {
 	Schema         string  `json:"schema"`
 	Method         string  `json:"method"`
 	Tau            float64 `json:"tau"`
 	RerankTau      float64 `json:"rerank_tau"`
+	TransitionTau  float64 `json:"transition_tau"`
 	CalibrationRun string  `json:"calibration_run"`
 	Binding        Binding `json:"binding"`
 }
@@ -215,8 +223,51 @@ func DecodeDetector(blob []byte) (*Detector, error) {
 	if shortlist != nil && len(shortlist) != len(det.ModelIDs) {
 		return nil, fmt.Errorf("shortlist/model count mismatch")
 	}
+	if det.RerankVersion < 0 || det.RerankVersion > 2 {
+		return nil, fmt.Errorf("检测器重排版本不支持: %d（期望 1 或 2，旧数据缺省按 1）", det.RerankVersion)
+	}
+	if shortlist == nil && det.RerankVersion != 0 {
+		return nil, fmt.Errorf("检测器声明了重排版本 %d 但没有重排数据", det.RerankVersion)
+	}
 	det.Rerank = shortlist
+	if len(shortlist) > 0 {
+		det.native = newNativeShortlist(shortlist, det.RerankVersion == 2)
+	}
 	return &det, nil
+}
+
+// rerankVersion 返回检测器实际使用的短名单版本：0 表示没有短名单数据；旧数据缺省
+// rerank_version 与显式 1 都按 v1（不含 transition 特征）处理，与上游 rerank_version ?? 1 一致。
+func (d *Detector) rerankVersion() int {
+	if d == nil || len(d.Rerank) == 0 {
+		return 0
+	}
+	if d.RerankVersion == 2 {
+		return 2
+	}
+	return 1
+}
+
+// rankingTemperature 选择校准温度（上游 shared-detector.ts 的 rankingTemperature）：
+// 首排用 tau；短名单 v2 用 transition_tau；短名单 v1 用 rerank_tau。
+// v2 缺 transition_tau 时返回 false，绝不退回 rerank_tau 冒充 v2 校准。
+func (d *Detector) rankingTemperature() (float64, bool) {
+	if d == nil || d.Calibration == nil {
+		return 0, false
+	}
+	var tau float64
+	switch d.rerankVersion() {
+	case 0:
+		tau = d.Calibration.Tau
+	case 2:
+		tau = d.Calibration.TransitionTau
+	default:
+		tau = d.Calibration.RerankTau
+	}
+	if math.IsNaN(tau) || math.IsInf(tau, 0) || tau < 0.001 || tau > 1000 {
+		return 0, false
+	}
+	return tau, true
 }
 
 // resolveFloatRefs 把 {"$f32":offset,"n":len} 就地换成真实数值数组。

@@ -1,7 +1,7 @@
 {
  "schema": "octopus-fingerprint-models-v1",
- "built_at": "2026-12-17T10:18:43.421Z",
- "reference_sha256": "7421147ce74aff1bb66d467a75c494634bed3eb3cc51fb021a38c325b86abe0a",
+ "built_at": "2026-12-27T08:59:18.383Z",
+ "reference_sha256": "aa72b5b2c08c9b4637e34e31c10faa66b0e561526f02af40928d7817314ba168",
  "minimum_valid_numbers": 80,
  "recommended_queries": 3,
  "models": [
@@ -585,6 +585,55 @@
    "family": "deepseek",
    "family_name": "DeepSeek",
    "response_count": 36
+  },
+  {
+   "id": "gemini-helium",
+   "display_name": "gemini-helium",
+   "family": "gemini",
+   "family_name": "Gemini",
+   "response_count": 144
+  },
+  {
+   "id": "claude-opus-5.6",
+   "display_name": "claude-opus-5.6",
+   "family": "claude",
+   "family_name": "Claude",
+   "response_count": 36
+  },
+  {
+   "id": "claude-sonnet-5.6",
+   "display_name": "claude-sonnet-5.6",
+   "family": "claude",
+   "family_name": "Claude",
+   "response_count": 36
+  },
+  {
+   "id": "mistral-5-flash",
+   "display_name": "mistral-5-flash",
+   "family": "mistral",
+   "family_name": "Mistral",
+   "response_count": 36
+  },
+  {
+   "id": "mistral-5-nano",
+   "display_name": "mistral-5-nano",
+   "family": "mistral",
+   "family_name": "Mistral",
+   "response_count": 36
+  },
+  {
+   "id": "kimi-k3.2-flash",
+   "display_name": "kimi-k3.2-flash",
+   "family": "kimi",
+   "family_name": "Kimi",
+   "response_count": 72
+  },
+  {
+   "id": "hy4.1-flash",
+   "display_name": "hy4.1-flash",
+   "family": "hunyuan",
+   "family_name": "Hunyuan",
+   "response_count": 72
   }
  ]
 }

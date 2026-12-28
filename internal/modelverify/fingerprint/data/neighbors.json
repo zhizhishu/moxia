@@ -1,6 +1,6 @@
 {
  "schema": "octopus-fingerprint-neighbors-v1",
- "bank_built_at": "2026-12-17T10:18:43.421Z",
+ "bank_built_at": "2026-12-27T08:59:18.383Z",
  "models": {
   "claude-fable-5": [
    {
@@ -9,7 +9,7 @@
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.125
+    "distance": 1.126
    },
    {
     "model": "claude-sonnet-5",
@@ -17,7 +17,7 @@
    },
    {
     "model": "qwen4-35b-a3b",
-    "distance": 1.164
+    "distance": 1.163
    },
    {
     "model": "glm-5.3-flash",
@@ -31,19 +31,19 @@
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.079
+    "distance": 1.077
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.114
+    "distance": 1.112
    },
    {
     "model": "qwen4-35b-a3b",
-    "distance": 1.164
+    "distance": 1.165
    },
    {
     "model": "claude-sonnet-5.5",
-    "distance": 1.166
+    "distance": 1.168
    }
   ],
   "claude-fable-5.2": [
@@ -52,26 +52,26 @@
     "distance": 1.022
    },
    {
+    "model": "claude-sonnet-5.6",
+    "distance": 1.039
+   },
+   {
     "model": "glm-5.4",
-    "distance": 1.044
+    "distance": 1.045
+   },
+   {
+    "model": "claude-opus-5.6",
+    "distance": 1.056
    },
    {
     "model": "gpt-6.2-sol",
-    "distance": 1.061
-   },
-   {
-    "model": "ergo-1.0",
-    "distance": 1.064
-   },
-   {
-    "model": "gpt-6.3-astra",
-    "distance": 1.073
+    "distance": 1.063
    }
   ],
   "claude-haiku-4.5": [
    {
     "model": "claude-opus-4.7",
-    "distance": 1.125
+    "distance": 1.124
    },
    {
     "model": "claude-opus-4.8",
@@ -82,34 +82,34 @@
     "distance": 1.13
    },
    {
-    "model": "mimo-v2.5",
+    "model": "claude-opus-5",
     "distance": 1.131
    },
    {
-    "model": "claude-opus-5",
+    "model": "mimo-v2.5",
     "distance": 1.131
    }
   ],
   "claude-haiku-5.5": [
    {
     "model": "claude-opus-5",
-    "distance": 1.147
+    "distance": 1.146
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.163
+    "distance": 1.165
    },
    {
     "model": "gpt-6.2-sol",
-    "distance": 1.174
-   },
-   {
-    "model": "gpt-6.2-astra",
     "distance": 1.176
    },
    {
-    "model": "claude-fable-5.1",
+    "model": "gpt-6.2-astra",
     "distance": 1.178
+   },
+   {
+    "model": "claude-fable-5.1",
+    "distance": 1.179
    }
   ],
   "claude-opus-4.6": [
@@ -119,51 +119,51 @@
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.156
+    "distance": 1.157
    },
    {
     "model": "grok-4.7",
-    "distance": 1.159
-   },
-   {
-    "model": "mimo-v2.5-pro",
-    "distance": 1.162
+    "distance": 1.157
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.164
+    "distance": 1.163
+   },
+   {
+    "model": "mimo-v2.5-pro",
+    "distance": 1.163
    }
   ],
   "claude-opus-4.7": [
    {
     "model": "claude-opus-4.8",
-    "distance": 1.146
+    "distance": 1.149
    },
    {
     "model": "muse-ember-1.1",
-    "distance": 1.291
+    "distance": 1.296
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.299
+    "distance": 1.3
    },
    {
     "model": "claude-sonnet-4.6",
-    "distance": 1.306
+    "distance": 1.309
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.308
+    "distance": 1.309
    }
   ],
   "claude-opus-4.8": [
    {
     "model": "claude-opus-4.7",
-    "distance": 1.021
+    "distance": 1.023
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.099
+    "distance": 1.098
    },
    {
     "model": "hy4-preview",
@@ -171,7 +171,7 @@
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.12
+    "distance": 1.121
    },
    {
     "model": "grok-4.5",
@@ -181,7 +181,7 @@
   "claude-opus-5": [
    {
     "model": "claude-fable-5",
-    "distance": 1.149
+    "distance": 1.15
    },
    {
     "model": "claude-sonnet-5",
@@ -189,59 +189,81 @@
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.198
+    "distance": 1.199
    },
    {
     "model": "hy4-preview",
-    "distance": 1.2
+    "distance": 1.201
    },
    {
     "model": "qwen4-35b-a3b",
-    "distance": 1.234
+    "distance": 1.233
    }
   ],
   "claude-opus-5.5": [
    {
     "model": "claude-fable-5.1",
-    "distance": 1.073
+    "distance": 1.072
    },
    {
     "model": "gpt-5.4",
-    "distance": 1.091
+    "distance": 1.089
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.096
+    "distance": 1.094
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.098
+    "distance": 1.1
    },
    {
     "model": "hy4",
-    "distance": 1.106
+    "distance": 1.102
+   }
+  ],
+  "claude-opus-5.6": [
+   {
+    "model": "gpt-6-astra",
+    "distance": 1.028
+   },
+   {
+    "model": "gemini-3.6-flash",
+    "distance": 1.055
+   },
+   {
+    "model": "gpt-6.2-sol",
+    "distance": 1.058
+   },
+   {
+    "model": "claude-fable-5.2",
+    "distance": 1.058
+   },
+   {
+    "model": "muse-spark-1.3",
+    "distance": 1.064
    }
   ],
   "claude-sonnet-4.6": [
    {
     "model": "claude-opus-4.7",
-    "distance": 1.151
+    "distance": 1.15
    },
    {
     "model": "claude-opus-4.8",
-    "distance": 1.159
+    "distance": 1.156
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.164
+    "distance": 1.165
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.168
+    "distance": 1.171
    },
    {
     "model": "qwen3.8-max-0902",
-    "distance": 1.17
+    "distance": 1.173
    }
   ],
   "claude-sonnet-5": [
@@ -251,15 +273,15 @@
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.199
+    "distance": 1.2
    },
    {
     "model": "claude-opus-4.8",
-    "distance": 1.225
+    "distance": 1.224
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.226
+    "distance": 1.225
    },
    {
     "model": "mimo-v2.5-pro",
@@ -269,33 +291,55 @@
   "claude-sonnet-5.5": [
    {
     "model": "claude-fable-5.1",
-    "distance": 1.077
+    "distance": 1.076
    },
    {
     "model": "claude-fable-5",
-    "distance": 1.097
+    "distance": 1.095
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.1
+    "distance": 1.097
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.114
+    "distance": 1.112
    },
    {
-    "model": "deepseek-v4-flash-0731",
-    "distance": 1.126
+    "model": "kimi-k3.2-flash",
+    "distance": 1.122
+   }
+  ],
+  "claude-sonnet-5.6": [
+   {
+    "model": "claude-fable-5.2",
+    "distance": 1.048
+   },
+   {
+    "model": "gpt-6-astra",
+    "distance": 1.055
+   },
+   {
+    "model": "gpt-6.3-astra",
+    "distance": 1.087
+   },
+   {
+    "model": "ergo-1.0",
+    "distance": 1.09
+   },
+   {
+    "model": "gemini-4-carbon",
+    "distance": 1.092
    }
   ],
   "deepseek-v3.2": [
    {
     "model": "claude-opus-5",
-    "distance": 1.049
+    "distance": 1.048
    },
    {
     "model": "gpt-6.2-astra",
-    "distance": 1.055
+    "distance": 1.057
    },
    {
     "model": "grok-4.5",
@@ -303,77 +347,77 @@
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.066
+    "distance": 1.067
    },
    {
     "model": "hy4-flash",
-    "distance": 1.073
+    "distance": 1.074
    }
   ],
   "deepseek-v4-flash": [
    {
     "model": "deepseek-v4-flash-0731",
-    "distance": 1.052
+    "distance": 1.053
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.064
+    "distance": 1.067
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.074
+    "distance": 1.073
+   },
+   {
+    "model": "kimi-k3.2-flash",
+    "distance": 1.077
    },
    {
     "model": "gpt-6.2-sol",
-    "distance": 1.081
-   },
-   {
-    "model": "claude-sonnet-5.5",
-    "distance": 1.087
+    "distance": 1.083
    }
   ],
   "deepseek-v4-flash-0731": [
    {
     "model": "gpt-6-astra",
-    "distance": 1.017
+    "distance": 1.016
    },
    {
     "model": "deepseek-v4-flash",
     "distance": 1.033
    },
    {
+    "model": "kimi-k3.2-flash",
+    "distance": 1.051
+   },
+   {
     "model": "gpt-6.2-sol",
-    "distance": 1.056
+    "distance": 1.054
    },
    {
-    "model": "gpt-5.6-sol",
-    "distance": 1.064
-   },
-   {
-    "model": "claude-sonnet-5.5",
-    "distance": 1.066
+    "model": "claude-opus-5.6",
+    "distance": 1.063
    }
   ],
   "deepseek-v4-pro": [
    {
     "model": "deepseek-v4-pro-0813",
-    "distance": 1.002
+    "distance": 1.001
    },
    {
     "model": "seed-2.0-mini",
-    "distance": 1.052
+    "distance": 1.051
+   },
+   {
+    "model": "kimi-k3.2-flash",
+    "distance": 1.053
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.057
+    "distance": 1.056
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.058
-   },
-   {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.063
+    "distance": 1.059
    }
   ],
   "deepseek-v4-pro-0813": [
@@ -383,41 +427,41 @@
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.049
+    "distance": 1.051
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.058
+    "distance": 1.06
+   },
+   {
+    "model": "kimi-k3.2-flash",
+    "distance": 1.064
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.069
-   },
-   {
-    "model": "mimo-v2.6-pro",
-    "distance": 1.075
+    "distance": 1.071
    }
   ],
   "deepseek-v4.1-flash": [
    {
     "model": "gpt-6-astra",
-    "distance": 1.044
+    "distance": 1.046
    },
    {
     "model": "deepseek-v4.1-flash-1017",
-    "distance": 1.053
+    "distance": 1.052
    },
    {
     "model": "gpt-5.5",
     "distance": 1.058
    },
    {
-    "model": "deepseek-v4.1-flash-1214",
-    "distance": 1.067
+    "model": "kimi-k3.2-flash",
+    "distance": 1.061
    },
    {
-    "model": "muse-spark-1.3",
-    "distance": 1.069
+    "model": "deepseek-v4.1-flash-1214",
+    "distance": 1.066
    }
   ],
   "deepseek-v4.1-flash-1017": [
@@ -426,38 +470,38 @@
     "distance": 1.003
    },
    {
+    "model": "gemini-helium",
+    "distance": 1.029
+   },
+   {
     "model": "gemini-4-neon",
-    "distance": 1.025
-   },
-   {
-    "model": "gemini-4-carbon",
-    "distance": 1.04
-   },
-   {
-    "model": "gemini-4-argon",
-    "distance": 1.042
+    "distance": 1.03
    },
    {
     "model": "deepseek-v4.1-flash",
+    "distance": 1.042
+   },
+   {
+    "model": "gemini-4-argon",
     "distance": 1.042
    }
   ],
   "deepseek-v4.1-flash-1214": [
    {
     "model": "gpt-6-astra",
-    "distance": 1.011
+    "distance": 1.013
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.014
+    "distance": 1.018
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.026
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.023
-   },
-   {
-    "model": "gemini-4-argon",
-    "distance": 1.039
+    "distance": 1.026
    },
    {
     "model": "deepseek-v4.1-flash-1017",
@@ -467,41 +511,41 @@
   "ergo-1.0": [
    {
     "model": "gpt-6-astra",
-    "distance": 1.065
+    "distance": 1.067
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.076
-   },
-   {
-    "model": "gpt-6-luna",
-    "distance": 1.083
+    "distance": 1.077
    },
    {
     "model": "gpt-5.5",
-    "distance": 1.085
+    "distance": 1.084
    },
    {
-    "model": "claude-fable-5.2",
+    "model": "gpt-6-luna",
+    "distance": 1.084
+   },
+   {
+    "model": "claude-sonnet-5.6",
     "distance": 1.087
    }
   ],
   "gemini-2.5-pro": [
    {
     "model": "seed-2.0-mini",
-    "distance": 1.131
+    "distance": 1.129
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.136
+    "distance": 1.137
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.138
+    "distance": 1.137
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.143
+    "distance": 1.144
    },
    {
     "model": "gemini-3.8-flash",
@@ -511,29 +555,33 @@
   "gemini-3.1-pro-preview": [
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.06
-   },
-   {
-    "model": "gemini-3.5-flash",
     "distance": 1.064
    },
    {
+    "model": "gemini-3.5-flash",
+    "distance": 1.07
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.085
+   },
+   {
     "model": "gemini-4-argon",
-    "distance": 1.084
+    "distance": 1.086
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.084
-   },
-   {
-    "model": "gemini-3.5-flash-lite",
-    "distance": 1.09
+    "distance": 1.092
    }
   ],
   "gemini-3.5-flash": [
    {
+    "model": "gemini-helium",
+    "distance": 1.124
+   },
+   {
     "model": "gemini-3.8-flash",
-    "distance": 1.137
+    "distance": 1.136
    },
    {
     "model": "gemini-4-hydrogen",
@@ -541,43 +589,39 @@
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.146
+    "distance": 1.145
    },
    {
-    "model": "gemini-4-neon",
-    "distance": 1.147
-   },
-   {
-    "model": "gemini-3.6-flash",
-    "distance": 1.151
+    "model": "gemini-3.5-flash-lite",
+    "distance": 1.149
    }
   ],
   "gemini-3.5-flash-lite": [
    {
     "model": "gemini-3.5-flash",
-    "distance": 1.047
+    "distance": 1.049
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.053
+    "distance": 1.055
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.058
+    "distance": 1.059
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.058
+    "distance": 1.063
    },
    {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.063
+    "model": "seed-2.0-mini",
+    "distance": 1.065
    }
   ],
   "gemini-3.6-flash": [
    {
     "model": "gemini-3.8-flash",
-    "distance": 1.029
+    "distance": 1.031
    },
    {
     "model": "gemini-3.7-flash",
@@ -589,7 +633,7 @@
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.062
+    "distance": 1.063
    },
    {
     "model": "gpt-6-astra",
@@ -599,11 +643,11 @@
   "gemini-3.7-flash": [
    {
     "model": "gemini-3.8-flash",
-    "distance": 1.013
+    "distance": 1.012
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.04
+    "distance": 1.041
    },
    {
     "model": "gemini-4-hydrogen",
@@ -615,7 +659,7 @@
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.057
+    "distance": 1.059
    }
   ],
   "gemini-3.8-flash": [
@@ -625,69 +669,73 @@
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.017
+    "distance": 1.021
    },
    {
     "model": "gemini-3.6-flash",
-    "distance": 1.031
+    "distance": 1.03
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.036
+    "distance": 1.039
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.046
+    "distance": 1.049
    }
   ],
   "gemini-4-argon": [
    {
     "model": "gemini-4-carbon",
-    "distance": 1.001
+    "distance": 1.005
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.024
+    "distance": 1.029
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.041
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.055
+    "distance": 1.058
    },
    {
     "model": "qwen3.8-omni-flash",
     "distance": 1.143
-   },
-   {
-    "model": "seed-2.0-lite",
-    "distance": 1.145
    }
   ],
   "gemini-4-carbon": [
    {
     "model": "gemini-4-argon",
-    "distance": 1.012
+    "distance": 1.011
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.048
+    "distance": 1.05
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.07
+    "distance": 1.071
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.072
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.13
-   },
-   {
-    "model": "seed-2.1-turbo",
-    "distance": 1.162
+    "distance": 1.128
    }
   ],
   "gemini-4-hydrogen": [
    {
     "model": "gemini-4-neon",
-    "distance": 0.995
+    "distance": 0.994
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.01
    },
    {
     "model": "gemini-4-argon",
@@ -695,47 +743,69 @@
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.045
+    "distance": 1.044
    },
    {
     "model": "gemini-3.7-flash",
-    "distance": 1.12
-   },
-   {
-    "model": "gemini-3.8-flash",
-    "distance": 1.125
+    "distance": 1.119
    }
   ],
   "gemini-4-neon": [
+   {
+    "model": "gemini-helium",
+    "distance": 1.035
+   },
    {
     "model": "gemini-4-hydrogen",
     "distance": 1.058
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.077
+    "distance": 1.075
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.087
+    "distance": 1.088
    },
    {
     "model": "qwen3.8-max-0902",
-    "distance": 1.189
+    "distance": 1.185
+   }
+  ],
+  "gemini-helium": [
+   {
+    "model": "gemini-4-neon",
+    "distance": 0.991
    },
    {
-    "model": "gemini-3.7-flash",
-    "distance": 1.197
+    "model": "gemini-4-hydrogen",
+    "distance": 1.026
+   },
+   {
+    "model": "gemini-4-argon",
+    "distance": 1.047
+   },
+   {
+    "model": "gemini-4-carbon",
+    "distance": 1.066
+   },
+   {
+    "model": "seed-2.0-lite",
+    "distance": 1.142
    }
   ],
   "glm-5.2": [
    {
-    "model": "muse-ember-1.1",
-    "distance": 1.121
+    "model": "claude-opus-4.7",
+    "distance": 1.123
    },
    {
-    "model": "claude-opus-4.7",
-    "distance": 1.122
+    "model": "muse-ember-1.1",
+    "distance": 1.125
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.129
    },
    {
     "model": "muse-ember",
@@ -743,10 +813,6 @@
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.142
-   },
-   {
-    "model": "gemini-4-neon",
     "distance": 1.146
    }
   ],
@@ -756,11 +822,11 @@
     "distance": 1.044
    },
    {
-    "model": "claude-sonnet-5",
-    "distance": 1.054
+    "model": "qwen4-35b-a3b",
+    "distance": 1.053
    },
    {
-    "model": "qwen4-35b-a3b",
+    "model": "claude-sonnet-5",
     "distance": 1.054
    },
    {
@@ -769,35 +835,35 @@
    },
    {
     "model": "glm-5.3-flash",
-    "distance": 1.065
+    "distance": 1.067
    }
   ],
   "glm-5.3-flash": [
    {
     "model": "glm-5.3-flashx",
-    "distance": 0.986
+    "distance": 0.985
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.023
+    "distance": 1.021
    },
    {
     "model": "claude-fable-5",
-    "distance": 1.038
+    "distance": 1.036
    },
    {
     "model": "glm-5.3",
-    "distance": 1.058
+    "distance": 1.057
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.06
+    "distance": 1.058
    }
   ],
   "glm-5.3-flashx": [
    {
     "model": "glm-5.3-flash",
-    "distance": 0.994
+    "distance": 0.995
    },
    {
     "model": "claude-opus-5",
@@ -805,47 +871,47 @@
    },
    {
     "model": "claude-fable-5",
-    "distance": 1.054
+    "distance": 1.055
    },
    {
     "model": "hy4-preview",
-    "distance": 1.067
+    "distance": 1.069
    },
    {
     "model": "glm-5.3",
-    "distance": 1.071
+    "distance": 1.072
    }
   ],
   "glm-5.4": [
    {
     "model": "claude-fable-5.2",
-    "distance": 1.009
+    "distance": 1.007
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.018
+    "distance": 1.019
    },
    {
-    "model": "gpt-6.2-sol",
-    "distance": 1.047
+    "model": "claude-sonnet-5.6",
+    "distance": 1.037
+   },
+   {
+    "model": "claude-opus-5.6",
+    "distance": 1.046
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.049
-   },
-   {
-    "model": "claude-sonnet-5.5",
-    "distance": 1.053
+    "distance": 1.047
    }
   ],
   "gpt-4o": [
    {
     "model": "gpt-6.2-astra",
-    "distance": 1.024
+    "distance": 1.023
    },
    {
     "model": "gpt-6.2-sol",
-    "distance": 1.028
+    "distance": 1.029
    },
    {
     "model": "gpt-6-astra",
@@ -853,55 +919,55 @@
    },
    {
     "model": "gpt-6.3-astra",
-    "distance": 1.035
+    "distance": 1.036
    },
    {
     "model": "deepseek-v3.2",
-    "distance": 1.04
+    "distance": 1.039
    }
   ],
   "gpt-5.4": [
    {
     "model": "gpt-6-astra",
-    "distance": 1.084
-   },
-   {
-    "model": "gpt-6.2-astra",
-    "distance": 1.087
+    "distance": 1.085
    },
    {
     "model": "claude-opus-5.5",
-    "distance": 1.087
+    "distance": 1.088
+   },
+   {
+    "model": "gpt-6.2-astra",
+    "distance": 1.089
    },
    {
     "model": "swe-2.1",
-    "distance": 1.098
+    "distance": 1.099
    },
    {
     "model": "gpt-5.6-terra",
-    "distance": 1.104
+    "distance": 1.107
    }
   ],
   "gpt-5.5": [
    {
     "model": "gpt-6-luna",
-    "distance": 1.083
-   },
-   {
-    "model": "gpt-6-astra",
-    "distance": 1.085
+    "distance": 1.082
    },
    {
     "model": "gpt-5.6-sol",
     "distance": 1.086
    },
    {
+    "model": "gpt-6-astra",
+    "distance": 1.087
+   },
+   {
     "model": "ergo-1.0",
-    "distance": 1.093
+    "distance": 1.092
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.098
+    "distance": 1.099
    }
   ],
   "gpt-5.6-luna": [
@@ -911,7 +977,7 @@
    },
    {
     "model": "gpt-6-luna",
-    "distance": 1.15
+    "distance": 1.151
    },
    {
     "model": "gpt-5.6-terra",
@@ -919,29 +985,29 @@
    },
    {
     "model": "gpt-5.6-sol",
-    "distance": 1.172
+    "distance": 1.174
    },
    {
     "model": "gpt-5.5",
-    "distance": 1.18
+    "distance": 1.182
    }
   ],
   "gpt-5.6-sol": [
    {
     "model": "gpt-6-astra",
-    "distance": 1.047
+    "distance": 1.048
    },
    {
     "model": "gpt-5.5",
-    "distance": 1.058
+    "distance": 1.059
    },
    {
     "model": "gpt-6-luna",
-    "distance": 1.067
+    "distance": 1.068
    },
    {
     "model": "gpt-5.6-luna",
-    "distance": 1.075
+    "distance": 1.076
    },
    {
     "model": "gpt-6.2-sol",
@@ -951,19 +1017,19 @@
   "gpt-5.6-terra": [
    {
     "model": "gpt-6-astra",
-    "distance": 1.049
+    "distance": 1.053
    },
    {
     "model": "gpt-5.5",
-    "distance": 1.066
-   },
-   {
-    "model": "gpt-5.6-luna",
     "distance": 1.067
    },
    {
+    "model": "gpt-5.6-luna",
+    "distance": 1.069
+   },
+   {
     "model": "gpt-5.6-sol",
-    "distance": 1.068
+    "distance": 1.071
    },
    {
     "model": "gpt-5.4",
@@ -977,29 +1043,29 @@
    },
    {
     "model": "gpt-6.2-sol",
-    "distance": 1.098
+    "distance": 1.097
    },
    {
     "model": "gpt-6.2-astra",
-    "distance": 1.104
+    "distance": 1.101
+   },
+   {
+    "model": "claude-opus-5.6",
+    "distance": 1.135
    },
    {
     "model": "claude-fable-5.2",
-    "distance": 1.136
-   },
-   {
-    "model": "gpt-6-sol",
-    "distance": 1.142
+    "distance": 1.137
    }
   ],
   "gpt-6-luna": [
    {
     "model": "gpt-5.5",
-    "distance": 1.175
+    "distance": 1.176
    },
    {
     "model": "gpt-5.6-luna",
-    "distance": 1.183
+    "distance": 1.184
    },
    {
     "model": "ergo-1.0",
@@ -1007,7 +1073,7 @@
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.197
+    "distance": 1.198
    },
    {
     "model": "qwen3.8-omni-flash",
@@ -1017,23 +1083,23 @@
   "gpt-6-sol": [
    {
     "model": "gpt-6-astra",
-    "distance": 1.015
+    "distance": 1.014
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.035
+    "distance": 1.037
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.04
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.042
-   },
-   {
-    "model": "gemini-4-carbon",
-    "distance": 1.045
+    "distance": 1.044
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.049
+    "distance": 1.048
    }
   ],
   "gpt-6.1-terra": [
@@ -1051,7 +1117,7 @@
    },
    {
     "model": "gpt-5.4",
-    "distance": 1.069
+    "distance": 1.068
    },
    {
     "model": "gpt-5.6-terra",
@@ -1061,29 +1127,29 @@
   "gpt-6.2-astra": [
    {
     "model": "gpt-6.3-astra",
-    "distance": 1.039
+    "distance": 1.04
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.075
+    "distance": 1.077
    },
    {
     "model": "gpt-6.2-sol",
-    "distance": 1.102
+    "distance": 1.103
+   },
+   {
+    "model": "claude-opus-4.7",
+    "distance": 1.131
    },
    {
     "model": "muse-wonder",
-    "distance": 1.13
-   },
-   {
-    "model": "muse-ember-1.1",
-    "distance": 1.131
+    "distance": 1.132
    }
   ],
   "gpt-6.2-sol": [
    {
     "model": "gpt-6-astra",
-    "distance": 0.997
+    "distance": 0.999
    },
    {
     "model": "gpt-6.3-astra",
@@ -1091,47 +1157,47 @@
    },
    {
     "model": "gpt-6.2-astra",
-    "distance": 1.023
+    "distance": 1.022
    },
    {
-    "model": "claude-fable-5.2",
-    "distance": 1.068
+    "model": "kimi-k3.2-flash",
+    "distance": 1.063
    },
    {
-    "model": "muse-spark-1.3",
-    "distance": 1.07
+    "model": "claude-opus-5.6",
+    "distance": 1.065
    }
   ],
   "gpt-6.3-astra": [
    {
     "model": "gpt-6.2-astra",
-    "distance": 1.034
+    "distance": 1.03
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.047
+    "distance": 1.045
    },
    {
     "model": "gpt-6.2-sol",
-    "distance": 1.091
+    "distance": 1.089
    },
    {
     "model": "muse-ember-1.1",
-    "distance": 1.135
+    "distance": 1.134
    },
    {
-    "model": "claude-fable-5.2",
-    "distance": 1.151
+    "model": "gemini-helium",
+    "distance": 1.138
    }
   ],
   "grok-4.5": [
    {
     "model": "grok-4.6",
-    "distance": 1.052
+    "distance": 1.053
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.055
+    "distance": 1.058
    },
    {
     "model": "deepseek-v3.2",
@@ -1139,11 +1205,11 @@
    },
    {
     "model": "grok-4.7",
-    "distance": 1.092
+    "distance": 1.094
    },
    {
     "model": "hy4-flash",
-    "distance": 1.097
+    "distance": 1.099
    }
   ],
   "grok-4.6": [
@@ -1153,19 +1219,19 @@
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.036
-   },
-   {
-    "model": "qwen3.8-omni-flash",
-    "distance": 1.071
+    "distance": 1.038
    },
    {
     "model": "grok-4.7",
     "distance": 1.072
    },
    {
+    "model": "qwen3.8-omni-flash",
+    "distance": 1.073
+   },
+   {
     "model": "hy4",
-    "distance": 1.072
+    "distance": 1.073
    }
   ],
   "grok-4.7": [
@@ -1179,33 +1245,33 @@
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.153
+    "distance": 1.154
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.165
+    "distance": 1.17
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.174
+    "distance": 1.176
    }
   ],
   "hy4": [
    {
     "model": "claude-fable-5.1",
-    "distance": 1.109
+    "distance": 1.107
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.116
+    "distance": 1.115
    },
    {
     "model": "grok-4.5",
-    "distance": 1.119
+    "distance": 1.117
    },
    {
     "model": "grok-4.6",
-    "distance": 1.119
+    "distance": 1.12
    },
    {
     "model": "kimi-k3.1-pro",
@@ -1214,100 +1280,122 @@
   ],
   "hy4-flash": [
    {
+    "model": "hy4.1-flash",
+    "distance": 1.073
+   },
+   {
     "model": "grok-4.5",
-    "distance": 1.08
+    "distance": 1.079
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.081
+    "distance": 1.079
    },
    {
     "model": "hy4-preview",
-    "distance": 1.084
+    "distance": 1.082
    },
    {
     "model": "claude-opus-4.8",
-    "distance": 1.092
-   },
-   {
-    "model": "gpt-5.4",
-    "distance": 1.105
+    "distance": 1.09
    }
   ],
   "hy4-preview": [
    {
     "model": "claude-opus-5",
-    "distance": 1.069
+    "distance": 1.068
    },
    {
     "model": "claude-opus-4.8",
-    "distance": 1.155
-   },
-   {
-    "model": "hy4-flash",
-    "distance": 1.18
+    "distance": 1.156
    },
    {
     "model": "glm-5.3-flash",
-    "distance": 1.18
+    "distance": 1.182
+   },
+   {
+    "model": "hy4-flash",
+    "distance": 1.182
    },
    {
     "model": "grok-4.5",
-    "distance": 1.19
+    "distance": 1.189
+   }
+  ],
+  "hy4.1-flash": [
+   {
+    "model": "hy4-flash",
+    "distance": 1.057
+   },
+   {
+    "model": "qwen3.8-27b",
+    "distance": 1.07
+   },
+   {
+    "model": "grok-4.7",
+    "distance": 1.072
+   },
+   {
+    "model": "qwen3.8-omni-flash",
+    "distance": 1.074
+   },
+   {
+    "model": "gemini-4-carbon",
+    "distance": 1.075
    }
   ],
   "kimi-k2.8-preview": [
    {
     "model": "claude-opus-5",
-    "distance": 1.037
+    "distance": 1.034
    },
    {
     "model": "hy4-preview",
-    "distance": 1.052
+    "distance": 1.05
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.053
+    "distance": 1.054
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.055
+    "distance": 1.056
    },
    {
     "model": "swe-2.1",
-    "distance": 1.059
+    "distance": 1.06
    }
   ],
   "kimi-k3": [
    {
     "model": "gemini-4-argon",
-    "distance": 1.032
+    "distance": 1.034
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.035
+    "distance": 1.037
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.043
+    "distance": 1.049
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.054
+    "distance": 1.06
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.056
+    "distance": 1.061
    }
   ],
   "kimi-k3.1-pro": [
    {
     "model": "swe-2.1",
-    "distance": 1.024
+    "distance": 1.022
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.035
+    "distance": 1.036
    },
    {
     "model": "claude-fable-5.1",
@@ -1315,11 +1403,33 @@
    },
    {
     "model": "gpt-5.4",
-    "distance": 1.041
+    "distance": 1.039
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.046
+    "distance": 1.043
+   }
+  ],
+  "kimi-k3.2-flash": [
+   {
+    "model": "gpt-6-astra",
+    "distance": 1.022
+   },
+   {
+    "model": "gemini-4-hydrogen",
+    "distance": 1.052
+   },
+   {
+    "model": "gemini-4-neon",
+    "distance": 1.053
+   },
+   {
+    "model": "gemini-4-argon",
+    "distance": 1.053
+   },
+   {
+    "model": "gpt-6.2-sol",
+    "distance": 1.054
    }
   ],
   "mimo-v2.5": [
@@ -1329,15 +1439,15 @@
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.044
+    "distance": 1.042
    },
    {
     "model": "claude-opus-4.8",
-    "distance": 1.049
+    "distance": 1.045
    },
    {
     "model": "claude-opus-4.7",
-    "distance": 1.052
+    "distance": 1.051
    },
    {
     "model": "gemini-4-argon",
@@ -1351,7 +1461,7 @@
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.05
+    "distance": 1.051
    },
    {
     "model": "gemini-4-argon",
@@ -1359,76 +1469,76 @@
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.065
+    "distance": 1.068
    },
    {
     "model": "claude-opus-4.6",
-    "distance": 1.075
+    "distance": 1.071
    }
   ],
   "mimo-v2.6-flash": [
    {
     "model": "gemini-4-argon",
-    "distance": 1.035
+    "distance": 1.036
    },
    {
     "model": "claude-opus-4.8",
-    "distance": 1.038
-   },
-   {
-    "model": "hy4-preview",
-    "distance": 1.043
+    "distance": 1.037
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.043
+    "distance": 1.04
+   },
+   {
+    "model": "hy4-preview",
+    "distance": 1.041
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.049
+    "distance": 1.052
    }
   ],
   "mimo-v2.6-pro": [
    {
     "model": "seed-2.0-mini",
-    "distance": 1.107
+    "distance": 1.11
    },
    {
     "model": "mimo-v2.5-pro",
-    "distance": 1.121
+    "distance": 1.122
    },
    {
     "model": "deepseek-v4-pro",
-    "distance": 1.132
-   },
-   {
-    "model": "gemini-4-neon",
-    "distance": 1.137
+    "distance": 1.134
    },
    {
     "model": "deepseek-v4-pro-0813",
-    "distance": 1.138
+    "distance": 1.14
+   },
+   {
+    "model": "muse-spark-1.2",
+    "distance": 1.141
    }
   ],
   "minimax-m3.1-flash": [
    {
     "model": "minimax-m4",
-    "distance": 1.086
-   },
-   {
-    "model": "gpt-6-astra",
-    "distance": 1.092
+    "distance": 1.087
    },
    {
     "model": "step-5",
-    "distance": 1.096
+    "distance": 1.094
+   },
+   {
+    "model": "gpt-6-astra",
+    "distance": 1.094
    },
    {
     "model": "qwen3.8-27b",
     "distance": 1.097
    },
    {
-    "model": "gemini-4-argon",
+    "model": "hy4.1-flash",
     "distance": 1.099
    }
   ],
@@ -1438,20 +1548,64 @@
     "distance": 1.124
    },
    {
+    "model": "hy4.1-flash",
+    "distance": 1.132
+   },
+   {
     "model": "gemini-4-argon",
-    "distance": 1.134
+    "distance": 1.135
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.138
+    "distance": 1.136
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.141
+    "distance": 1.138
+   }
+  ],
+  "mistral-5-flash": [
+   {
+    "model": "gpt-6-astra",
+    "distance": 1.018
    },
    {
-    "model": "gpt-6-luna",
-    "distance": 1.151
+    "model": "kimi-k3.2-flash",
+    "distance": 1.036
+   },
+   {
+    "model": "deepseek-v4-pro",
+    "distance": 1.041
+   },
+   {
+    "model": "gpt-5.5",
+    "distance": 1.044
+   },
+   {
+    "model": "gpt-5.6-luna",
+    "distance": 1.044
+   }
+  ],
+  "mistral-5-nano": [
+   {
+    "model": "seed-2.0-lite",
+    "distance": 1.031
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.055
+   },
+   {
+    "model": "seed-2.1-turbo",
+    "distance": 1.056
+   },
+   {
+    "model": "muse-ember-1.1",
+    "distance": 1.061
+   },
+   {
+    "model": "muse-ember",
+    "distance": 1.062
    }
   ],
   "muse-ember": [
@@ -1465,15 +1619,15 @@
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.085
-   },
-   {
-    "model": "gemini-4-neon",
-    "distance": 1.117
+    "distance": 1.087
    },
    {
     "model": "gpt-6.2-astra",
-    "distance": 1.119
+    "distance": 1.118
+   },
+   {
+    "model": "claude-opus-4.7",
+    "distance": 1.121
    }
   ],
   "muse-ember-1.1": [
@@ -1483,51 +1637,55 @@
    },
    {
     "model": "muse-ember",
-    "distance": 1.116
+    "distance": 1.114
    },
    {
     "model": "muse-wonder",
-    "distance": 1.156
+    "distance": 1.155
    },
    {
-    "model": "gemini-4-neon",
-    "distance": 1.18
+    "model": "mistral-5-nano",
+    "distance": 1.155
    },
    {
-    "model": "glm-5.2",
-    "distance": 1.183
+    "model": "claude-opus-4.7",
+    "distance": 1.181
    }
   ],
   "muse-spark-1.2": [
    {
     "model": "muse-spark-1.3",
-    "distance": 1.034
+    "distance": 1.033
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.056
-   },
-   {
-    "model": "gemini-4-carbon",
     "distance": 1.059
    },
    {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.063
+    "model": "gemini-4-carbon",
+    "distance": 1.06
    },
    {
-    "model": "gemini-4-argon",
-    "distance": 1.063
+    "model": "gemini-helium",
+    "distance": 1.062
+   },
+   {
+    "model": "gemini-4-hydrogen",
+    "distance": 1.065
    }
   ],
   "muse-spark-1.3": [
    {
     "model": "muse-spark-1.2",
-    "distance": 1.063
+    "distance": 1.064
    },
    {
     "model": "gpt-6-astra",
     "distance": 1.084
+   },
+   {
+    "model": "claude-opus-5.6",
+    "distance": 1.095
    },
    {
     "model": "gpt-6.2-sol",
@@ -1535,11 +1693,7 @@
    },
    {
     "model": "claude-fable-5.2",
-    "distance": 1.11
-   },
-   {
-    "model": "deepseek-v4.1-flash",
-    "distance": 1.116
+    "distance": 1.111
    }
   ],
   "muse-wonder": [
@@ -1549,41 +1703,41 @@
    },
    {
     "model": "muse-ember",
-    "distance": 1.082
+    "distance": 1.079
    },
    {
     "model": "gpt-6.2-astra",
-    "distance": 1.09
+    "distance": 1.087
    },
    {
     "model": "gpt-6.3-astra",
-    "distance": 1.1
+    "distance": 1.097
    },
    {
     "model": "qwen4-max",
-    "distance": 1.101
+    "distance": 1.102
    }
   ],
   "qwen3.8-27b": [
    {
     "model": "grok-4.5",
-    "distance": 1.063
+    "distance": 1.064
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.07
+    "distance": 1.069
+   },
+   {
+    "model": "claude-sonnet-5",
+    "distance": 1.078
    },
    {
     "model": "qwen3.8-flash",
     "distance": 1.08
    },
    {
-    "model": "claude-sonnet-5",
-    "distance": 1.08
-   },
-   {
     "model": "grok-4.6",
-    "distance": 1.09
+    "distance": 1.089
    }
   ],
   "qwen3.8-flash": [
@@ -1593,113 +1747,121 @@
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 0.995
+    "distance": 0.994
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 0.999
-   },
-   {
-    "model": "qwen3.8-omni-flash",
-    "distance": 1.007
+    "distance": 1.002
    },
    {
     "model": "mimo-v2.5-pro",
-    "distance": 1.007
+    "distance": 1.006
+   },
+   {
+    "model": "qwen3.8-omni-flash",
+    "distance": 1.006
    }
   ],
   "qwen3.8-max-0902": [
    {
     "model": "gemini-4-neon",
-    "distance": 1.082
+    "distance": 1.084
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.106
+    "distance": 1.107
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.122
    },
    {
     "model": "gemini-4-carbon",
     "distance": 1.132
    },
    {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.134
-   },
-   {
     "model": "claude-sonnet-4.6",
-    "distance": 1.141
+    "distance": 1.136
    }
   ],
   "qwen3.8-omni-flash": [
    {
     "model": "gemini-4-carbon",
-    "distance": 1.038
+    "distance": 1.041
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.057
+    "distance": 1.054
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.083
+    "distance": 1.084
    },
    {
     "model": "qwen3.8-flash",
-    "distance": 1.105
+    "distance": 1.104
    },
    {
     "model": "grok-4.7",
-    "distance": 1.107
+    "distance": 1.105
    }
   ],
   "qwen4-35b-a3b": [
    {
     "model": "claude-sonnet-5",
-    "distance": 1.046
+    "distance": 1.047
    },
    {
     "model": "claude-fable-5",
-    "distance": 1.063
+    "distance": 1.064
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.066
+    "distance": 1.067
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.144
+    "distance": 1.146
    },
    {
     "model": "glm-5.3-flashx",
-    "distance": 1.172
+    "distance": 1.177
    }
   ],
   "qwen4-max": [
    {
+    "model": "mistral-5-nano",
+    "distance": 1.092
+   },
+   {
     "model": "muse-ember-1.1",
-    "distance": 1.096
+    "distance": 1.099
    },
    {
     "model": "qwen3.8-max-0902",
-    "distance": 1.106
-   },
-   {
-    "model": "muse-wonder",
-    "distance": 1.117
+    "distance": 1.109
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.117
+    "distance": 1.115
    },
    {
-    "model": "glm-5.2",
-    "distance": 1.122
+    "model": "gemini-helium",
+    "distance": 1.115
    }
   ],
   "seed-2.0-lite": [
    {
+    "model": "mistral-5-nano",
+    "distance": 1.128
+   },
+   {
     "model": "seed-2.1-turbo",
-    "distance": 1.131
+    "distance": 1.13
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.135
    },
    {
     "model": "gemini-4-neon",
@@ -1707,65 +1869,57 @@
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.157
-   },
-   {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.172
-   },
-   {
-    "model": "muse-ember-1.1",
-    "distance": 1.175
+    "distance": 1.154
    }
   ],
   "seed-2.0-mini": [
    {
     "model": "mimo-v2.5-pro",
-    "distance": 1.11
+    "distance": 1.112
    },
    {
     "model": "seed-2.1-turbo",
-    "distance": 1.133
+    "distance": 1.138
    },
    {
     "model": "gemini-4-neon",
-    "distance": 1.146
+    "distance": 1.151
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.154
+    "distance": 1.157
    },
    {
     "model": "gemini-2.5-pro",
-    "distance": 1.155
+    "distance": 1.157
    }
   ],
   "seed-2.1-turbo": [
    {
     "model": "gemini-4-neon",
-    "distance": 1.037
+    "distance": 1.045
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.042
+    "distance": 1.045
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.052
-   },
-   {
-    "model": "seed-2.0-mini",
     "distance": 1.056
    },
    {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.063
+    "model": "seed-2.0-mini",
+    "distance": 1.057
+   },
+   {
+    "model": "gemini-helium",
+    "distance": 1.062
    }
   ],
   "step-5": [
    {
     "model": "gpt-6.2-astra",
-    "distance": 1.005
+    "distance": 1.003
    },
    {
     "model": "claude-opus-5",
@@ -1773,15 +1927,15 @@
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.017
+    "distance": 1.02
    },
    {
     "model": "claude-opus-4.8",
-    "distance": 1.021
+    "distance": 1.02
    },
    {
     "model": "claude-opus-4.7",
-    "distance": 1.022
+    "distance": 1.021
    }
   ],
   "step-5-preview": [
@@ -1791,29 +1945,29 @@
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.018
+    "distance": 1.016
    },
    {
     "model": "claude-opus-5",
+    "distance": 1.02
+   },
+   {
+    "model": "hy4.1-flash",
     "distance": 1.022
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.022
-   },
-   {
-    "model": "deepseek-v4-flash",
-    "distance": 1.025
+    "distance": 1.023
    }
   ],
   "swe-2.1": [
    {
     "model": "kimi-k3.1-pro",
-    "distance": 1.064
+    "distance": 1.063
    },
    {
     "model": "gpt-5.4",
-    "distance": 1.069
+    "distance": 1.067
    },
    {
     "model": "kimi-k3",
@@ -1821,11 +1975,11 @@
    },
    {
     "model": "hy4",
-    "distance": 1.083
+    "distance": 1.081
    },
    {
-    "model": "claude-fable-5.1",
-    "distance": 1.086
+    "model": "claude-opus-5",
+    "distance": 1.084
    }
   ]
  }

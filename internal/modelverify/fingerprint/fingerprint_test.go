@@ -131,7 +131,7 @@ func TestCalibrationMatchesReference(t *testing.T) {
 	base := *det
 	base.Rerank = nil
 	first := Calibrate(golden.Scores, &base)
-	if len(first) != len(golden.First) || len(first) != 83 {
+	if len(first) != len(golden.First) || len(first) != len(det.ModelIDs) {
 		t.Fatal("first-pass calibration fixture is missing")
 	}
 	for i := range first {
