@@ -56,6 +56,7 @@ type moderationAPIResponse struct {
 		Categories     map[string]bool    `json:"categories"`
 		CategoryScores map[string]float64 `json:"category_scores"`
 	} `json:"results"`
+	Usage *moderationAPIUsage `json:"usage"`
 }
 
 // ModerationResult 是一次 OpenAI 审查上游返回的原始评定（阈值尚未套用）：
@@ -64,6 +65,7 @@ type ModerationResult struct {
 	Categories     map[string]bool
 	CategoryScores map[string]float64
 	Flagged        bool
+	Usage          *TokenUsage
 }
 
 // ModerationInput contains only content OpenAI can review, plus reasons for omissions.
@@ -479,7 +481,7 @@ func NewChannelModerationCaller(resolve ChannelResolver) OpenAIModerationCaller 
 				return resp.StatusCode, errors.New("moderations response has no results")
 			}
 			first := parsed.Results[0]
-			result = &ModerationResult{Categories: first.Categories, CategoryScores: first.CategoryScores, Flagged: first.Flagged}
+			result = &ModerationResult{Categories: first.Categories, CategoryScores: first.CategoryScores, Flagged: first.Flagged, Usage: parsed.Usage.tokenUsage()}
 			return resp.StatusCode, nil
 		}
 		estTokens := estInputTokens(len(payload))

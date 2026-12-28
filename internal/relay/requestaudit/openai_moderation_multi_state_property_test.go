@@ -118,7 +118,10 @@ func moderationStateRun(t *testing.T, order []int, event string) {
 		err    error
 	}
 	done := make(chan outcome, 1)
-	go func() { r, c, e := a.moderateInput(ctx, cfg, &input, false); done <- outcome{r, c, e} }()
+	go func() {
+		r, accounting, e := a.moderateInput(ctx, cfg, &input, false)
+		done <- outcome{r, accounting.called(), e}
+	}()
 	guard := time.NewTimer(2 * time.Second)
 	defer guard.Stop()
 	wait := func(ch <-chan struct{}) {

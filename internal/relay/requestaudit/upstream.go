@@ -45,10 +45,13 @@ type DecisionUsage struct {
 		CachedTokens     int64 `json:"cached_tokens"`
 		CacheWriteTokens int64 `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
+	// Reported 标记上游响应里确实带了 usage 对象（含显式 0），
+	// 与「响应缺 usage」区分；不参与 JSON 编解码。
+	Reported bool `json:"-"`
 }
 
 type decisionsResponse struct {
-	Usage   *DecisionUsage `json:"usage"`
+	Usage   *moderationAPIUsage `json:"usage"`
 	Answers []struct {
 		Name        string   `json:"name"`
 		ID          string   `json:"id"`
@@ -148,11 +151,13 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 			if err := json.Unmarshal(data, &parsed); err != nil {
 				return resp.StatusCode, fmt.Errorf("decisions response parse: %w", err)
 			}
-			if parsed.Usage != nil && sc.Usage != nil {
-				*sc.Usage = *parsed.Usage
-				if sc.Usage.CacheWriteTokens == 0 {
-					sc.Usage.CacheWriteTokens = sc.Usage.Details.CacheWriteTokens
+			if u := parsed.Usage.tokenUsage(); u != nil && sc.Usage != nil {
+				*sc.Usage = DecisionUsage{
+					InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+					CacheWriteTokens: u.CacheWriteTokens, Reported: true,
 				}
+				sc.Usage.Details.CachedTokens = u.CacheReadTokens
+				sc.Usage.Details.CacheWriteTokens = u.CacheWriteTokens
 			}
 			out = make(map[string]float64, len(parsed.Answers))
 			var seen map[string]bool

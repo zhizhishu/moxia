@@ -122,6 +122,14 @@ type MethodOutcome struct {
 	Model     string   `json:"model,omitempty"`      // 本方法配置名（可为别名）
 	ChannelID int      `json:"channel_id,omitempty"` // 本方法实际走的渠道（记账按它存，Fusion 中-6）
 	Reason    string   `json:"reason,omitempty"`
+	// 计量口径：历史行为空串；DispatchCount 是真实
+	// 派发上游次数，CacheHit 只在真正命中审查结果缓存时为 true，UsageSamples 保留
+	// 每批实报用量供按批计价。
+	CacheHit          bool         `json:"-"`
+	DispatchCount     int64        `json:"-"`
+	MissingUsageCalls int64        `json:"-"`
+	UsageState        string       `json:"-"`
+	UsageSamples      []TokenUsage `json:"-"`
 }
 
 type Outcome struct {
@@ -241,7 +249,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 	// ── 阶段 1：本地字面规则（零上游、零调用数）──
 	if local := cfg.localRules(); local != nil && len(local.rules) > 0 {
 		started := a.now()
-		method := MethodOutcome{Method: MethodLocal, Audited: true, Model: ""}
+		method := MethodOutcome{Method: MethodLocal, Audited: true, Model: "", UsageState: UsageStateNone}
 		if sampleUnavailable {
 			method.Audited = false
 			method.Uncovered = []string{input.Uncovered}
@@ -285,7 +293,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 	// 旧配置补未审（用户 11-29 升级裁定 + Fusion 18:01 合成口径）：有自然语言规则要审、
 	// 但决策渠道/模型没选齐时，此方法不落「静默跳过」——记一条 unaudited/config_incomplete
 	// 的 decisions 行（零调用、零 tokens），其他已配置方法在上面照常执行。
-	method := MethodOutcome{Method: MethodDecisions, Model: model, ChannelID: channelID}
+	method := MethodOutcome{Method: MethodDecisions, Model: model, ChannelID: channelID, UsageState: UsageStateNone}
 	if len(nlRules) > 0 && !a.resolveMethod(&method) {
 		out.Blocked = requiredReviewMissing(input.PolicyScope, cfg.Decision.Mode, nlRules, &method, false)
 		out.Methods = append(out.Methods, method)
@@ -310,6 +318,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			method.Reason = "no auditable user text (uncovered)"
 		} else if verdicts, ok := a.cache.get(fp, a.now()); ok && !audit.incomplete {
 			out.CacheHit = true
+			method.CacheHit = true
 			applyVerdicts(&out, &method, nlRules, verdicts, input.PolicyScope != "")
 		} else if a.caller == nil {
 			method.Reason = "no caller"
@@ -320,12 +329,13 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			verdicts, called, err := a.caller(ctx, sc, buildQuestions(nlRules))
 			// caller 自报是否真正发出（Fusion 16:20 中-6）：超时/非 200 但已派发也计调用 1。
 			method.Called = called
+			reported := decisionUsageReported(usage)
 			if err != nil {
 				method.Audited = false
 				method.Reason = err.Error()
 			} else {
 				method.Called = true
-				if usage.InputTokens == 0 && usage.OutputTokens == 0 {
+				if !reported {
 					usage.InputTokens = estInputTokens(len(decision))
 					method.Estimated = true
 				}
@@ -341,8 +351,23 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 				}
 			}
 			if method.Called {
+				method.DispatchCount = 1
 				method.InputTokens, method.OutputTokens = usage.InputTokens, usage.OutputTokens
 				method.CacheReadTokens, method.CacheWriteTokens = usage.Details.CachedTokens, usage.CacheWriteTokens
+				switch {
+				case reported:
+					method.UsageState = UsageStateReported
+					method.UsageSamples = []TokenUsage{{
+						InputTokens: method.InputTokens, OutputTokens: method.OutputTokens,
+						CacheReadTokens: method.CacheReadTokens, CacheWriteTokens: method.CacheWriteTokens,
+					}}
+				case method.Estimated:
+					method.UsageState = UsageStateEstimated
+					method.MissingUsageCalls = 1
+				default:
+					method.UsageState = UsageStateMissing
+					method.MissingUsageCalls = 1
+				}
 			}
 		}
 		method.applyMode(cfg.Decision.Mode, len(out.Findings) > before)

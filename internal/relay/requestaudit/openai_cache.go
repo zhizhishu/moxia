@@ -56,7 +56,7 @@ func evalDigest(oc *OpenAIConfig, escalate bool) [32]byte {
 
 func (a *Auditor) auditModeration(ctx context.Context, cfg *Config, input RequestInput, out *Outcome) (MethodOutcome, bool) {
 	local := *cfg.OpenAI
-	method := MethodOutcome{Method: MethodOpenAI, Model: local.Model, ChannelID: local.ChannelID}
+	method := MethodOutcome{Method: MethodOpenAI, Model: local.Model, ChannelID: local.ChannelID, UsageState: UsageStateNone}
 	if !a.resolveMethod(&method) {
 		return method, false
 	}
@@ -79,6 +79,7 @@ func (a *Auditor) auditModeration(ctx context.Context, cfg *Config, input Reques
 		key = scopedDigest(key, input.PolicyScope)
 		if a.openai.passed.has(key, a.now()) {
 			method.Audited = true
+			method.CacheHit = true
 			return method, false
 		}
 	}
@@ -87,10 +88,18 @@ func (a *Auditor) auditModeration(ctx context.Context, cfg *Config, input Reques
 	} else if moderationInput.empty() {
 		method.Reason = "no auditable input (uncovered)"
 	} else {
-		result, called, err := a.moderateInput(ctx, oc, &moderationInput, escalate)
+		result, accounting, err := a.moderateInput(ctx, oc, &moderationInput, escalate)
 		// 多图分批审时被追加的未审原因（某几张图没审到）也要进这一行记录。
 		method.Uncovered = moderationInput.Uncovered
-		method.Called = called
+		method.Called = accounting.called()
+		method.DispatchCount = accounting.dispatchCount
+		method.MissingUsageCalls = accounting.missingUsage
+		method.UsageState = accounting.state()
+		method.UsageSamples = accounting.samples
+		method.InputTokens = accounting.inputTokens
+		method.OutputTokens = accounting.outputTokens
+		method.CacheReadTokens = accounting.cacheReadTokens
+		method.CacheWriteTokens = accounting.cacheWriteTokens
 		switch {
 		case err != nil:
 			method.Reason = err.Error()

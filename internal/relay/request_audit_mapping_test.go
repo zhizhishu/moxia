@@ -152,6 +152,8 @@ func TestAuditAliasRecordAndTier(t *testing.T) {
 	check("platform_unpriced", 0)
 	m.Called = false
 	check("platform_zero", 0)
+	// OpenAI 审查现在也按实报 usage 计价；这条 mock 行没有可查价格，
+	// 必须落 platform_unpriced，不能再说成免费。
 	m.Method, m.Called = requestaudit.MethodOpenAI, true
-	check("platform_zero", 0)
+	check("platform_unpriced", 0)
 }

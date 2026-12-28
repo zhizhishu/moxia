@@ -29,9 +29,12 @@ const uncoveredImagesOverLimit = "images exceed 4 limit (first 4 audited)"
 // moderateInput 是 OpenAI 阶段的入口。0/1 张图原样走单次调用（不多加超时/协程/拷贝，
 // 单图与纯文本行为的唯一路径）；2 张以上按「一张一请求」拆批并发，共享一个 3 秒预算。
 // called 口径与单次调用一致：真发出过请求（含 429/超时/上游错误）就算。
-func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *ModerationInput, escalate bool) (*ModerationResult, bool, error) {
+func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *ModerationInput, escalate bool) (*ModerationResult, moderationAccounting, error) {
 	if len(input.Images) <= 1 {
-		return a.callModeration(ctx, oc, *input)
+		result, called, err := a.callModeration(ctx, oc, *input)
+		var accounting moderationAccounting
+		accounting.record(called, result)
+		return result, accounting, err
 	}
 	// 文本只跟第一张图走一遍：重复文本等于重复判定，其余批次只带各自那张图。
 	count := min(len(input.Images), maxModerationImagesPerRequest)
@@ -73,10 +76,13 @@ func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *Mo
 	wg.Wait() // 所有协程必须先结束：返回后不得再有 goroutine 碰到 result/input
 
 	merged := &ModerationResult{Categories: map[string]bool{}, CategoryScores: map[string]float64{}}
-	settled, anyCalled := 0, false
+	var accounting moderationAccounting
+	for i := range batches {
+		accounting.record(called[i], results[i])
+	}
+	settled := 0
 	var firstErr error
 	for i := range batches {
-		anyCalled = anyCalled || called[i]
 		if !moderationBatchSucceeded(results[i], errs[i]) {
 			if firstErr == nil {
 				firstErr = moderationBatchError(errs[i])
@@ -110,7 +116,7 @@ func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *Mo
 	}
 	if settled == 0 {
 		// 一批都没审成：整段按错误上报（调用方记「此方法未审」），不假装通过。
-		return nil, anyCalled, fmt.Errorf("all %d image batches failed: %v", count, firstErr)
+		return nil, accounting, fmt.Errorf("all %d image batches failed: %v", count, firstErr)
 	}
 	// 仅略过命中后主动取消的批次，独立失败仍需记录。
 	for i := range batches {
@@ -126,7 +132,7 @@ func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *Mo
 			input.Uncovered = append(input.Uncovered, reason)
 		}
 	}
-	return merged, anyCalled, nil
+	return merged, accounting, nil
 }
 
 // moderationBatchSucceeded 一批算「审成了」的条件：没有错误、有结果、且结果里有类别

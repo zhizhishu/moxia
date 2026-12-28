@@ -134,7 +134,7 @@ func RequestAuditRecordCreate(ctx context.Context, rec model.RequestAuditRecord)
 // RequestAuditCostDay 按天的审查调用聚合（next-1130 第 3 笔 + legacy 合成，Fusion 18:01 口径）。
 // OpenAI 统计有派发的审查轮次（一轮可含多个图审请求）；decisions 计调用，local 计运行。config_incomplete
 // 只数 verdict=unaudited 且 reason 精确匹配的行（零调用零 tokens）；calls = openai+decisions。
-// 费用按决策调用时的基础价累加，缺价调用另计；OpenAI 审查免费。
+// 向后兼容：cost 只含决策；平台云端两种来源的分账见 report.Cloud。
 type RequestAuditCostDay struct {
 	Date             string  `json:"date"`
 	OpenAICalls      int64   `json:"openai_calls"`
@@ -195,6 +195,7 @@ type AuditRuleHit struct {
 }
 
 type RequestAuditCostReport struct {
+	Cloud         []AuditCloudUsage     `json:"cloud"`
 	Rows          []RequestAuditCostDay `json:"rows"`
 	BlocksByStage AuditBlocksByStage    `json:"blocks_by_stage"`
 	RuleHits      []AuditRuleHit        `json:"rule_hits"`
@@ -209,33 +210,30 @@ func RequestAuditCosts(ctx context.Context, days int) (RequestAuditCostReport, e
 	if days > 90 {
 		days = 90
 	}
-	type row struct {
-		CreatedAt    time.Time
-		PolicyEvent  string
-		Method       string
-		Called       bool
-		Verdict      string
-		Reason       string
-		RulesHit     string
-		InputTokens  int64
-		OutputTokens int64
-		Cost         float64
-		CostState    string
-	}
-	var rows []row
 	today := time.Now().UTC().Truncate(24 * time.Hour)
-	err := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{}).
-		Select("created_at, policy_event, method, called, verdict, reason, rules_hit, input_tokens, output_tokens, cost, cost_state").
+	rows, err := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{}).
+		Select("created_at, COALESCE(policy_event,''), COALESCE(method,''), COALESCE(audit_model,''),"+
+			" COALESCE(called,false), COALESCE(cache_hit,false), COALESCE(verdict,''), COALESCE(reason,''),"+
+			" COALESCE(rules_hit,''), COALESCE(input_tokens,0), COALESCE(output_tokens,0), COALESCE(cost,0),"+
+			" COALESCE(cost_state,''), COALESCE(usage_state,''), dispatch_count, COALESCE(missing_usage_calls,0)").
 		Where("created_at >= ? AND created_at < ?", today.AddDate(0, 0, 1-max(days, 7)), today.AddDate(0, 0, 1)).
-		Scan(&rows).Error
+		Rows()
 	if err != nil {
 		return report, err
 	}
+	defer rows.Close()
+	cloud := auditExpenseIndex{}
 	byDay := map[string]*RequestAuditCostDay{}
 	order := make([]string, 0, 32)
 	hits := map[string]*AuditRuleHit{}
 	firstDay, week := today.AddDate(0, 0, 1-days), today.AddDate(0, 0, -6)
-	for _, r := range rows {
+	for rows.Next() {
+		var r auditExpenseRow
+		if err := rows.Scan(&r.CreatedAt, &r.PolicyEvent, &r.Method, &r.AuditModel,
+			&r.Called, &r.CacheHit, &r.Verdict, &r.Reason, &r.RulesHit, &r.InputTokens, &r.OutputTokens,
+			&r.Cost, &r.CostState, &r.UsageState, &r.DispatchCount, &r.MissingUsageCalls); err != nil {
+			return report, err
+		}
 		if !r.CreatedAt.Before(week) && r.RulesHit != "" {
 			for _, id := range strings.Split(r.RulesHit, ",") {
 				if id == "" {
@@ -268,7 +266,8 @@ func RequestAuditCosts(ctx context.Context, days int) (RequestAuditCostReport, e
 		// config_incomplete 优先于方法分桶（Fusion 18:01）：这类行零调用零 tokens，单列。
 		if r.Verdict == "unaudited" && r.Reason == requestaudit.ReasonConfigIncomplete {
 			day.ConfigIncomplete++
-		} else {
+		} else if r.PolicyEvent == "" {
+			cloud.add(date, r)
 			switch r.Method {
 			case requestaudit.MethodOpenAI:
 				if r.Called {
@@ -301,6 +300,10 @@ func RequestAuditCosts(ctx context.Context, days int) (RequestAuditCostReport, e
 			day.Warned++
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return report, err
+	}
+	report.Cloud = cloud.sorted()
 	// 日期倒序（新→旧），与前端按天表一致。
 	sort.Sort(sort.Reverse(sort.StringSlice(order)))
 	out := make([]RequestAuditCostDay, 0, len(order))

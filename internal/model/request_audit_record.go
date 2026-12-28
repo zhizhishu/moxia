@@ -33,8 +33,17 @@ type RequestAuditRecord struct {
 	Verdict      string  `gorm:"index" json:"verdict"` // pass / block / unaudited（fail-open）
 	RulesHit     string  `json:"rules_hit,omitempty"`  // 命中规则 id 逗号串
 	MaxScore     float64 `json:"max_score,omitempty"`
-	CostState    string  `json:"cost_state"` // platform / platform_unpriced / platform_zero
-	Reason       string  `json:"reason,omitempty"`
+	CostState    string  `json:"cost_state"` // platform / platform_estimated / platform_unpriced / platform_zero / platform_unknown
+	// 计量口径：历史行没有这些列，按 nil/空/零读。
+	// DispatchCount 是真实派发上游次数（Do 即尝试；缓存/未派发为 0）；
+	// CacheHit 只在真正命中审查结果缓存时为 true；
+	// UsageState 取 reported/estimated/missing/partial/none（历史空串）；
+	// MissingUsageCalls 是已派发但上游未报 usage 的调用数。
+	DispatchCount     *int64 `json:"dispatch_count,omitempty"`
+	CacheHit          bool   `json:"cache_hit,omitempty"`
+	UsageState        string `json:"usage_state,omitempty"`
+	MissingUsageCalls int64  `json:"missing_usage_calls,omitempty"`
+	Reason            string `json:"reason,omitempty"`
 
 	// SampleText 只在拦截时保存取样原文原样（拦截记录块要查）；pass/unaudited 不存，
 	// 免得全量复制用户请求体。原文原样、不打码（用户 11-28 拍板）。
