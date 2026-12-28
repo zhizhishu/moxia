@@ -53,7 +53,7 @@ func userUsageAt(userID int, rangeKey string, now time.Time, ctx context.Context
 	if _, err := UserGet(userID); err != nil {
 		return model.UserUsageResponse{}, err
 	}
-	out, err := relayUsageAt("user_id", userID, rangeKey, now, ctx)
+	out, err := usageHistoryForRole("user_id", userID, rangeKey, now, ctx, true)
 	out.UserID = userID
 	return out, err
 }
@@ -61,6 +61,10 @@ func userUsageAt(userID int, rangeKey string, now time.Time, ctx context.Context
 // relayUsageAt 按日志的某一列（user_id / api_key_id）汇总一段时间的用量。
 // 用户「用量」页和 Key「用量」页共用这一套口径。
 func relayUsageAt(column string, id int, rangeKey string, now time.Time, ctx context.Context) (model.UserUsageResponse, error) {
+	return usageHistoryForRole(column, id, rangeKey, now, ctx, false)
+}
+
+func usageHistoryForRole(column string, id int, rangeKey string, now time.Time, ctx context.Context, admin bool) (model.UserUsageResponse, error) {
 	match := func(l model.RelayLog) bool { return l.UserID == id }
 	switch column {
 	case "user_id":
@@ -77,7 +81,11 @@ func relayUsageAt(column string, id int, rangeKey string, now time.Time, ctx con
 		rangeKey = UserUsageRange7d
 	}
 
-	logs, rolled, err := relayUsageSnapshot(ctx, column, id, start, match)
+	rollupName := publicRollupModelSQL
+	if admin {
+		rollupName = "model_name"
+	}
+	logs, rolled, err := relayUsageSnapshot(ctx, column, id, start, match, rollupName)
 	if err != nil {
 		return model.UserUsageResponse{}, err
 	}
@@ -125,7 +133,13 @@ func relayUsageAt(column string, id int, rangeKey string, now time.Time, ctx con
 		if strings.TrimSpace(l.Error) != "" {
 			failed = 1
 		}
-		add(l.Time, modelRankRequestedModelName(l), 1, failed, int64(l.InputTokens), int64(l.OutputTokens), modelRankLogCost(l))
+		name := strings.TrimSpace(userRequestModel(&l))
+		if admin {
+			name = modelRankRequestedModelName(l)
+		} else if name == "" {
+			name = "unknown"
+		}
+		add(l.Time, name, 1, failed, int64(l.InputTokens), int64(l.OutputTokens), modelRankLogCost(l))
 	}
 	for _, r := range rolled {
 		add(r.BucketHour, r.ModelName, r.Requests, r.Failed, r.InputToken, r.OutputToken, r.TotalCost)
@@ -151,7 +165,7 @@ func relayUsageAt(column string, id int, rangeKey string, now time.Time, ctx con
 	return out, nil
 }
 
-func relayUsageSnapshot(ctx context.Context, column string, id int, start int64, match func(model.RelayLog) bool) ([]model.RelayLog, []model.StatsUsageRollup, error) {
+func relayUsageSnapshot(ctx context.Context, column string, id int, start int64, match func(model.RelayLog) bool, rollupName string) ([]model.RelayLog, []model.StatsUsageRollup, error) {
 	base := db.GetReadDB().WithContext(ctx)
 	opts := &sql.TxOptions{}
 	if base.Dialector.Name() != "sqlite" {
@@ -191,14 +205,14 @@ func relayUsageSnapshot(ctx context.Context, column string, id int, start int64,
 			if !statsRollupReady(tx) {
 				return nil
 			}
-			q = tx.Model(&model.StatsUsageRollup{}).Select("bucket_hour, "+publicRollupModelSQL+" AS model_name, "+
+			q = tx.Model(&model.StatsUsageRollup{}).Select("bucket_hour, "+rollupName+" AS model_name, "+
 				"COALESCE(SUM(requests),0) AS requests, COALESCE(SUM(failed),0) AS failed, "+
 				"COALESCE(SUM(input_token),0) AS input_token, COALESCE(SUM(output_token),0) AS output_token, "+
 				"COALESCE(SUM(total_cost),0) AS total_cost").Where(column+" = ?", id)
 			if start > 0 {
 				q = q.Where("bucket_hour >= ?", start)
 			}
-			return q.Group("bucket_hour, " + publicRollupModelSQL).Scan(&rolled).Error
+			return q.Group("bucket_hour, " + rollupName).Scan(&rolled).Error
 		}, opts)
 		if err != nil {
 			return nil, nil, err
@@ -225,7 +239,8 @@ func relayUsagePending(start int64, match func(model.RelayLog) bool) (uint64, []
 		}
 		// Never retain request/response bodies for the duration of the DB read.
 		pending = append(pending, model.RelayLog{
-			ID: l.ID, Time: l.Time, RequestModelName: modelRankRequestedModelName(l),
+			ID: l.ID, Time: l.Time, RequestModelName: l.RequestModelName, ActualModelName: l.ActualModelName,
+			BillingModel: l.BillingModel, ErrorCode: l.ErrorCode,
 			InputTokens: l.InputTokens, OutputTokens: l.OutputTokens, Cost: modelRankLogCost(l), Error: l.Error,
 		})
 	}

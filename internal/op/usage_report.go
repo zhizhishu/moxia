@@ -40,10 +40,9 @@ func ParseUsageReportRange(preset, start, end string) (StatsRange, error) {
 	return parseStatsRangeAt(now.AddDate(0, 0, 1-days).Format("2006-01-02"), now.Format("2006-01-02"), now)
 }
 
-// Old rollups lost the denial code. Hide unverified names on failed, unserved
-// buckets, not metered requests from before channel IDs were recorded.
-const publicRollupModelSQL = "CASE WHEN channel_id = 0 AND failed > 0 AND input_token = 0 AND output_token = 0" +
-	" AND total_cost = 0 AND charged_cost = 0 THEN 'unknown' ELSE model_name END"
+// Old buckets and mixed buckets lack a provable public identity. Keep every
+// amount/count; only the user's grouping and filter use the unknown bucket.
+const publicRollupModelSQL = "CASE WHEN public_requests = requests AND requests > 0 THEN model_name ELSE 'unknown' END"
 
 // UsageReportGet 读已落库日志 + 日志被删前折叠的 stats_usage_rollups；cost 是记录的收费（含 0）。
 func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f UsageReportFilter) (model.UsageReport, error) {

@@ -164,7 +164,7 @@ func apiKeyUsageAt(id int, rangeKey string, actor model.User, now time.Time, ctx
 	if !ok || (!actor.IsAdmin() && key.UserID != actor.ID) {
 		return model.UserUsageResponse{}, fmt.Errorf("API key not found")
 	}
-	out, err := relayUsageAt("api_key_id", id, rangeKey, now, ctx)
+	out, err := usageHistoryForRole("api_key_id", id, rangeKey, now, ctx, actor.IsAdmin())
 	if err != nil {
 		return model.UserUsageResponse{}, err
 	}

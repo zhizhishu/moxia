@@ -55,6 +55,7 @@ type statsRollupSource struct {
 	ChannelID       int     `gorm:"column:channel_id"`
 	PlanID          int     `gorm:"column:plan_id"`
 	ModelName       string  `gorm:"column:model_name"`
+	PublicRequests  int64   `gorm:"column:public_requests"`
 	UserName        string  `gorm:"column:user_name"`
 	APIKeyName      string  `gorm:"column:api_key_name"`
 	ChannelName     string  `gorm:"column:channel_name"`
@@ -70,15 +71,19 @@ type statsRollupSource struct {
 	WaitTime        int64   `gorm:"column:wait_time"`
 }
 
-// No fallback to a mapped or billing identity for a pre-dispatch denial.
-const publicUsageModelSQL = "CASE WHEN error_code = '" + model.RelayLogErrorCodeRequestAuditBlocked +
+// The ordinary report, including model filters and CSV, must never fall back
+// to routing/billing identities. Preserve the original admin grouping on disk.
+const publicUsageModelSQL = "COALESCE(NULLIF(TRIM(" + userRequestModelSQL + "),''), 'unknown')"
+
+const rollupModelSQL = "CASE WHEN error_code = '" + model.RelayLogErrorCodeRequestAuditBlocked +
 	"' THEN COALESCE(NULLIF(TRIM(" + userRequestModelSQL + "),''), 'unknown') ELSE " + statsModelKeySQL + " END"
 
 // statsRollupSourceSQL 逐行取、不 GROUP BY：分组在 Go 里做，避开三种数据库对
 // GROUP BY 别名/表达式支持程度的差异；不读正文列。
 var statsRollupSourceSQL = "SELECT id, time, COALESCE(user_id,0) AS user_id, COALESCE(api_key_id,0) AS api_key_id" +
 	", COALESCE(channel_id,0) AS channel_id, COALESCE(access_plan_id,0) AS plan_id" +
-	", " + publicUsageModelSQL + " AS model_name" +
+	", " + rollupModelSQL + " AS model_name" +
+	", CASE WHEN NULLIF(TRIM(" + userRequestModelSQL + "),'') IS NULL THEN 0 ELSE 1 END AS public_requests" +
 	", COALESCE(user_name,'') AS user_name, COALESCE(request_api_key_name,'') AS api_key_name" +
 	", COALESCE(channel_name,'') AS channel_name" +
 	", COALESCE(NULLIF(access_plan_name,''), access_plan_slug, '') AS plan_name" +
@@ -136,6 +141,7 @@ func (acc statsRollupAcc) add(s statsRollupSource) {
 		row.PlanName = v
 	}
 	row.Requests++
+	row.PublicRequests += s.PublicRequests
 	row.Failed += s.Failed
 	row.InputToken += s.InputToken
 	row.OutputToken += s.OutputToken
@@ -185,7 +191,7 @@ func statsRollupText(s string) string {
 
 var (
 	statsRollupKeyColumns  = []string{"bucket_hour", "user_id", "api_key_id", "channel_id", "plan_id", "model_name"}
-	statsRollupSumColumns  = []string{"requests", "failed", "input_token", "output_token", "cache_hit_token", "cache_write_token", "cache_input_token", "total_cost", "charged_cost", "wait_time"}
+	statsRollupSumColumns  = []string{"requests", "public_requests", "failed", "input_token", "output_token", "cache_hit_token", "cache_write_token", "cache_input_token", "total_cost", "charged_cost", "wait_time"}
 	statsRollupNameColumns = []string{"user_name", "api_key_name", "channel_name", "plan_name"}
 )
 

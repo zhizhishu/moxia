@@ -29,6 +29,10 @@ type StatsUsageRollup struct {
 	ChannelName string `json:"channel_name" gorm:"type:varchar(191);not null"`
 	PlanName    string `json:"plan_name" gorm:"type:varchar(191);not null"`
 
+	// PublicRequests counts contributions with a known client-facing name.
+	// A mixed/legacy bucket cannot prove that its saved fallback name is public.
+	PublicRequests int64 `json:"-" gorm:"not null;default:0"`
+
 	Requests        int64 `json:"requests" gorm:"not null"`
 	Failed          int64 `json:"failed" gorm:"not null"`
 	InputToken      int64 `json:"input_token" gorm:"not null"`
