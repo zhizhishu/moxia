@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -16,6 +18,8 @@ import (
 
 const maxMemories = 24
 
+var memoryCredential = regexp.MustCompile(`(?i)(?:密码|口令|密钥|令牌|秘钥|私钥|(?:api|access|secret)[ _-]?key|authorization|password|token|cookie)["' ]*(?:是|为|[:=：])|(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[a-z0-9_.-]{6,}`)
+
 var (
 	ErrPreference      = errors.New("偏好无效，请选择资料范围并填写不含凭据或网址的短句（最多 240 字）")
 	ErrPreferenceLimit = errors.New("此范围的偏好已满，请先删除旧偏好")
@@ -26,7 +30,7 @@ func memoryScope(scope string) (string, error) {
 	switch scope {
 	case evidenceScopeAuditRecord:
 		return evidenceScopeAudit, nil
-	case evidenceScopeOverview, evidenceScopeAudit, evidenceScopeChannels, evidenceScopePrompts, evidenceScopeDetection, evidenceScopeLogs:
+	case "personal", evidenceScopeOverview, evidenceScopeAudit, evidenceScopeChannels, evidenceScopePrompts, evidenceScopeDetection, evidenceScopeLogs:
 		return scope, nil
 	default:
 		return "", ErrPreference
@@ -34,7 +38,7 @@ func memoryScope(scope string) (string, error) {
 }
 
 func validPreference(text string) bool {
-	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= 240 && !strings.ContainsFunc(text, unicode.IsControl) && !privatePattern.MatchString(text) && evidenceSanitizeSample(text) == text
+	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= 240 && !strings.ContainsFunc(text, unicode.IsControl) && !privatePattern.MatchString(text) && !memoryCredential.MatchString(text) && evidenceSanitizeSample(text) == text
 }
 
 func ListMemories(ctx context.Context, adminID int, scope string) ([]model.AssistantMemory, error) {
@@ -78,14 +82,21 @@ func SaveMemory(ctx context.Context, adminID int, scope string, id uint, text st
 			if n >= maxMemories {
 				return ErrPreferenceLimit
 			}
-			return tx.Create(&value).Error
+			if err := tx.Create(&value).Error; err != nil {
+				return err
+			}
+		} else {
+			var saved model.AssistantMemory
+			if err := byOwner.Where("id = ?", id).Take(&saved).Error; err != nil {
+				return err
+			}
+			value = saved
+			if err := tx.Model(&value).Where("admin_id = ? AND scope = ?", adminID, scope).Update("text", text).Error; err != nil {
+				return err
+			}
 		}
-		var saved model.AssistantMemory
-		if err := byOwner.Where("id = ?", id).Take(&saved).Error; err != nil {
-			return err
-		}
-		value = saved
-		return tx.Model(&value).Where("admin_id = ? AND scope = ?", adminID, scope).Update("text", text).Error
+		// Pin the timestamp actually persisted (precision differs by dialect).
+		return tx.Where("id = ? AND admin_id = ?", value.ID, adminID).Take(&value).Error
 	})
 	return value, err
 }
@@ -109,13 +120,39 @@ func ForgetMemory(ctx context.Context, adminID int, id uint) error {
 // Resolve explicitly selected IDs again for each send. Missing/deleted items,
 // duplicates and cross-scope selections fail closed before any model request.
 func SelectedMemory(ctx context.Context, adminID int, scope string, ids []uint) ([]string, error) {
+	return CheckedMemory(ctx, adminID, scope, ids, nil)
+}
+
+// A saved preference never travels to a model just because it exists. The UI
+// reuses only confirmed IDs and their revisions for the selected chat target.
+// Older clients can still attach their own explicit, scoped selection.
+var ErrMemoryChanged = errors.New("记忆已改变，请重新核对后发送")
+
+func CheckedMemory(ctx context.Context, adminID int, scope string, ids []uint, versions map[string]time.Time) ([]string, error) {
+	if scope == evidenceScopeNone {
+		scope = "personal"
+	}
 	scope, err := memoryScope(scope)
 	if err != nil || len(ids) > 3 || adminID <= 0 {
 		return nil, ErrPreference
 	}
+	if versions != nil && len(versions) != len(ids) {
+		return nil, ErrMemoryChanged
+	}
 	var rows []model.AssistantMemory
-	if err := db.GetDB().WithContext(ctx).Where("admin_id = ? AND scope = ? AND id IN ?", adminID, scope, ids).Find(&rows).Error; err != nil {
+	if err := db.GetDB().WithContext(ctx).Where("admin_id = ? AND scope IN ? AND id IN ?", adminID, []string{scope, "personal"}, ids).Find(&rows).Error; err != nil {
 		return nil, err
+	}
+	if versions != nil {
+		if len(rows) != len(ids) {
+			return nil, ErrMemoryChanged
+		}
+		for _, row := range rows {
+			v, ok := versions[strconv.FormatUint(uint64(row.ID), 10)]
+			if !ok || v.IsZero() || !row.UpdatedAt.Equal(v) {
+				return nil, ErrMemoryChanged
+			}
+		}
 	}
 	if len(rows) != len(ids) {
 		return nil, ErrPreference

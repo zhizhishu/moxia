@@ -55,7 +55,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 
 - [access-plan](web/src/components/modules/access-plan/index.tsx) (38 files): `access-plan`, `channel`, `model`, `routing/index`, `setting`,
   `user`
-- [admin-pet](web/src/components/modules/admin-pet/index.tsx) (9 files): no direct endpoint imports
+- [admin-pet](web/src/components/modules/admin-pet/index.tsx) (11 files): no direct endpoint imports
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
 - [channel](web/src/components/modules/channel/index.tsx) (55 files): `access-plan`, `channel`, `channel/hooks/list`,
   `channel/hooks/testing`, `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `request-audit`, `stats`
@@ -174,7 +174,7 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `POST /prompt/update`; `POST /route-profile/create`; `POST /route-profile/update`; `POST /route-prompt/update`
   `POST /route-rule/create`; `POST /route-rule/update`; `POST /route-target/create`; `POST /route-target/update`
   `POST /update`
-- [admin_assistant](internal/server/handlers/admin_assistant.go#L63) `/api/v1/assistant` [Auth, AdminOnly]
+- [admin_assistant](internal/server/handlers/admin_assistant.go#L60) `/api/v1/assistant` [Auth, AdminOnly]
   `DELETE /memories/:id`; `GET /memories`; `GET /rules`; `GET /targets`; `GET /theme/:name`; `POST /chat`
   `POST /context`; `POST /mapping/apply`; `POST /memories`; `POST /rule/apply`; `POST /theme`
 - [apikey](internal/server/handlers/apikey.go#L19) `/api/v1/apikey` [Auth, RequireJSON]

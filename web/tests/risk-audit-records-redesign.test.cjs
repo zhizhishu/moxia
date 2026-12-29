@@ -64,7 +64,7 @@ function nodes(tree) {
     return typeof tree === 'object' ? [tree, ...nodes(tree.props.children), ...nodes(tree.props.actions), ...nodes(tree.props.footer)] : [tree];
 }
 
-test('普通放行仅保留可反馈漏拦的复核入口，不造原文占位；两类筛选各自回传', () => {
+test('普通放行不造额外面板和原文占位；两类筛选各自回传', () => {
     const record = { id: 7, api_key_id: 29, audit_model: 'example-model', duration_ms: 182, called: true, verdict: 'pass', cost: 0.0004 };
     const state = {
         t: (key) => key, locale: 'zh-Hans', recordsQuery: {}, records: [record], retention: {}, expandedRecords: new Set(),
@@ -72,7 +72,7 @@ test('普通放行仅保留可反馈漏拦的复核入口，不造原文占位�
     };
     const [card] = nodes(renderRiskRecords(state)).filter((n) => n.type === 'li');
     const contents = nodes(card);
-    assert.deepEqual(contents.filter((n) => n.type === 'button').map((n) => n.props.children), ['复核']);
+    assert.deepEqual(contents.filter((n) => n.type === 'button').map((n) => n.props.children), []);
     assert.equal(contents.some((n) => n.type === 'RecordDetailSheet' || n.type === 'AuditReview'), false);
     for (const value of ['example-model', '182ms', '$0.0004', 'Key #29']) assert.ok(contents.includes(value));
     assert.doesNotMatch(contents.filter((n) => typeof n === 'string').join(''), /\u2014|records\.noSample|records\.colRules/);
@@ -86,7 +86,7 @@ test('普通放行仅保留可反馈漏拦的复核入口，不造原文占位�
     toggle.props.onCheckedChange(false);
     assert.deepEqual(calls, ['reply_local', 'abnormal', '']);
 });
-test('桌面和手机只挂载选中的一条复核，保留原文、日志与解禁入口，编辑只交给现有弹窗', () => {
+test('桌面和手机只标记记录编号，不挂载复核工作台，保留原文、日志与解禁入口', () => {
     for (const mobile of [false, true]) {
         const { renderRiskRecords: render } = recordsView(mobile);
         const calls = [];
@@ -103,28 +103,16 @@ test('桌面和手机只挂载选中的一条复核，保留原文、日志与�
             toggleRecord: (id) => calls.push(id),
         };
         const tree = () => nodes(render(state));
-        const select = (id) => tree().find((n) => n.props?.['aria-label'] === `复核 #${id}`).props.onClick();
-        const panels = () => tree().filter((n) => n.type === 'AuditReview');
-        assert.equal(panels().length, 0);
-        select(8);
-        assert.deepEqual(panels().map((n) => [n.props.recordId, n.props.verdict]), [[8, 'block']]);
-        assert.equal(tree().some((n) => n.type === 'BottomSheet'), false);
-        select(9);
-        assert.deepEqual(panels().map((n) => n.props.recordId), [9]);
-        panels()[0].props.onClose();
-        assert.equal(panels().length, 0);
-        select(8);
-        const matched = tree().find((n) => n.type === 'ReviewRules');
-        assert.equal(matched.props.rules[0], rule);
+        const entries = tree().filter(n => n.props?.['data-audit-record-id']);
+        assert.ok(entries.some(n => n.props['data-audit-record-id'] === 8));
+        assert.ok(entries.some(n => n.props['data-audit-record-id'] === 9));
+        assert.ok(!tree().some(n => ['ReviewRules','ThresholdTrial','AuditReview'].includes(n.type)));
         assert.deepEqual(calls, []);
-        matched.props.onEdit(rule);
-        assert.deepEqual(calls, [{ mode: 'edit', rule }]);
-        assert.equal(panels().length, 0);
         const button = (label) => tree().find((n) => n.type === 'button' && n.props.children === label);
         button('records.openLog').props.onClick();
         button('查看原文').props.onClick();
         button('records.release').props.onClick();
-        assert.deepEqual(calls.slice(1), [72, 8, 'p1']);
+        assert.deepEqual(calls, [72, 8, 'p1']);
     }
 });
 

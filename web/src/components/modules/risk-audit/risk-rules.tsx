@@ -122,6 +122,7 @@ export function renderRiskRules(state: RiskAuditState) {
                             ) : draft.rules.map((rule) => (
                                 <tr
                                     key={rule.id}
+                                    data-rule-id={rule.id}
                                     tabIndex={0}
                                     aria-label={t('rules.editRule', { name: rule.name || rule.id })}
                                     onClick={() => edit(rule)}
@@ -171,7 +172,7 @@ export function renderRiskRules(state: RiskAuditState) {
                             <PresetEmptyAction state={state} />
                         </li>
                     ) : draft.rules.map((rule) => (
-                        <li key={rule.id} className={cn(INTENT_ROW, 'flex min-w-0 max-w-full flex-col gap-2 px-4 py-4')}>
+                        <li key={rule.id} data-rule-id={rule.id} className={cn(INTENT_ROW, 'flex min-w-0 max-w-full flex-col gap-2 px-4 py-4')}>
                             <div className="flex min-w-0 max-w-full items-start gap-2">
                                 <button
                                     type="button"

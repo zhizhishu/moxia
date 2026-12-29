@@ -16,7 +16,8 @@ test('assistant: inference is explicit and uses only selected channel, model, si
     const signal = new AbortController().signal;
     const ctx = { scope: 'audit_record', record_id: 11 };
     await petAPI.targets(signal);
-    await petAPI.evidence(ctx, signal);
+    await petAPI.evidence({ ...ctx, selection: {} }, signal);
+    assert.deepEqual(calls.at(-1)[1], ctx);
     assert.deepEqual(calls.map(c => c[0]), ['/api/v1/assistant/targets', '/api/v1/assistant/context']);
     const messages = [{ role: 'user', content: '请核实' }];
     await petAPI.chat({ channel_id: 8, model: 'example', channel_name: 'not-sent', url: 'not-sent' }, ctx, messages, signal);

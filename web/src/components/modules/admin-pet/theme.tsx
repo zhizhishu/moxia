@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTheme } from 'next-themes';
 import { useReducedMotion } from 'motion/react';
-import { FileUp, RotateCcw, Smile } from 'lucide-react';
+import { FileUp, Smile } from 'lucide-react';
 import { apiClient, API_BASE_URL, apiCredentialsMode, authHeaders } from '@/api/client';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { PET_BASE, petPreference } from './assistant';
@@ -31,45 +31,47 @@ export function usePetTheme(userID: number, enabled: boolean, activity: string) 
     });
     const [revision, setRevision] = useState(0);
     const [unavailable, setUnavailable] = useState(false);
-    const [url, setUrl] = useState('');
     const { resolvedTheme } = useTheme();
     const reduce = useReducedMotion();
     const file = skin === 'auto' ? activity : skin;
-    const source = (resolvedTheme === 'dark' ? 'dark-' : 'light-') + file;
+    const prefix = resolvedTheme === 'dark' ? 'dark-' : 'light-';
     const quiet = skin === 'still' || (skin === 'auto' && reduce === true);
+    const [urls, setURLs] = useState<Record<string, string>>({});
     const pool = useRef(new Map<string, string>());
     useEffect(() => {
         const cache = pool.current;
+        setURLs({});
         return () => {
-            cache.forEach(item => URL.revokeObjectURL(item));
-            cache.clear();
+            cache.forEach(url => URL.revokeObjectURL(url)); cache.clear();
         };
     }, [revision]);
     useEffect(() => {
-        if (!enabled || quiet || unavailable || !media.includes(file)) { setUrl(''); return; }
+        if (!enabled || quiet || unavailable || !media.includes(file)) return;
+        const request = new AbortController();
         const cache = pool.current;
-        const known = cache.get(source);
-        if (known) { setUrl(known); return; }
-        const controller = new AbortController();
-        apiClient.getBlob(PET_BASE + '/theme/' + source, { signal: controller.signal }).then(blob => {
-            if (controller.signal.aborted) return;
-            if (!blob.type.startsWith('image/')) throw new Error('missing');
-            const next = URL.createObjectURL(blob);
-            cache.set(source, next);
-            setUrl(next);
-            if (cache.size > 10) {
-                const first = Array.from(cache.keys())[0];
-                URL.revokeObjectURL(cache.get(first)!);
-                cache.delete(first);
-            }
-        }).catch(() => { if (!controller.signal.aborted) setUnavailable(true); });
-        return () => controller.abort();
-    }, [source, file, enabled, quiet, unavailable, revision]);
+        for (const asset of new Set(['idle.svg', file])) {
+            const source = prefix + asset;
+            if (cache.has(source)) continue;
+            apiClient.getBlob(PET_BASE + '/theme/' + source, { signal: request.signal }).then(blob => {
+                if (request.signal.aborted) return;
+                if (!blob.type.startsWith('image/')) throw new Error('missing');
+                cache.set(source, URL.createObjectURL(blob));
+                if (cache.size > 10) {
+                    const oldest = Array.from(cache.keys()).find(k => k !== prefix + 'idle.svg' && k !== prefix + file);
+                    if (oldest) { URL.revokeObjectURL(cache.get(oldest)!); cache.delete(oldest); }
+                }
+                setURLs(Object.fromEntries(cache));
+            }).catch(() => { if (!request.signal.aborted && asset === 'idle.svg') setUnavailable(true); });
+        }
+        return () => request.abort();
+    }, [prefix, file, enabled, quiet, unavailable, revision]);
+    const idleURL = quiet || unavailable ? '' : urls[prefix + 'idle.svg'] ?? '';
+    const url = quiet || unavailable ? '' : urls[prefix + file] ?? idleURL;
     const choose = (value: string) => { setSkin(value); setUnavailable(false); petPreference(userID, 'skin', value); };
-    return { url: quiet || unavailable ? '' : url, skin, choose, unavailable, reload() { setUnavailable(false); setRevision(n => n + 1); } };
+    return { url, idleURL, file: url === idleURL ? 'idle.svg' : file, skin, choose, unavailable, reload() { setUnavailable(false); setRevision(n => n + 1); } };
 }
 
-export function ThemeSettings({ theme, reset }: { theme: ReturnType<typeof usePetTheme>; reset: (position?: { x: number; y: number }) => void }) {
+export function ThemeSettings({ theme }: { theme: ReturnType<typeof usePetTheme> }) {
     const input = useRef<HTMLInputElement>(null);
     const active = useRef<AbortController | null>(null);
     const [message, setMessage] = useState('');
@@ -99,17 +101,10 @@ export function ThemeSettings({ theme, reset }: { theme: ReturnType<typeof usePe
     return <section className="space-y-3 text-sm">
         <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 font-medium"><Smile className="size-4" />外观</span>
-            <button type="button" className="flex min-h-11 items-center gap-1 text-primary" onClick={() => reset()}>
-                <RotateCcw className="size-4" />回到右下角
-            </button>
-        </div>
-        <div className="grid grid-cols-4 gap-1 rounded-xl bg-muted p-1" role="group" aria-label="移动桌宠">
-            {['左上', '右上', '左下', '右下'].map((label, i) => <button type="button" key={label}
-                className="min-h-11 rounded-lg text-xs hover:bg-card" onClick={() => reset({ x: i % 2, y: i > 1 ? 1 : 0 })}>{label}</button>)}
         </div>
         <SearchableSelect ariaLabel="桌宠贴纸" value={theme.skin} onValueChange={theme.choose} options={modes}
             className="min-h-11 w-full" searchPlaceholder="搜索贴纸或文件名" emptyText="没有匹配的贴纸" />
-        <p className="text-xs leading-5 text-muted-foreground">{theme.unavailable ? '未读取到本站贴纸，暂用墨匣图标。' : '跟随状态会切换待机、拖动、思考与完成等贴纸。'}随系统切换浅色或深色。</p>
+        <p className="text-xs leading-5 text-muted-foreground">{theme.unavailable ? '未读取到本站贴纸，暂用内置图标。' : '跟随状态会切换待机、思考和准备操作的贴纸。'}随系统切换浅色或深色。</p>
         <input hidden ref={input} type="file" accept=".zip,application/zip" aria-label="选择本站贴纸包" onChange={e => {
             const file = e.target.files?.[0]; e.target.value = ''; if (file) void install(file);
         }} />

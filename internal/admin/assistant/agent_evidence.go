@@ -14,13 +14,19 @@ import (
 	"gorm.io/gorm"
 )
 
+// Allow ordinary URLs in general conversation, but not credentials embedded
+// in messages. Tool arguments and earlier text use the stricter SafeAgentText.
+func SafeConversationText(s string) bool {
+	return !privatePattern.MatchString(s) && !memoryCredential.MatchString(s) && !evidenceSampleAuthField.MatchString(s) && !evidenceSampleSecretField.MatchString(s) && !strings.Contains(s, "-----BEGIN") && xredact.Secrets(s) == s
+}
+
 // SafeAgentText rejects suspicious field values instead of silently changing the
 // proposed target. This is not used to filter the administrator's original logs.
 func SafeAgentText(s string, max int) bool {
 	if strings.TrimSpace(s) == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > max || strings.ContainsRune(s, 0) {
 		return false
 	}
-	return !privatePattern.MatchString(s) && !evidenceSamplePrivateKey.MatchString(s) && !strings.Contains(s, "-----BEGIN") && !evidenceSampleURL.MatchString(s) && !evidenceSampleGitHubToken.MatchString(s) && !evidenceSampleSlackToken.MatchString(s) && !evidenceSampleAuthField.MatchString(s) && !evidenceSampleSecretField.MatchString(s) && xredact.Secrets(s) == s
+	return SafeConversationText(s) && !evidenceSamplePrivateKey.MatchString(s) && !evidenceSampleURL.MatchString(s) && !evidenceSampleGitHubToken.MatchString(s) && !evidenceSampleSlackToken.MatchString(s)
 }
 
 // Short reason codes are categorized locally. Never forward upstream errors,

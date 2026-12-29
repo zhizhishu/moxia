@@ -51,7 +51,7 @@ function runtime(t, apiClient) {
         try { slots.forEach(s => s.cleanup?.()); } finally { restore.forEach(fn => fn()); }
     });
     const mocks = {
-        react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, '@/api/client': { apiClient },
+        react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, '@/api/client': { apiClient, getSharedQueryClient: () => null },
         '@/components/ui/button': { Button: 'button' }, '@/components/ui/input': { Input: 'input' },
         '@/components/ui/searchable-select': { SearchableSelect: 'choice' },
     };
@@ -96,6 +96,7 @@ test('selection is passive, revokes sample and preferences and cancels stale inf
     const request = calls.at(-1);
     assert.deepEqual(request.body.memory_ids, [7]);
     assert.equal(request.body.include_sample, true);
+    assert.equal(render().context.include_sample, false);
     select(42);
     assert.equal(request.signal.aborted, true);
     finish({ reply: '旧回复' });
@@ -141,7 +142,8 @@ test('switching preferences, data or models does not replay earlier turns or sel
     await render().send();
     assert.equal(render().messages.length, 2);
     render().pickMemories([]);
-    assert.equal(render().messages.length, 0);
+    assert.equal(render().messages.length, 2);
+    assert.ok(render().messages.every(m => m.detached));
     render().setInput('新问题');
     await render().send();
     assert.deepEqual(requests[1].messages, [{ role: 'user', content: '新问题' }]);
@@ -155,79 +157,55 @@ test('switching preferences, data or models does not replay earlier turns or sel
     assert.deepEqual(render().messages, []);
 });
 
-function find(node, match) {
-    if (Array.isArray(node)) {
-        for (const child of node) { const value = find(child, match); if (value) return value; }
-    } else if (node?.props) {
-        if (match(node)) return node.props;
-        return find(node.props.children, match);
-    }
-}
-
-test('rule editing requires explicit selection, excerpt and fresh confirmation after a 409', async t => {
-    const posts = [];
-    let reads = 0, saved = 0;
+test('plain conversation survives route changes, pins persist only per target, temporary chat ignores tools and pins', async t => {
+    const sent = [];
+    const target = { channel_id: 4, model: 'example' };
     const ui = runtime(t, {
-        async get(path) {
-            assert.equal(path, '/api/v1/assistant/rules');
-            reads++;
-            return { revision: 'v' + reads, rules: [{ id: 'r', name: '测试', scope: 'audit', enabled: true,
-                action: 'warn', threshold: 0.5, instructions: '原文' + reads, previous_instructions: '上次说明' }] };
-        },
-        async post(path, body) {
-            posts.push({ path, body });
-            if (posts.length === 1) throw Object.assign(new Error('conflict'), { code: 409 });
-            return { revision: 'v3', change_id: 'change', rule_id: 'r' };
-        },
+        async get() { return [target]; },
+        async post(path, body) { sent.push({ path, body }); return { reply: '下一句' }; },
     });
-    ui.window.addEventListener('moxia:audit-saved', () => { saved++; });
-    const { RuleChange } = ui.load('rule-change.tsx');
-    const reply = '分析。建议说明。结论。';
-    const render = () => ui.render(() => RuleChange({ reply }));
-    const field = kind => find(render(), node => node.props.type === kind);
-    const draft = () => find(render(), node => node.type === 'textarea' && !node.props.readOnly);
-    const click = label => find(render(), node => node.type === 'button' && node.props.children === label).onClick();
-    render();
+    const { usePetChat } = ui.load('use-pet-chat.ts');
+    let page = 'home';
+    const render = () => ui.render(() => usePetChat(26, page, true));
+    const key = JSON.stringify([4, 'example']);
+    render().pickModel(key);
     await tick();
-    assert.equal(draft(), undefined);
-    find(render(), node => node.type === 'choice').onValueChange('r');
-    assert.equal(draft().value, '原文1');
-    click('用上次说明替换草稿');
-    assert.equal(draft().value, '上次说明');
-    const source = find(render(), node => node.props.readOnly).ref;
-    source.current = { value: reply, selectionStart: 0, selectionEnd: reply.length };
-    click('用选中文字替换草稿');
-    assert.equal(draft().value, '上次说明');
-    source.current.selectionStart = 3;
-    source.current.selectionEnd = 7;
-    click('用选中文字替换草稿');
-    assert.equal(draft().value, '建议说明');
-    assert.equal(posts.length, 0);
-    async function confirm() {
-        field('checkbox').onChange({ target: { checked: true } });
-        const ref = field('password').ref;
-        ref.current = { value: 'example-only' };
-        const pending = click('保存规则说明');
-        assert.equal(ref.current.value, '');
-        await pending;
-    }
-    await confirm();
-    assert.equal(saved, 0);
-    assert.equal(reads, 1);
-    assert.equal(draft().value, '建议说明');
-    assert.equal(field('password'), undefined);
-    click('重新加载规则');
-    render();
-    await tick();
-    assert.equal(draft().value, '建议说明');
-    assert.ok(find(render(), node => node.props.children === '原文2'));
-    assert.equal(field('checkbox').checked, false);
-    await click('保存规则说明');
-    assert.equal(posts.length, 1);
-    await confirm();
-    assert.deepEqual(posts[1], { path: '/api/v1/assistant/rule/apply', body: {
-        revision: 'v2', rule_id: 'r', instructions: '建议说明', password: 'example-only', confirm: true,
-    } });
-    assert.equal(saved, 1);
-    assert.equal(ui.storage.size, 0);
+    render().setInput('普通聊天');
+    await render().send();
+    page = 'risk-audit'; render();
+    assert.equal(render().messages.length, 2);
+    const mem = { id: 3, scope: 'personal', text: '私人偏好', updated_at: '2026-12-29T16:00:00Z' };
+    assert.ok(render().pin([mem]));
+    assert.equal(JSON.stringify([...ui.storage.values()]).includes(mem.text), false);
+    render().newChat();render().setInput('新话题');await render().send();
+    assert.deepEqual(sent.at(-1).body.memory_ids,[3]);
+    assert.deepEqual(sent.at(-1).body.memory_versions,{3:mem.updated_at});
+    assert.equal(sent.at(-1).body.messages.length,1);
+    render().newChat(true);render();render().setInput('临时对话');await render().send();
+    assert.equal(sent.at(-1).body.scope,'none');
+    for(const key of ['on_demand','selection','memory_ids','memory_versions','earlier'])assert.ok(!(key in sent.at(-1).body));
+    render().newChat();render();render().setInput('渠道 #41 的 translate 是什么');await render().send();
+    assert.deepEqual(sent.at(-1).body.selection,{channel_id:41});
+    assert.equal(sent.at(-1).body.channel_id,4);
+    assert.equal(sent.at(-1).body.messages.length,1);
+    assert.equal(sent.some(x=>x.path.endsWith('/context')),false);
+});
+
+test('draft application requires isolated password and a fresh revision; chat never sees either approval', async t => {
+    const posts = [];
+    const ui=runtime(t, {async post(path,body){posts.push({path,body});
+        if(posts.length===1)throw Object.assign(new Error('conflict'),{code:409});
+        return {revision:'next',change_id:18,rule_id:'found'};
+    },getSharedQueryClient(){return null}});
+    let events=0;ui.window.addEventListener('moxia:audit-saved',()=>events++);
+    // Use the same dependency injection as the handler-facing API.
+    const draft={kind:'rule',rule_id:'found',revision:'first',after:'new',before:'old',scope:'local'};
+    const {commitDraft}=ui.load('rule-change.tsx');
+    await assert.rejects(commitDraft(draft,''));assert.equal(posts.length,0);
+    await assert.rejects(commitDraft(draft,'test-only'),{code:409});assert.equal(events,0);
+    const result=await commitDraft({...draft,revision:'fresh'},'test-only');
+    assert.deepEqual(result.undo,{...draft,revision:'next',after:'old',before:'new'});
+    assert.equal(events,1);assert.equal(posts.length,2);
+    assert.deepEqual(posts[1],{path:'/api/v1/assistant/rule/apply',body:{revision:'fresh',rule_id:'found',instructions:'new',password:'test-only',confirm:true}});
+    assert.ok(!JSON.stringify(result).includes('test-only'));assert.equal(ui.storage.size,0);
 });

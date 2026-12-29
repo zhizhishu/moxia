@@ -2,13 +2,21 @@ import { apiClient } from '@/api/client';
 
 export type PetTarget = { channel_id: number; channel_name: string; model: string; protocol: string };
 export type PetEvidence = { title: string; lines: string[]; sample?: string };
-export type PetTurn = { role: 'user' | 'assistant'; content: string };
-export type PetReply = { reply: string; input_tokens: number; output_tokens: number };
+export type PetTurn = { role: 'user' | 'assistant'; content: string; reads?: string[]; private?: boolean; detached?: boolean; personal?: boolean; topicOnly?: boolean };
+export type PetDraft = { before: string; after: string } & (
+    | { kind: 'rule'; revision: string; rule_id: string; scope: string }
+    | { kind: 'mapping'; channel_id: number; expected_revision: number; client: string; alias_only?: boolean }
+);
+export type PetReply = { reply: string; input_tokens: number; output_tokens: number; reads?: string[]; draft?: PetDraft };
 export type PetScope = 'none' | 'overview' | 'audit' | 'audit_record' | 'channels' | 'prompts' | 'detection' | 'logs';
-export type PetContext = { scope: PetScope; record_id?: number; include_sample?: boolean };
+export type PetContext = {
+    scope: PetScope; record_id?: number; include_sample?: boolean;
+    selection?: { log_id?: string; prompt_id?: number; channel_id?: number; rule_id?: string };
+};
 export const PET_BASE = '/api/v1/assistant';
-export type MemoryScope = Exclude<PetScope, 'audit_record' | 'none'>;
-export type PetMemory = { id: number; scope: MemoryScope; text: string };
+export type MemoryScope = 'personal' | Exclude<PetScope, 'audit_record' | 'none'>;
+export type PetMemory = { id: number; scope: MemoryScope; text: string; updated_at: string };
+export type Pin = Pick<PetMemory, 'id' | 'scope' | 'updated_at'>;
 
 export function memoryScope(scope: PetScope): MemoryScope | undefined {
     if (scope === 'none') return undefined;
@@ -19,6 +27,7 @@ export function memoryIssue(value: string) {
     const text = value.trim();
     if (!text) return '请输入一条偏好。';
     if (Array.from(text).length > 240) return '偏好最多 240 字。';
+    if (/\s{2}|[\r\n]|:\/\//.test(text)) return '请使用不含网址、换行或连续空格的短句。';
     const secret = /\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|AIza|xox[baprs]-|Bearer\s+|Basic\s+)[\w.+=/-]+|-----BEGIN [\w ]*PRIVATE KEY|eyJ[\w-]+\.[\w-]+\.|:\/\/[^\s/]+:[^\s/]+@/i;
     const assignment = /(?:(?:api|private|access)[ _-]?key|authorization|password|passwd|secret|token|cookie|密钥|私钥|秘钥|口令|密码|令牌)["']?\s*(?:[=:：]|是|为|\s)\s*\S+/i;
     const opaque = text.match(/[A-Za-z\d_+/=-]{32,}/g)?.some(word => /[a-z]/i.test(word) && /\d/.test(word));
@@ -74,15 +83,17 @@ export function conversation(history: readonly PetTurn[], input: string): PetTur
         const a = Array.from(answer.content).length, u = Array.from(user.content).length;
         if (a > 4000 || u > 4000 || size + a + u > 12000) break;
         size += a + u;
-        messages.unshift(user, answer);
+        messages.unshift({ role: 'user', content: user.content }, { role: 'assistant', content: answer.content });
     }
     return messages;
 }
 
 export const petAPI = {
     targets: (signal: AbortSignal) => apiClient.get<PetTarget[]>(PET_BASE + '/targets', undefined, { signal }),
-    evidence: (scope: PetContext, signal: AbortSignal) =>
-        apiClient.post<PetEvidence>(PET_BASE + '/context', scope, undefined, { signal }),
+    evidence: ({ scope, record_id, include_sample }: PetContext, signal: AbortSignal) =>
+        apiClient.post<PetEvidence>(PET_BASE + '/context', { scope,
+            ...(record_id ? { record_id } : {}), ...(include_sample ? { include_sample } : {}),
+        }, undefined, { signal }),
     memories: (scope: MemoryScope, signal: AbortSignal) =>
         apiClient.get<{ items: PetMemory[] }>(PET_BASE + '/memories', { scope }, { signal }),
     saveMemory: (scope: MemoryScope, value: string, id?: number) => {
@@ -93,11 +104,13 @@ export const petAPI = {
         });
     },
     forgetMemory: (id: number) => apiClient.delete<{ deleted: true }>(PET_BASE + '/memories/' + id),
-    chat: (target: PetTarget, scope: PetContext, messages: PetTurn[], signal: AbortSignal, memoryIDs: readonly number[] = []) => {
+    chat: (target: PetTarget, scope: PetContext, messages: PetTurn[], signal: AbortSignal, memoryIDs: readonly number[] = [],
+        extra?: { earlier?: string[]; on_demand?: boolean; memory_versions?: Record<string, string> }) => {
         const ids = [...new Set(memoryIDs)].filter(id => Number.isSafeInteger(id) && id > 0).slice(0, 3);
         return apiClient.post<PetReply>(PET_BASE + '/chat', {
             ...scope, channel_id: target.channel_id, model: target.model, messages,
-            ...(memoryScope(scope.scope) && ids.length ? { memory_ids: ids } : {}),
+            ...extra,
+            ...((memoryScope(scope.scope) || extra?.memory_versions) && ids.length ? { memory_ids: ids } : {}),
         }, undefined, { signal });
     },
 };

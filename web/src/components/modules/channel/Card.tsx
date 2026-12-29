@@ -111,7 +111,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
     return (
         <MorphingDialog>
             <MorphingDialogTrigger className="h-full w-full">
-                <article className={cn(
+                <article data-channel-id={channel.id} className={cn(
                     INTENT_ROW,
                     'rounded-lg border border-border bg-card text-card-foreground transition-colors hover:bg-muted/30',
                     isGridLayout
