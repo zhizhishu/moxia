@@ -42,28 +42,37 @@ function validateReview(review: Review, id: number) {
 type ReviewProps = {
     recordId: number;
     verdict: string;
+    sample?: string;
     locale: string;
     onClose: () => void;
     children?: ReactNode;
 };
 
 // Only the open record owns the selection and its private feedback. No shared query cache.
-export function AuditReview({ recordId, verdict, locale, onClose, children }: ReviewProps) {
+export function AuditReview({ recordId, verdict, sample, locale, onClose, children }: ReviewProps) {
     const text = copy[normalizePresetLocale(locale)];
     useEffect(() => {
         publishSelection(recordId);
+        if (typeof document !== 'undefined') {
+            document.querySelector(`[data-audit-review="${recordId}"]`)?.scrollIntoView({ block: 'nearest' });
+        }
         return () => publishSelection(null);
     }, [recordId]);
 
     return (
-        <section aria-label={text.title} className="min-w-0 space-y-2 border-y border-hairline py-2 text-xs [overflow-wrap:anywhere]">
+        <section aria-label={text.title} data-audit-review={recordId} className="min-w-0 space-y-4 py-4 text-sm [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-center gap-2">
-                <strong>{text.title} #{recordId}</strong>
-                <span>{text.original} · {verdict}</span>
-                <button type="button" className="ml-auto min-h-8 text-primary max-md:min-h-11" onClick={onClose}>{text.close}</button>
+                <strong className="text-base">{text.title} #{recordId}</strong>
+                <button type="button" className="ml-auto min-h-11 px-2 text-muted-foreground" onClick={onClose}>{text.close}</button>
             </div>
-            <Feedback key={recordId} recordId={recordId} locale={locale} />
-            {children}
+            <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.8fr)] lg:gap-8">
+                <div className="min-w-0 space-y-4">
+                    {sample && <blockquote className="whitespace-pre-wrap text-base font-medium leading-relaxed">{sample}</blockquote>}
+                    <div className="flex flex-wrap items-baseline gap-4"><span className="text-muted-foreground">{text.original}</span><strong>{verdict}</strong></div>
+                    {children}
+                </div>
+                <Feedback key={recordId} recordId={recordId} locale={locale} />
+            </div>
         </section>
     );
 }
@@ -117,12 +126,12 @@ function Feedback({ recordId, locale }: Pick<ReviewProps, 'recordId' | 'locale'>
     };
 
     return (
-        <fieldset disabled={saving} className="min-w-0 space-y-2">
-            <legend className="mb-2 text-muted-foreground">{text.scope}</legend>
-            <div className="flex flex-wrap gap-2">
+        <fieldset disabled={saving} className="min-w-0 space-y-4">
+            <legend className="mb-2 text-xs text-muted-foreground">{text.scope}</legend>
+            <div className="divide-y divide-border/60">
                 {labels.map((value) => (
                     <button key={value} type="button" aria-pressed={label === value}
-                        className={cn(btn, 'min-h-8 text-xs aria-pressed:bg-primary aria-pressed:text-primary-foreground max-md:min-h-11')}
+                        className="flex min-h-11 w-full items-center justify-between gap-4 py-2 text-left text-sm aria-pressed:font-semibold after:size-4 after:shrink-0 after:rounded-full after:border after:border-muted-foreground aria-pressed:after:border-[5px] aria-pressed:after:border-primary"
                         onClick={() => { setLabel(value); setStatus('ready'); }}>
                         {text[value]}
                     </button>
@@ -133,8 +142,8 @@ function Feedback({ recordId, locale }: Pick<ReviewProps, 'recordId' | 'locale'>
                 <textarea rows={2} value={note} className="mt-2 block min-h-11 w-full resize-y rounded-lg border border-input bg-transparent p-2 text-sm"
                     onChange={(event) => { setNote(Array.from(event.target.value).slice(0, 240).join('')); setStatus('ready'); }} />
             </label>
-            <div className="flex flex-wrap items-center gap-2">
-                <button type="button" className={cn(btn, 'max-md:min-h-11')} disabled={!canSave} onClick={() => void save(false)}>{text.save}</button>
+            <div className="flex flex-wrap items-center gap-2 max-md:pr-12">
+                <button type="button" className="order-last ml-auto min-h-11 rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50" disabled={!canSave} onClick={() => void save(false)}>{text.save}</button>
                 {stored.label && <button type="button" className="min-h-8 px-2 text-muted-foreground max-md:min-h-11" onClick={() => void save(true)}>{text.clear}</button>}
                 {status === 'saveFailed' ? <span role="alert" className="text-destructive">{text.saveFailed}</span> : null}
                 {status === 'saved' || status === 'cleared' || status === 'saving' ? <span role="status">{text[status]}</span> : null}

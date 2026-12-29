@@ -196,9 +196,10 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
         const canReview = Number.isSafeInteger(record.id) && record.id > 0;
         const selected = canReview && reviewId === record.id;
         const review = selected ? (
-            <AuditReview recordId={record.id} verdict={recordVerdictLabel(record)} locale={state.locale} onClose={() => setReviewId(null)}>
+            <AuditReview recordId={record.id} verdict={recordVerdictLabel(record)} locale={state.locale}
+                sample={record.sample_text ? samplePreviewText(record.sample_text) : ''} onClose={() => setReviewId(null)}>
                 {record.reason && <RawReason reason={record.reason} t={t} />}
-                <ReviewRules record={record} locale={state.locale} rules={state.draft.rules} disabled={state.setSetting.isPending}
+                <ReviewRules record={record} locale={state.locale} rules={state.config.rules} disabled={state.setSetting.isPending || !!state.editing}
                     onEdit={(rule) => { setReviewId(null); state.setEditing({ mode: 'edit', rule }); }} />
             </AuditReview>
         ) : null;

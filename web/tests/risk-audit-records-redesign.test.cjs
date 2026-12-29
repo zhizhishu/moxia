@@ -97,7 +97,7 @@ test('桌面和手机只挂载选中的一条复核，保留原文、日志与�
                 { id: 8, verdict: 'block', rules_hit: 'r1', relay_log_id: 72, sample_text: 'raw', policy_block_id: 'p1' },
                 { id: 9, verdict: 'pass' },
             ],
-            draft: { rules: [rule] }, setSetting: { isPending: false }, setEditing: (v) => calls.push(v),
+            draft: { rules: [] }, config: { rules: [rule] }, setSetting: { isPending: false }, setEditing: (v) => calls.push(v),
             recordKeyLabel: () => '', recordOwnerLabel: () => '', recordVerdictTone: () => 'ok', recordVerdictLabel: (r) => r.verdict,
             recordPolicyEventLabel: () => '', setDetailLogID: (id) => calls.push(id), handleReleasePolicyBlock: (id) => calls.push(id),
             toggleRecord: (id) => calls.push(id),
