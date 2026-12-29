@@ -12,7 +12,7 @@ type Rule = {
     threshold: number; scope: string; previous_instructions?: string;
 };
 type RuleList = { revision: string; rules: Rule[] };
-type Applied = { revision: string; change_id: string; rule_id: string };
+type Applied = { revision: string; change_id: number; rule_id: string };
 const field = 'min-h-24 w-full rounded-lg border bg-background p-2 text-base md:text-sm [field-sizing:content]';
 
 export function RuleChange({ reply }: { reply?: string }) {
@@ -108,7 +108,7 @@ export function RuleChange({ reply }: { reply?: string }) {
         {ruleID && <fieldset disabled={saving || loading || stale} className="min-w-0 space-y-2">
             {rule ? <>
                 <p className="break-words font-medium">{rule.name} · 范围：{rule.scope}</p>
-                <p className="text-muted-foreground">{rule.enabled ? '启用' : '停用'} · 动作 {rule.action} · 阈值 {rule.threshold}</p>
+                <p className="text-muted-foreground">{rule.enabled ? '启用' : '停用'} · {rule.action === 'block' ? '拦截' : '告警'} · 阈值 {rule.threshold}</p>
                 <h4 className="font-medium">原文</h4>
                 <p className="whitespace-pre-wrap break-words">{rule.instructions}</p>
                 {previous && <Button type="button" variant="link" className="px-0" onClick={() => revise(previous)}>用上次说明替换草稿</Button>}
@@ -125,7 +125,7 @@ export function RuleChange({ reply }: { reply?: string }) {
             {rule && <>
                 <label className="flex min-h-11 items-center gap-2">
                     <input type="checkbox" checked={confirmed} disabled={!changed} onChange={e => confirm(e.target.checked)} />
-                    确认只修改这条规则的说明
+                    <span>确认只修改这条规则的说明<strong className="block">{rule.name || rule.id} · {rule.scope}</strong></span>
                 </label>
                 {confirmed && <label className="block space-y-2">当前密码
                     <Input ref={password} type="password" required autoComplete="off" className="min-h-11" />

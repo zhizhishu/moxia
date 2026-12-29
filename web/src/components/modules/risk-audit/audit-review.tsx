@@ -46,13 +46,14 @@ type ReviewProps = {
     recordId: number;
     verdict: string;
     sample?: string;
+    stage?: string;
     locale: string;
     onClose: () => void;
     children?: ReactNode;
 };
 
 // Only the open record owns the selection and its private feedback. No shared query cache.
-export function AuditReview({ recordId, verdict, sample, locale, onClose, children }: ReviewProps) {
+export function AuditReview({ recordId, verdict, sample, stage, locale, onClose, children }: ReviewProps) {
     const text = copy[normalizePresetLocale(locale)];
     useEffect(() => {
         publishSelection(recordId);
@@ -63,7 +64,7 @@ export function AuditReview({ recordId, verdict, sample, locale, onClose, childr
     }, [recordId]);
 
     return (
-        <section aria-label={text.title} data-audit-review={recordId} className="min-w-0 scroll-mt-16 space-y-4 py-4 text-sm [overflow-wrap:anywhere]">
+        <section aria-label={text.title} data-audit-review={recordId} className="min-w-0 scroll-mt-2 space-y-4 py-4 text-sm [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-center gap-2">
                 <strong className="text-base">{text.title} #{recordId}</strong>
                 <button type="button" className="ml-auto min-h-11 px-2 text-muted-foreground" onClick={onClose}>{text.close}</button>
@@ -71,7 +72,7 @@ export function AuditReview({ recordId, verdict, sample, locale, onClose, childr
             <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.8fr)] lg:gap-8">
                 <div className="min-w-0 space-y-4">
                     {sample && <blockquote className="whitespace-pre-wrap text-base font-medium leading-relaxed">{sample}</blockquote>}
-                    <div className="flex flex-wrap items-baseline gap-4"><span className="text-muted-foreground">{text.original}</span><strong>{verdict}</strong></div>
+                    <div className="flex flex-wrap items-baseline gap-4"><span className="text-muted-foreground">{text.original}</span><strong>{verdict}</strong><span className="text-muted-foreground">{stage}</span></div>
                     {children}
                 </div>
                 <Feedback key={recordId} recordId={recordId} locale={locale} />
@@ -141,15 +142,15 @@ function Feedback({ recordId, locale }: Pick<ReviewProps, 'recordId' | 'locale'>
             <div className="divide-y divide-border/60">
                 {labels.map((value) => (
                     <button key={value} type="button" aria-pressed={label === value}
-                        className="flex min-h-11 w-full items-center justify-between gap-4 py-2 text-left text-sm aria-pressed:font-semibold after:size-4 after:shrink-0 after:rounded-full after:border after:border-muted-foreground aria-pressed:after:border-[5px] aria-pressed:after:border-primary"
+                        className="flex min-h-11 w-full items-center gap-3 py-2 text-left text-sm aria-pressed:font-semibold before:size-4 before:shrink-0 before:rounded-full before:border before:border-muted-foreground aria-pressed:before:border-[5px] aria-pressed:before:border-primary"
                         onClick={() => { setLabel(value); setStatus('ready'); }}>
                         {text[value]}
                     </button>
                 ))}
             </div>
-            <label className="block min-w-0">
+            <label className="block min-w-0 max-md:pr-12">
                 <span className="flex justify-between gap-2 text-muted-foreground">{text.note}<span>{length}/240</span></span>
-                <textarea rows={2} value={note} className="mt-2 block min-h-11 w-full resize-y rounded-lg border border-input bg-transparent p-2 text-sm"
+                <textarea rows={1} value={note} className="mt-2 block min-h-11 w-full resize-y rounded-lg border border-input bg-transparent p-2 text-base [field-sizing:content] md:text-sm"
                     onChange={(event) => { setNote(Array.from(event.target.value).slice(0, 240).join('')); setStatus('ready'); }} />
             </label>
             <div className="flex flex-wrap items-center gap-2 max-md:pr-12">

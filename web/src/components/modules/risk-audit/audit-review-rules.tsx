@@ -85,12 +85,14 @@ export function ReviewRules({ record, rules, locale, disabled, onEdit }: RulePro
             <p className="font-medium">{text.current}</p>
             {hits.map(({ id, rule }) => rule ? (
                 <div key={id} className="min-w-0 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <span>{rule.name ? `${rule.name} · ${id}` : id}</span>
-                        <span className="text-muted-foreground">{[
-                            !rule.enabled && text.off, rule.action === 'block' ? text.blockAction : text.warn,
-                            rule.instructions.trim() && `${text.threshold} ${rule.threshold}`,
-                        ].filter(Boolean).join(' · ')}</span>
+                    <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0">
+                            <span className="font-semibold" title={id}>{rule.name || id}</span>
+                            <span className="mt-1 block text-xs text-muted-foreground">{[
+                                !rule.enabled && text.off, rule.action === 'block' ? text.blockAction : text.warn,
+                                rule.instructions.trim() && `${text.threshold} ${rule.threshold}`,
+                            ].filter(Boolean).join(' · ')}</span>
+                        </div>
                         <button type="button" disabled={disabled} className={cn(btn, 'text-xs max-md:min-h-11')}
                             aria-label={`${text.edit} ${id}`} onClick={() => onEdit(rule)}>{text.edit}</button>
                     </div>

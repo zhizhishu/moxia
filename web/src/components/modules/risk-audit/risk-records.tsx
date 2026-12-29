@@ -195,9 +195,17 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
     const rows = groupAuditRecords(records, expandedRecords).map(({ record, key: groupKey, open, count }) => {
         const canReview = Number.isSafeInteger(record.id) && record.id > 0;
         const selected = canReview && reviewId === record.id;
+        const method = recordMethod(record);
+        const label = method === 'unknown' ? record.method : copy[method ?? 'policy'];
+        const preview = record.sample_text ? samplePreviewText(record.sample_text) : '';
         const review = selected ? (
             <AuditReview key={record.id} recordId={record.id} verdict={recordVerdictLabel(record)} locale={state.locale}
-                sample={record.sample_text ? samplePreviewText(record.sample_text) : ''} onClose={() => setReviewId(null)}>
+                sample={preview} stage={[label, record.duration_ms > 0 && (record.duration_ms + ' ms')].filter(Boolean).join(' · ')}
+                onClose={() => setReviewId(null)}>
+                {record.sample_text && record.sample_text !== preview && <details>
+                    <summary className="min-h-11 cursor-pointer py-3 text-sm text-primary">{copy.view}</summary>
+                    <SampleViewer raw={record.sample_text} t={t} />
+                </details>}
                 {record.reason && <RawReason reason={record.reason} t={t} />}
                 <ReviewRules record={record} locale={state.locale} rules={state.config.rules} disabled={state.setSetting.isPending || !!state.editing}
                     onEdit={(rule) => { setReviewId(null); state.setEditing({ mode: 'edit', rule }); }} />
@@ -215,8 +223,6 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
                 </button>}
             </div>
         );
-        const method = recordMethod(record);
-        const label = method === 'unknown' ? record.method : copy[method ?? 'policy'];
         const cached = recordCallState(record) === 'cache';
         const cost = recordCostLabel(record, state.locale);
         const model = record.audit_model?.trim();
@@ -243,7 +249,7 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
         const sample = record.sample_text ?? '';
         const expanded = expandedRecords.has(record.id);
         return {
-            record, links, review, time, model, duration, cost, cached, identity, sample, expanded, preview: sample && samplePreviewText(sample),
+            record, links, review, time, model, duration, cost, cached, identity, sample, expanded, preview,
             engine: (
                 <span className={cn(
                     'inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium leading-4 [overflow-wrap:anywhere]',
