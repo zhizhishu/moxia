@@ -96,7 +96,9 @@ export function ReviewRules({ record, rules, locale, disabled, onEdit }: RulePro
                     </div>
                     {rule.instructions && <p className="whitespace-pre-wrap">{rule.instructions}</p>}
                     {!!rule.literals?.length && <p>{text.terms} · {rule.literals.join(' · ')}</p>}
-                    {rule.instructions.trim() && <ThresholdTrial locale={locale} threshold={rule.threshold} />}
+                    {record.method === 'decisions' && rule.enabled && rule.action === 'block' && rule.instructions.trim() && (
+                        <ThresholdTrial locale={locale} threshold={rule.threshold} />
+                    )}
                 </div>
             ) : <p key={id} className="text-muted-foreground">{id} · {text.missing}</p>)}
         </div>

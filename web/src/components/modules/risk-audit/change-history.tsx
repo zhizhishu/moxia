@@ -66,6 +66,6 @@ export function ChangeHistory({ locale }: { locale: string }) {
                 </div>
                 {selected === item.id && <TrendView change={item.id} labels={t} />}
             </div>
-        ))}
+        )))}
     </details>;
 }

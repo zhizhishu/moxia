@@ -106,6 +106,11 @@ test('selection is passive, revokes sample and preferences and cancels stale inf
     assert.deepEqual(next.memories, []);
     assert.equal(next.input, '');
     assert.equal(next.evidence, undefined);
+    next.dismiss();
+    assert.equal(render().recordID, undefined);
+    assert.deepEqual(render().context, { scope: 'audit' });
+    select(42);
+    assert.equal(render().recordID, 42);
     select(null);
     assert.deepEqual(render().context, { scope: 'audit' });
     route = 'log';

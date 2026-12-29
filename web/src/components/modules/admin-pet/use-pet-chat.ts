@@ -54,22 +54,26 @@ export function usePetChat(userID: number, route: string, open: boolean) {
             petPreference(userID, 'model', key);
         }
     };
-    useLayoutEffect(() => {
+    const selected = useRef<number | null>(null);
+    const dismiss = useCallback(() => {
+        selected.current = null;
         setRecordID(undefined);
         pickContext({ scope: defaultScope(route) });
+    }, [pickContext, route]);
+    useLayoutEffect(() => {
+        dismiss();
         if (route !== 'risk-audit') return;
-        let selected: number | null = null;
         const onSelection = (event: Event) => {
             const id: unknown = (event as CustomEvent<number | null>).detail;
             if (id !== null && (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)) return;
-            if (id === selected) return;
-            selected = id;
+            if (id === selected.current) return;
+            selected.current = id;
             setRecordID(id ?? undefined);
             pickContext(id === null ? { scope: 'audit' } : { scope: 'audit_record', record_id: id });
         };
         window.addEventListener('moxia:audit-selection', onSelection);
         return () => window.removeEventListener('moxia:audit-selection', onSelection);
-    }, [route, userID, pickContext]);
+    }, [route, userID, pickContext, dismiss]);
     useEffect(() => () => { sending.current?.abort(); }, []);
     useEffect(() => {
         if (!open) return;
@@ -117,7 +121,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
             if (sending.current === request) { sending.current = null; setPending(''); }
         }
     };
-    return { input, setInput, targets, selection, target, pickModel, context, pickContext, recordID, messages, clear,
+    return { input, setInput, targets, selection, target, pickModel, context, pickContext, recordID, messages, clear, dismiss,
         memories, pickMemories, evidence, sourceError, targetError, failure, pending, stop, send,
         refresh: () => setRevision(n => n + 1) };
 }

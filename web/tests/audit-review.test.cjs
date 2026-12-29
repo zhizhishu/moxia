@@ -36,7 +36,7 @@ test('不把空白、非十进制、越界值或无效阈值当作有效试算',
 });
 
 test('按记录命中顺序精确匹配当前请求规则，旧 ID 不回退到首条，其他引擎不串规则', () => {
-    const rules = [{ id: 'a', instructions: 'First' }, { id: 'ab', instructions: 'Second', threshold: 0.8 }];
+    const rules = [{ id: 'a', instructions: 'First' }, { id: 'ab', instructions: 'Second', enabled: true, action: 'block', threshold: 0.8 }];
     const record = { rules_hit: ' ab, deleted, ab, , a ', max_score: 1 };
     for (const method of ['local', 'decisions', '']) {
         assert.deepEqual(currentRuleHits({ ...record, method }, rules), [
@@ -47,7 +47,11 @@ test('按记录命中顺序精确匹配当前请求规则，旧 ID 不回退到�
     assert.deepEqual(currentRuleHits({ ...record, policy_event: 'admin_release' }, rules), []);
     const { ReviewRules, ThresholdTrial } = load(dir + 'audit-review-rules.tsx', ui);
     const edits = [];
-    const view = nodes(ReviewRules({ record, rules, locale: 'zh-Hans', disabled: false, onEdit: (rule) => edits.push(rule) }));
+    const renderHits = (method, overrides = {}) => nodes(ReviewRules({ record: { ...record, method }, rules: overrides.action || overrides.enabled === false ? [rules[0], { ...rules[1], ...overrides }] : rules, locale: 'zh-Hans', disabled: false, onEdit: (rule) => edits.push(rule) }));
+    for (const inactive of [renderHits('decisions', { enabled: false }), renderHits('decisions', { action: 'warn' }), renderHits('local'), renderHits('')]) {
+        assert.ok(!inactive.some((node) => node.type === ThresholdTrial));
+    }
+    const view = renderHits('decisions');
     assert.deepEqual(edits, []);
     assert.equal(view.filter((node) => node.type === 'button').length, 2);
     assert.equal(view.find((node) => node.type === ThresholdTrial).props.threshold, 0.8);

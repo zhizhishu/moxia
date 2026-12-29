@@ -58,7 +58,7 @@ function PetWindow({ userID, route }: Props) {
         return () => window.removeEventListener('keydown', escape);
     }, [open, stop, triggerProps.ref]);
     const hide = () => {
-        chat.pickContext({ ...chat.context, include_sample: false });
+        chat.dismiss();
         setOpen(false);
         setHidden(true);
         petPreference(userID, 'hidden', '1');

@@ -10,6 +10,9 @@ const labels = ['correct', 'false_positive', 'false_negative', 'uncertain'] as c
 type ReviewLabel = typeof labels[number] | '';
 type Review = { record_id: number; label: ReviewLabel; note: string };
 const endpoint = '/api/v1/request-audit/reviews';
+// Reopening the same row must not race a preceding write. Keep only
+// in-flight work; no feedback or per-admin read cache survives completion.
+const writing = new Map<number, Promise<Review>>();
 const copy = {
     zh_hans: {
         title: '人工复核', original: '原判', close: '收起复核', correct: '判定正确', false_positive: '错拦', false_negative: '漏拦', uncertain: '不确定',
@@ -54,13 +57,13 @@ export function AuditReview({ recordId, verdict, sample, locale, onClose, childr
     useEffect(() => {
         publishSelection(recordId);
         if (typeof document !== 'undefined') {
-            document.querySelector(`[data-audit-review="${recordId}"]`)?.scrollIntoView({ block: 'nearest' });
+            document.querySelector(`[data-audit-review="${recordId}"]`)?.scrollIntoView({ block: 'start' });
         }
         return () => publishSelection(null);
     }, [recordId]);
 
     return (
-        <section aria-label={text.title} data-audit-review={recordId} className="min-w-0 space-y-4 py-4 text-sm [overflow-wrap:anywhere]">
+        <section aria-label={text.title} data-audit-review={recordId} className="min-w-0 scroll-mt-16 space-y-4 py-4 text-sm [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-center gap-2">
                 <strong className="text-base">{text.title} #{recordId}</strong>
                 <button type="button" className="ml-auto min-h-11 px-2 text-muted-foreground" onClick={onClose}>{text.close}</button>
@@ -87,7 +90,10 @@ function Feedback({ recordId, locale }: Pick<ReviewProps, 'recordId' | 'locale'>
 
     useEffect(() => {
         let active = true;
-        apiClient.get<Review>(`${endpoint}/${recordId}`).then((data) => {
+        const load = () => apiClient.get<Review>(`${endpoint}/${recordId}`);
+        const pending = writing.get(recordId);
+        const result = pending ? pending.then(load, load) : load();
+        result.then((data) => {
             if (!active) return;
             const review = validateReview(data, recordId);
             setStored(review);
@@ -114,14 +120,18 @@ function Feedback({ recordId, locale }: Pick<ReviewProps, 'recordId' | 'locale'>
         if (saving || (clear ? !stored.label : !canSave)) return;
         const body: Review = { record_id: recordId, label: clear ? '' : label, note: clear ? '' : note };
         setStatus('saving');
+        const request = apiClient.post<Review>(endpoint, body);
+        writing.set(recordId, request);
         try {
-            const review = validateReview(await apiClient.post<Review>(endpoint, body), recordId);
+            const review = validateReview(await request, recordId);
             setStored(review);
             setLabel(review.label);
             setNote(review.note);
             setStatus(review.label ? 'saved' : 'cleared');
         } catch {
             setStatus('saveFailed');
+        } finally {
+            if (writing.get(recordId) === request) writing.delete(recordId);
         }
     };
 

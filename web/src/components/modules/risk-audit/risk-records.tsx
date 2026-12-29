@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useMemo, useState } from 'react';
-import { useIsMobile } from '@/hooks/useIsMobile';
+
 import { AuditReview } from './audit-review';
 import { ReviewRules, ThresholdTrial } from './audit-review-rules';
 import { Check, ChevronLeft, ChevronRight, Copy, Loader2, ShieldCheck } from 'lucide-react';
@@ -184,7 +184,7 @@ export function renderRiskRecords(state: RiskAuditState) {
 
 function RiskRecords({ state }: { state: RiskAuditState }) {
     const [reviewId, setReviewId] = useState<number | null>(null);
-    const mobile = useIsMobile();
+
     const { t, recordsPage, setRecordsPage, expandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasingBlockID, handleReleasePolicyBlock, toggleRecord, recordKeyLabel, recordOwnerLabel, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, retention } = state;
     const notice = recordsQuery.isLoading ? 'loading' as const : recordsQuery.isError ? 'error' as const : records.length === 0 ? 'empty' as const : null;
     const errorText = (recordsQuery.error as { message?: string } | null)?.message ?? '';
@@ -196,7 +196,7 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
         const canReview = Number.isSafeInteger(record.id) && record.id > 0;
         const selected = canReview && reviewId === record.id;
         const review = selected ? (
-            <AuditReview recordId={record.id} verdict={recordVerdictLabel(record)} locale={state.locale}
+            <AuditReview key={record.id} recordId={record.id} verdict={recordVerdictLabel(record)} locale={state.locale}
                 sample={record.sample_text ? samplePreviewText(record.sample_text) : ''} onClose={() => setReviewId(null)}>
                 {record.reason && <RawReason reason={record.reason} t={t} />}
                 <ReviewRules record={record} locale={state.locale} rules={state.config.rules} disabled={state.setSetting.isPending || !!state.editing}
@@ -364,7 +364,9 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
                         </button>
                     ))}
                 </div>
-                <div className="px-4 sm:px-6"><ThresholdTrial locale={state.locale} /></div>
+                <div className="px-4 sm:px-6">
+                    {rows.find((row) => row.review)?.review ?? <ThresholdTrial locale={state.locale} />}
+                </div>
                 <div className="relative hidden w-full min-w-0 max-w-full overflow-x-auto md:block">
                     <table className="w-full min-w-[36rem] text-sm">
                         <thead>
@@ -385,7 +387,7 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
                                         <RecordsState state={notice} error={errorText} t={t} />
                                     </td>
                                 </tr>
-                            ) : rows.map(({ record, links, review, time, identity, engine, model, duration, cached, verdict, cost, details, sample, preview, expanded, release }) => (
+                            ) : rows.map(({ record, links, time, identity, engine, model, duration, cached, verdict, cost, details, sample, preview, expanded, release }) => (
                                 <Fragment key={record.id}>
                                     <tr className="align-top text-xs leading-5 hover:bg-muted/30 [overflow-wrap:anywhere]">
                                         <td className="py-4 pl-6 pr-2 tabular-nums text-muted-foreground">{time}{links}</td>
@@ -420,7 +422,7 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
                                             ) : null}
                                         </td>
                                     </tr>
-                                    {!mobile && review && <tr><td colSpan={7} className="px-6">{review}</td></tr>}
+
                                 </Fragment>
                             ))}
                         </tbody>
@@ -433,7 +435,7 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
                         </div>
                     ) : (
                         <ul className="min-w-0 px-4 pb-4">
-                            {rows.map(({ record, links, review, time, identity, engine, model, duration, cached, verdict, cost, details, sample, preview, expanded, viewer, release }) => (
+                            {rows.map(({ record, links, time, identity, engine, model, duration, cached, verdict, cost, details, sample, preview, expanded, viewer, release }) => (
                                 <li key={record.id} className="min-w-0 space-y-2 py-2">
                                     <div className="flex min-w-0 items-start justify-between gap-2">
                                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -456,7 +458,7 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
                                     {details}
                                     {sample && <p className="line-clamp-2 break-words text-xs text-muted-foreground">{preview}</p>}
                                     {links}
-                                    {mobile && review}
+
                                     {sample || release ? (
                                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                                             {sample ? (
