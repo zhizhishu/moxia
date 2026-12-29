@@ -1,7 +1,9 @@
 'use client';
 
 import { Fragment, useMemo, useState } from 'react';
-import { PET_RECORD } from '../admin-pet/assistant';
+import { useIsMobile } from '@/hooks/useIsMobile';
+import { AuditReview } from './audit-review';
+import { ReviewRules, ThresholdTrial } from './audit-review-rules';
 import { Check, ChevronLeft, ChevronRight, Copy, Loader2, ShieldCheck } from 'lucide-react';
 import { Pill, btn } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
@@ -30,15 +32,15 @@ type RiskAuditState = Omit<ReturnType<typeof useRiskAuditPage>, keyof Filters> &
 const COPY = {
     zh_hans: {
         '': '全部', decisions: '决策模型', openai: 'OpenAI 审查', reply_local: '边生成边拦截', local: '本地词条', policy: '上游拒答',
-        abnormal: '仅看异常', cost: '单次花费', verdict: '结论', details: '命中与原因', view: '查看原文', actions: '操作',
+        abnormal: '仅看异常', cost: '单次花费', verdict: '结论', details: '命中与原因', view: '查看原文', actions: '操作', review: '复核',
     },
     zh_hant: {
         '': '全部', decisions: '決策模型', openai: 'OpenAI 審查', reply_local: '邊生成邊攔截', local: '本機詞條', policy: '上游拒答',
-        abnormal: '僅看異常', cost: '單次花費', verdict: '結論', details: '命中與原因', view: '查看原文', actions: '操作',
+        abnormal: '僅看異常', cost: '單次花費', verdict: '結論', details: '命中與原因', view: '查看原文', actions: '操作', review: '複核',
     },
     en: {
         '': 'All', decisions: 'Decision model', openai: 'OpenAI moderation', reply_local: 'Live output blocking', local: 'Local terms', policy: 'Upstream refusal',
-        abnormal: 'Issues only', cost: 'Cost', verdict: 'Verdict', details: 'Matches & reasons', view: 'View original', actions: 'Actions',
+        abnormal: 'Issues only', cost: 'Cost', verdict: 'Verdict', details: 'Matches & reasons', view: 'View original', actions: 'Actions', review: 'Review',
     },
 };
 
@@ -176,6 +178,13 @@ export function groupAuditRecords(records: RequestAuditRecord[], expanded: Reado
 }
 
 export function renderRiskRecords(state: RiskAuditState) {
+    const scope = [state.recordsPage, state.recordLogID, state.recordMethodFilter, state.recordVerdictFilter].join(':');
+    return <RiskRecords key={scope} state={state} />;
+}
+
+function RiskRecords({ state }: { state: RiskAuditState }) {
+    const [reviewId, setReviewId] = useState<number | null>(null);
+    const mobile = useIsMobile();
     const { t, recordsPage, setRecordsPage, expandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasingBlockID, handleReleasePolicyBlock, toggleRecord, recordKeyLabel, recordOwnerLabel, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, retention } = state;
     const notice = recordsQuery.isLoading ? 'loading' as const : recordsQuery.isError ? 'error' as const : records.length === 0 ? 'empty' as const : null;
     const errorText = (recordsQuery.error as { message?: string } | null)?.message ?? '';
@@ -184,11 +193,19 @@ export function renderRiskRecords(state: RiskAuditState) {
     const abnormal = state.recordVerdictFilter === 'abnormal';
     const released = new Set(records.filter((r) => r.policy_event === 'admin_release').map((r) => r.policy_block_id));
     const rows = groupAuditRecords(records, expandedRecords).map(({ record, key: groupKey, open, count }) => {
-        const reviewable = record.verdict !== 'pass' || !!record.reason || !!record.sample_text || !!record.rules_hit;
-        const links = (count && record.relay_log_id) || reviewable ? (
+        const canReview = Number.isSafeInteger(record.id) && record.id > 0;
+        const selected = canReview && reviewId === record.id;
+        const review = selected ? (
+            <AuditReview recordId={record.id} verdict={recordVerdictLabel(record)} locale={state.locale} onClose={() => setReviewId(null)}>
+                {record.reason && <RawReason reason={record.reason} t={t} />}
+                <ReviewRules record={record} locale={state.locale} rules={state.draft.rules} disabled={state.setSetting.isPending}
+                    onEdit={(rule) => { setReviewId(null); state.setEditing({ mode: 'edit', rule }); }} />
+            </AuditReview>
+        ) : null;
+        const links = (
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-primary">
-                <button type="button" className="max-md:min-h-11" data-pet-record={record.id}
-                    onClick={() => window.dispatchEvent(new CustomEvent(PET_RECORD, { detail: record.id }))}>问小墨</button>
+                {canReview && <button type="button" className="min-h-8 max-md:min-h-11 max-md:min-w-11" aria-expanded={selected}
+                    aria-label={`${copy.review} #${record.id}`} onClick={() => setReviewId(selected ? null : record.id)}>{copy.review}</button>}
                 {count > 1 && <button type="button" aria-expanded={open} className="max-md:min-h-11" onClick={() => toggleRecord(groupKey)}>
                     {open ? t('records.collapse') : t('records.stages', { n: count })}
                 </button>}
@@ -196,7 +213,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                     {t('records.openLog')}
                 </button>}
             </div>
-        ) : null;
+        );
         const method = recordMethod(record);
         const label = method === 'unknown' ? record.method : copy[method ?? 'policy'];
         const cached = recordCallState(record) === 'cache';
@@ -225,7 +242,7 @@ export function renderRiskRecords(state: RiskAuditState) {
         const sample = record.sample_text ?? '';
         const expanded = expandedRecords.has(record.id);
         return {
-            record, links, time, model, duration, cost, cached, identity, sample, expanded, preview: sample && samplePreviewText(sample),
+            record, links, review, time, model, duration, cost, cached, identity, sample, expanded, preview: sample && samplePreviewText(sample),
             engine: (
                 <span className={cn(
                     'inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium leading-4 [overflow-wrap:anywhere]',
@@ -269,6 +286,9 @@ export function renderRiskRecords(state: RiskAuditState) {
         };
     });
     const active = rows.find(({ expanded, sample }) => expanded && sample);
+    if (reviewId !== null && (notice || active || state.detailLogID || state.editing || !rows.some((row) => row.review))) {
+        setReviewId(null);
+    }
     return (
         <div className="min-w-0 max-w-full overflow-hidden [&_table]:table-fixed">
             <Card
@@ -343,6 +363,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                         </button>
                     ))}
                 </div>
+                <div className="px-4 sm:px-6"><ThresholdTrial locale={state.locale} /></div>
                 <div className="relative hidden w-full min-w-0 max-w-full overflow-x-auto md:block">
                     <table className="w-full min-w-[36rem] text-sm">
                         <thead>
@@ -363,7 +384,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                         <RecordsState state={notice} error={errorText} t={t} />
                                     </td>
                                 </tr>
-                            ) : rows.map(({ record, links, time, identity, engine, model, duration, cached, verdict, cost, details, sample, preview, expanded, release }) => (
+                            ) : rows.map(({ record, links, review, time, identity, engine, model, duration, cached, verdict, cost, details, sample, preview, expanded, release }) => (
                                 <Fragment key={record.id}>
                                     <tr className="align-top text-xs leading-5 hover:bg-muted/30 [overflow-wrap:anywhere]">
                                         <td className="py-4 pl-6 pr-2 tabular-nums text-muted-foreground">{time}{links}</td>
@@ -398,6 +419,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                             ) : null}
                                         </td>
                                     </tr>
+                                    {!mobile && review && <tr><td colSpan={7} className="px-6">{review}</td></tr>}
                                 </Fragment>
                             ))}
                         </tbody>
@@ -410,7 +432,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                         </div>
                     ) : (
                         <ul className="min-w-0 px-4 pb-4">
-                            {rows.map(({ record, links, time, identity, engine, model, duration, cached, verdict, cost, details, sample, preview, expanded, viewer, release }) => (
+                            {rows.map(({ record, links, review, time, identity, engine, model, duration, cached, verdict, cost, details, sample, preview, expanded, viewer, release }) => (
                                 <li key={record.id} className="min-w-0 space-y-2 py-2">
                                     <div className="flex min-w-0 items-start justify-between gap-2">
                                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -433,6 +455,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                     {details}
                                     {sample && <p className="line-clamp-2 break-words text-xs text-muted-foreground">{preview}</p>}
                                     {links}
+                                    {mobile && review}
                                     {sample || release ? (
                                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                                             {sample ? (

@@ -34,22 +34,37 @@ test('单次费用区分免费、缓存、小额、缺价与政策事件', () =>
     assert.equal(recordCostLabel({ method: 'local' }, 'en'), 'Free');
 });
 
-const { renderRiskRecords, groupAuditRecords } = load(dir + 'risk-records.tsx', {
-    '@/components/modules/user/components/ui-bits': { Pill: 'Pill', btn: 'btn' },
-    '@/components/ui/switch': { Switch: 'Switch' },
-    '@/lib/utils': { cn: (...args) => args.filter(Boolean).join(' ') },
-    './risk-fields': { Card: 'Card', formatRecordTime: (iso) => iso, formatScore: String },
-    '../../ui/bottom-sheet': { BottomSheet: 'BottomSheet' },
-    './record-detail-sheet': { RecordDetailSheet: 'RecordDetailSheet' },
-});
+function recordsView(mobile = false) {
+    let selected = null;
+    const records = load(dir + 'risk-records.tsx', {
+        react: { ...require('react'), useState: () => [selected, (value) => { selected = value; }] },
+        '@/hooks/useIsMobile': { useIsMobile: () => mobile },
+        '@/components/modules/user/components/ui-bits': { Pill: 'Pill', btn: 'btn' },
+        '@/components/ui/switch': { Switch: 'Switch' },
+        '@/lib/utils': { cn: (...args) => args.filter(Boolean).join(' ') },
+        './risk-fields': { Card: 'Card', formatRecordTime: (iso) => iso, formatScore: String },
+        './audit-review': { AuditReview: 'AuditReview' },
+        './audit-review-rules': { ReviewRules: 'ReviewRules', ThresholdTrial: 'ThresholdTrial' },
+        '../../ui/bottom-sheet': { BottomSheet: 'BottomSheet' },
+        './record-detail-sheet': { RecordDetailSheet: 'RecordDetailSheet' },
+    });
+    return {
+        groupAuditRecords: records.groupAuditRecords,
+        renderRiskRecords(state) {
+            const view = records.renderRiskRecords(state);
+            return view.type(view.props);
+        },
+    };
+}
+const { renderRiskRecords, groupAuditRecords } = recordsView();
 
 function nodes(tree) {
     if (Array.isArray(tree)) return tree.flatMap(nodes);
     if (tree == null || typeof tree === 'boolean') return [];
-    return typeof tree === 'object' ? [tree, ...nodes(tree.props.children), ...nodes(tree.props.actions)] : [tree];
+    return typeof tree === 'object' ? [tree, ...nodes(tree.props.children), ...nodes(tree.props.actions), ...nodes(tree.props.footer)] : [tree];
 }
 
-test('纯渲染：旧状态可读，普通放行无占位和空按钮；两类筛选各自回传', () => {
+test('普通放行仅保留可反馈漏拦的复核入口，不造原文占位；两类筛选各自回传', () => {
     const record = { id: 7, api_key_id: 29, audit_model: 'example-model', duration_ms: 182, called: true, verdict: 'pass', cost: 0.0004 };
     const state = {
         t: (key) => key, locale: 'zh-Hans', recordsQuery: {}, records: [record], retention: {}, expandedRecords: new Set(),
@@ -57,7 +72,8 @@ test('纯渲染：旧状态可读，普通放行无占位和空按钮；两类�
     };
     const [card] = nodes(renderRiskRecords(state)).filter((n) => n.type === 'li');
     const contents = nodes(card);
-    assert.equal(contents.some((n) => n.type === 'button' || n.type === 'RecordDetailSheet'), false);
+    assert.deepEqual(contents.filter((n) => n.type === 'button').map((n) => n.props.children), ['复核']);
+    assert.equal(contents.some((n) => n.type === 'RecordDetailSheet' || n.type === 'AuditReview'), false);
     for (const value of ['example-model', '182ms', '$0.0004', 'Key #29']) assert.ok(contents.includes(value));
     assert.doesNotMatch(contents.filter((n) => typeof n === 'string').join(''), /\u2014|records\.noSample|records\.colRules/);
     const calls = [];
@@ -70,6 +86,48 @@ test('纯渲染：旧状态可读，普通放行无占位和空按钮；两类�
     toggle.props.onCheckedChange(false);
     assert.deepEqual(calls, ['reply_local', 'abnormal', '']);
 });
+test('桌面和手机只挂载选中的一条复核，保留原文、日志与解禁入口，编辑只交给现有弹窗', () => {
+    for (const mobile of [false, true]) {
+        const { renderRiskRecords: render } = recordsView(mobile);
+        const calls = [];
+        const rule = { id: 'r1', threshold: 0.7 };
+        const state = {
+            t: (key) => key, locale: 'zh-Hans', recordsQuery: {}, retention: {}, expandedRecords: new Set(),
+            records: [
+                { id: 8, verdict: 'block', rules_hit: 'r1', relay_log_id: 72, sample_text: 'raw', policy_block_id: 'p1' },
+                { id: 9, verdict: 'pass' },
+            ],
+            draft: { rules: [rule] }, setSetting: { isPending: false }, setEditing: (v) => calls.push(v),
+            recordKeyLabel: () => '', recordOwnerLabel: () => '', recordVerdictTone: () => 'ok', recordVerdictLabel: (r) => r.verdict,
+            recordPolicyEventLabel: () => '', setDetailLogID: (id) => calls.push(id), handleReleasePolicyBlock: (id) => calls.push(id),
+            toggleRecord: (id) => calls.push(id),
+        };
+        const tree = () => nodes(render(state));
+        const select = (id) => tree().find((n) => n.props?.['aria-label'] === `复核 #${id}`).props.onClick();
+        const panels = () => tree().filter((n) => n.type === 'AuditReview');
+        assert.equal(panels().length, 0);
+        select(8);
+        assert.deepEqual(panels().map((n) => [n.props.recordId, n.props.verdict]), [[8, 'block']]);
+        assert.equal(tree().some((n) => n.type === 'BottomSheet'), false);
+        select(9);
+        assert.deepEqual(panels().map((n) => n.props.recordId), [9]);
+        panels()[0].props.onClose();
+        assert.equal(panels().length, 0);
+        select(8);
+        const matched = tree().find((n) => n.type === 'ReviewRules');
+        assert.equal(matched.props.rules[0], rule);
+        assert.deepEqual(calls, []);
+        matched.props.onEdit(rule);
+        assert.deepEqual(calls, [{ mode: 'edit', rule }]);
+        assert.equal(panels().length, 0);
+        const button = (label) => tree().find((n) => n.type === 'button' && n.props.children === label);
+        button('records.openLog').props.onClick();
+        button('查看原文').props.onClick();
+        button('records.release').props.onClick();
+        assert.deepEqual(calls.slice(1), [72, 8, 'p1']);
+    }
+});
+
 test('按真实请求折叠，拦截优先，未关联的旧记录不合并', () => {
     const rows = [{ id: 8, relay_log_id: 9, verdict: 'observe' }, { id: 7 }, { id: 6, relay_log_id: 9, verdict: 'block' }, { id: 5, relay_log_id: 0 }];
     assert.equal(recordVerdictKind(rows[0]), 'observe');
