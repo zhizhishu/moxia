@@ -162,7 +162,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-66 groups / 325 route declarations; paths below are group-relative.
+66 groups / 326 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -176,7 +176,7 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `POST /update`
 - [admin_assistant](internal/server/handlers/admin_assistant.go#L63) `/api/v1/assistant` [Auth, AdminOnly]
   `DELETE /memories/:id`; `GET /memories`; `GET /rules`; `GET /targets`; `GET /theme/:name`; `POST /chat`
-  `POST /context`; `POST /memories`; `POST /rule/apply`; `POST /theme`
+  `POST /context`; `POST /mapping/apply`; `POST /memories`; `POST /rule/apply`; `POST /theme`
 - [apikey](internal/server/handlers/apikey.go#L19) `/api/v1/apikey` [Auth, RequireJSON]
   `DELETE /delete/:id`; `GET /list`; `GET /models`; `GET /usage`; `POST /batch`; `POST /create`; `POST /update`
 - [apikey](internal/server/handlers/apikey.go#L50) `/api/v1/apikey` [APIKeyAuth]
@@ -341,13 +341,15 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 
 - [account](internal/admin/account): `access_plans.go`, `pause.go`, `profile.go`, `quota.go`, `session.go`, `users.go`
   HTTP adapters: access_plan, pause, user, user_quota
-- [assistant](internal/admin/assistant): `completion.go`, `completion_test.go`, `evidence.go`, `evidence_audit_record.go`,
-  `evidence_audit_record_test.go`, `evidence_scopes.go`, `evidence_test.go`, `memory.go`, `targets.go`, `targets_test.go`
-  HTTP adapters: admin_assistant, admin_preferences
+- [assistant](internal/admin/assistant): `agent_evidence.go`, `agent_loop.go`, `agent_loop_reject_test.go`, `agent_loop_response.go`,
+  `agent_loop_test.go`, `completion.go`, `completion_test.go`, `evidence.go`, `evidence_audit_record.go`, `evidence_audit_record_test.go`,
+  `evidence_scopes.go`, `evidence_test.go`, `memory.go`, `targets.go`, `targets_test.go`
+  HTTP adapters: admin_assistant, admin_preferences, assistant_agent
 - [audit](internal/admin/audit): `enqueue.go`, `hlwy.go`, `presentation.go`, `request_audit.go`, `review.go`, `run.go`
   HTTP adapters: admin_preferences, model_audit, model_audit_hlwy, request_audit
-- [channel](internal/admin/channel): `attempts.go`, `orchestration.go`, `orchestration_systemone_test.go`, `service.go`
-  HTTP adapters: channel, channel_attempts
+- [channel](internal/admin/channel): `attempts.go`, `mapping_edit.go`, `mapping_edit_plan.go`, `mapping_edit_test.go`, `orchestration.go`,
+  `orchestration_systemone_test.go`, `service.go`
+  HTTP adapters: assistant_agent, assistant_rule_change, channel, channel_attempts
 - [logs](internal/admin/logs): `export.go`, `image.go`, `scoped_debug.go`, `scoped_debug_test.go`, `service.go`
   HTTP adapters: log, log_export, log_facets, log_image, scoped_debug
 - [migration](internal/admin/migration): `service.go`
@@ -359,7 +361,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [report](internal/admin/report): `breakdown.go`, `overview.go`, `queries.go`, `usage.go`
   HTTP adapters: stats, usage_report
 - [setting](internal/admin/setting): `audit.go`, `audit_test.go`, `backup.go`, `fingerprint_profiles.go`, `values.go`, `values_test.go`
-  HTTP adapters: assistant_rule_change, fingerprint_profile, setting
+  HTTP adapters: assistant_agent, assistant_rule_change, fingerprint_profile, setting
 
 ## Shared core / 受保护数据面与基础设施
 

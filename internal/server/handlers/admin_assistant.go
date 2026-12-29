@@ -80,6 +80,7 @@ func registerAdminAssistantRoutes() {
 		AddRoute(router.NewRoute("/memories/:id", http.MethodDelete).Handle(forgetAssistantMemory)).
 		AddRoute(router.NewRoute("/rules", http.MethodGet).Handle(assistantEditableRules)).
 		AddRoute(router.NewRoute("/rule/apply", http.MethodPost).Handle(assistantApplyRule)).
+		AddRoute(router.NewRoute("/mapping/apply", http.MethodPost).Handle(assistantApplyMapping)).
 		AddRoute(router.NewRoute("/theme", http.MethodPost).Handle(installAssistantTheme)).
 		AddRoute(router.NewRoute("/theme/:name", http.MethodGet).Handle(serveAssistantTheme))
 }
@@ -96,6 +97,7 @@ type assistantChatMessage struct {
 }
 
 type assistantChatRequest struct {
+	Selection     *agentSelection        `json:"selection,omitempty"`
 	MemoryIDs     []uint                 `json:"memory_ids,omitempty"`
 	Scope         string                 `json:"scope"`
 	RecordID      uint                   `json:"record_id"`
@@ -236,7 +238,7 @@ func chatWithAssistant(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if (len(req.MemoryIDs) > 0 || req.IncludeSample) && !requireAdminLogin(c) {
+	if (req.Selection != nil || len(req.MemoryIDs) > 0 || req.IncludeSample) && !requireAdminLogin(c) {
 		return
 	}
 	adminID := middleware.CurrentUserID(c)
@@ -248,7 +250,27 @@ func chatWithAssistant(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), assistantChatTimeout)
 	defer cancel()
-	evidence, err := assistantBuildContext(ctx, scope, req.RecordID, req.IncludeSample)
+	var run *assistantRun
+	var evidence assistant.Evidence
+	if req.Selection != nil {
+		for _, turn := range turns {
+			if !assistant.SafeAgentText(turn.Content, assistantChatMaxMessageRunes) {
+				resp.Error(c, http.StatusBadRequest, "请移除对话中的凭据和网址后再发送")
+				return
+			}
+		}
+		if scope != "audit_record" && (req.RecordID != 0 || req.IncludeSample) {
+			resp.Error(c, http.StatusBadRequest, "所选对象与资料范围不一致")
+			return
+		}
+		run, err = newAssistantRun(ctx, scope, req.RecordID, *req.Selection)
+		if err == nil && scope != "audit_record" {
+			evidence = assistant.Evidence{Title: "仅限本次选定对象", Lines: []string{}}
+		}
+	}
+	if err == nil && (run == nil || scope == "audit_record") {
+		evidence, err = assistantBuildContext(ctx, scope, req.RecordID, req.IncludeSample)
+	}
 	if err != nil {
 		writeAssistantError(c, err, "assistant context unavailable")
 		return
@@ -260,6 +282,10 @@ func chatWithAssistant(c *gin.Context) {
 			return
 		}
 		evidence.Lines = append(evidence.Lines, memory...)
+	}
+	if run != nil && len(run.tools) > 0 {
+		run.respond(c, ctx, req, modelName, turns, evidence)
+		return
 	}
 	completion, err := assistantComplete(ctx, req.ChannelID, modelName, buildAssistantSystemPrompt(evidence), turns)
 	if err != nil {

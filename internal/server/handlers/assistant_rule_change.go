@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	adminchannel "github.com/zhizhishu/moxia/internal/admin/channel"
 	adminsetting "github.com/zhizhishu/moxia/internal/admin/setting"
+	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/server/resp"
@@ -60,17 +62,8 @@ func assistantApplyRule(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, "请在小墨窗口核对规则、输入密码并确认")
 		return
 	}
-	admin, ok := middleware.CurrentUser(c)
-	if !ok || !admin.IsActive() || !admin.IsAdmin() || admin.ID <= 0 {
-		resp.Error(c, http.StatusForbidden, "需要已登录的管理员")
-		return
-	}
-	if retry, allowed := middleware.AllowSensitiveUserAction(c, "assistant_rule", admin.ID); !allowed {
-		middleware.RespondRateLimited(c, retry, "确认次数过多，请稍后重试")
-		return
-	}
-	if err := admin.ComparePassword(in.Password); err != nil {
-		resp.Error(c, http.StatusForbidden, "管理员密码不正确")
+	admin, ok := confirmAssistantEdit(c, in.Password)
+	if !ok {
 		return
 	}
 	in.Password = ""
@@ -80,6 +73,58 @@ func assistantApplyRule(c *gin.Context) {
 		return
 	}
 	resp.Success(c, gin.H{"revision": updated.Revision, "change_id": updated.Last.ID, "rule_id": updated.Last.RuleID})
+}
+
+func confirmAssistantEdit(c *gin.Context, password string) (model.User, bool) {
+	admin, ok := middleware.CurrentUser(c)
+	if !ok || !admin.IsActive() || !admin.IsAdmin() || admin.ID <= 0 {
+		resp.Error(c, http.StatusForbidden, "需要已登录的管理员")
+		return model.User{}, false
+	}
+	if retry, allowed := middleware.AllowSensitiveUserAction(c, "assistant_rule", admin.ID); !allowed {
+		middleware.RespondRateLimited(c, retry, "确认次数过多，请稍后重试")
+		return model.User{}, false
+	}
+	if err := admin.ComparePassword(password); err != nil {
+		resp.Error(c, http.StatusForbidden, "管理员密码不正确")
+		return model.User{}, false
+	}
+	return admin, true
+}
+
+// This endpoint is never exposed as a model tool. Recompute the proposal from
+// the current channel, then require the exact before value AND whole revision.
+func assistantApplyMapping(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if !requireAdminLogin(c) {
+		return
+	}
+	var in struct {
+		ChannelID        int    `json:"channel_id"`
+		ExpectedRevision *int   `json:"expected_revision"`
+		Client           string `json:"client"`
+		AliasOnly        bool   `json:"alias_only"`
+		Before           string `json:"before"`
+		After            string `json:"after"`
+		Password         string `json:"password"`
+		Confirm          bool   `json:"confirm"`
+	}
+	if bindAssistantJSON(c, &in, 8<<10) != nil || !in.Confirm || in.ExpectedRevision == nil || in.ChannelID <= 0 || in.Before == "" || in.Password == "" || len(in.Password) > 72 {
+		resp.Error(c, http.StatusBadRequest, "请确认这一条映射并输入当前密码")
+		return
+	}
+	if _, ok := confirmAssistantEdit(c, in.Password); !ok {
+		return
+	}
+	in.Password = ""
+	ctx := c.Request.Context()
+	edit := adminchannel.MappingEdit{ChannelID: in.ChannelID, Revision: *in.ExpectedRevision, Client: in.Client, Before: in.Before, After: in.After, AliasOnly: in.AliasOnly}
+	rev, pending, err := adminchannel.ApplyMapping(ctx, edit)
+	if err != nil {
+		mappingError(c, err)
+		return
+	}
+	resp.Success(c, gin.H{"channel_id": in.ChannelID, "client": in.Client, "before": in.Before, "after": in.After, "revision": rev, "sync_pending": pending})
 }
 
 func auditSettingHistory(c *gin.Context) {

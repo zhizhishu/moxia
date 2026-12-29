@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,7 +33,15 @@ type Completion struct {
 	OutputTokens int64  `json:"output_tokens"`
 }
 
-// assistantCompletionTimeout bounds the channel lookup and the upstream turn.
+// addUsage clamps each turn independently; do not let upstream counts wrap.
+func (c *Completion) addUsage(usage *transformermodel.Usage) {
+	if usage != nil {
+		c.InputTokens += min(max(0, usage.PromptTokens), math.MaxInt64-c.InputTokens)
+		c.OutputTokens += min(max(0, usage.CompletionTokens), math.MaxInt64-c.OutputTokens)
+	}
+}
+
+// assistantCompletionTimeout bounds the channel lookup and all upstream turns.
 const assistantCompletionTimeout = 120 * time.Second
 
 const assistantUserAgent = "moxia-admin-assistant/1.0"
@@ -50,15 +59,19 @@ var (
 type chatCompletionSender func(ctx context.Context, channel dbmodel.Channel, modelName, system string, turns []Turn) (Completion, error)
 
 type assistantChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string            `json:"role"`
+	Content    string            `json:"content,omitempty"`
+	ToolCalls  *[1]agentToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string            `json:"tool_call_id,omitempty"`
 }
 
 type assistantChatRequest struct {
-	Model     string                 `json:"model"`
-	Stream    bool                   `json:"stream"`
-	Messages  []assistantChatMessage `json:"messages"`
-	MaxTokens int                    `json:"max_tokens"`
+	Model             string                 `json:"model"`
+	Stream            bool                   `json:"stream"`
+	Messages          []assistantChatMessage `json:"messages"`
+	MaxTokens         int                    `json:"max_tokens"`
+	Tools             []agentToolDefinition  `json:"tools,omitempty"`
+	ParallelToolCalls *bool                  `json:"parallel_tool_calls,omitempty"`
 }
 
 // Complete sends one ordinary, non-streaming chat turn through the fixed
@@ -70,6 +83,13 @@ func Complete(ctx context.Context, channelID int, modelName, system string, turn
 }
 
 func complete(ctx context.Context, channelID int, modelName, system string, turns []Turn, send chatCompletionSender) (Completion, error) {
+	result, err := withAssistantTarget(ctx, channelID, modelName, system, turns, send)
+	return result, sanitizeCompletionError(err)
+}
+
+// Keep the same validated target and deadline for the entire conversation.
+// The caller owns error mapping: agent callbacks can return handler errors.
+func withAssistantTarget(ctx context.Context, channelID int, modelName, system string, turns []Turn, send chatCompletionSender) (Completion, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -105,13 +125,10 @@ func complete(ctx context.Context, channelID int, modelName, system string, turn
 		return Completion{}, err
 	}
 	completion, err := send(ctx, *channel, requestModel, system, turns)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return Completion{}, ctxErr
-		}
-		return Completion{}, sanitizeCompletionError(err)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return Completion{}, ctxErr
 	}
-	if err := ctx.Err(); err != nil {
+	if err != nil {
 		return Completion{}, err
 	}
 	return completion, nil
@@ -170,6 +187,10 @@ func sanitizeCompletionError(err error) error {
 }
 
 func buildChatCompletionBody(modelName, system string, turns []Turn) ([]byte, error) {
+	return json.Marshal(newAssistantChatRequest(modelName, system, turns))
+}
+
+func newAssistantChatRequest(modelName, system string, turns []Turn) assistantChatRequest {
 	messages := make([]assistantChatMessage, 0, len(turns)+1)
 	if strings.TrimSpace(system) != "" {
 		messages = append(messages, assistantChatMessage{Role: "system", Content: system})
@@ -180,8 +201,7 @@ func buildChatCompletionBody(modelName, system string, turns []Turn) ([]byte, er
 			Content: turn.Content,
 		})
 	}
-	body := assistantChatRequest{Model: modelName, Stream: false, Messages: messages, MaxTokens: 4096}
-	return json.Marshal(body)
+	return assistantChatRequest{Model: modelName, Stream: false, Messages: messages, MaxTokens: 4096}
 }
 
 // relayChatCompletion always enters through the OpenAI Chat inbound shape and
@@ -195,6 +215,11 @@ func relayChatCompletion(ctx context.Context, channel dbmodel.Channel, modelName
 	if err != nil {
 		return Completion{}, errCompletionFailed
 	}
+	receipt, resp := relayAssistantRequest(ctx, channel, body)
+	return completionFromRelayResult(ctx, receipt, resp)
+}
+
+func relayAssistantRequest(ctx context.Context, channel dbmodel.Channel, body []byte) (*relay.ChannelTestReceipt, *transformermodel.InternalLLMResponse) {
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
@@ -212,37 +237,68 @@ func relayChatCompletion(ctx context.Context, channel dbmodel.Channel, modelName
 	ginCtx.Set("request_ip", "127.0.0.1")
 	ginCtx.Set("supported_models", "")
 	relay.HandlerForChannelTest(inbound.InboundTypeOpenAIChat, ginCtx, channel)
-	return completionFromRelayResult(ctx, receipt, relay.InternalTestResponse(ginCtx))
+	return receipt, relay.InternalTestResponse(ginCtx)
 }
 
 func completionFromRelayResult(ctx context.Context, receipt *relay.ChannelTestReceipt, resp *transformermodel.InternalLLMResponse) (Completion, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return Completion{}, err
-		}
-	}
-	if receipt == nil || !receipt.Settled || !receipt.Success {
-		return Completion{}, errCompletionFailed
+	if err := checkAssistantReceipt(ctx, receipt); err != nil {
+		return Completion{}, err
 	}
 	return extractCompletion(resp)
 }
 
-func extractCompletion(resp *transformermodel.InternalLLMResponse) (Completion, error) {
+func checkAssistantReceipt(ctx context.Context, receipt *relay.ChannelTestReceipt) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if receipt == nil || !receipt.Settled || !receipt.Success {
+		return errCompletionFailed
+	}
+	return nil
+}
+
+func checkAssistantResponse(resp *transformermodel.InternalLLMResponse) error {
 	if resp == nil || resp.Error != nil || strings.TrimSpace(resp.Object) == "[DONE]" || resp.IsEmbeddingResponse() {
-		return Completion{}, errCompletionFailed
+		return errCompletionFailed
 	}
 	if status := strings.ToLower(strings.TrimSpace(resp.ResponsesStatus)); status != "" && status != "completed" {
-		return Completion{}, errReplyIncomplete
+		return errReplyIncomplete
+	}
+	if len(resp.AnthropicNativeBlocks) != 0 {
+		return errToolCallRejected
+	}
+	return nil
+}
+
+func checkAssistantStop(reason string, tool bool) error {
+	switch reason {
+	case "stop", "end_turn", "stop_sequence":
+		if !tool {
+			return nil
+		}
+	case "tool_calls", "tool_use":
+		if tool {
+			return nil
+		}
+	case "function_call", "server_tool_use":
+		return errToolCallRejected
+	case "length", "max_tokens":
+		return errReplyTruncated
+	default:
+		return errReplyIncomplete
+	}
+	return errToolCallRejected
+}
+
+func extractCompletion(resp *transformermodel.InternalLLMResponse) (Completion, error) {
+	if err := checkAssistantResponse(resp); err != nil {
+		return Completion{}, err
 	}
 	if reason := normalizedOptionalString(resp.AnthropicStopReason); reason != "" {
-		switch reason {
-		case "end_turn", "stop_sequence", "stop":
-		case "max_tokens", "length":
-			return Completion{}, errReplyTruncated
-		case "tool_use", "server_tool_use", "tool_calls", "function_call":
-			return Completion{}, errToolCallRejected
-		default:
-			return Completion{}, errReplyIncomplete
+		if err := checkAssistantStop(reason, false); err != nil {
+			return Completion{}, err
 		}
 	}
 	if len(resp.Choices) == 0 {
@@ -250,16 +306,8 @@ func extractCompletion(resp *transformermodel.InternalLLMResponse) (Completion, 
 	}
 	choice := selectAssistantChoice(resp.Choices)
 	if reason := normalizedOptionalString(choice.FinishReason); reason != "" {
-		switch reason {
-		case "stop", "end_turn", "stop_sequence":
-		case "length", "max_tokens":
-			return Completion{}, errReplyTruncated
-		case "tool_calls", "function_call", "tool_use", "server_tool_use":
-			return Completion{}, errToolCallRejected
-		case "content_filter", "refusal":
-			return Completion{}, errReplyIncomplete
-		default:
-			return Completion{}, errReplyIncomplete
+		if err := checkAssistantStop(reason, false); err != nil {
+			return Completion{}, err
 		}
 	}
 	message := choice.Message
@@ -269,7 +317,7 @@ func extractCompletion(resp *transformermodel.InternalLLMResponse) (Completion, 
 	if message == nil {
 		return Completion{}, errReplyEmpty
 	}
-	if len(message.ToolCalls) > 0 || message.FunctionCall != nil {
+	if len(message.ToolCalls) > 0 || hasUnsupportedAssistantTool(message) {
 		return Completion{}, errToolCallRejected
 	}
 	text, hasToolPart := visibleAssistantText(message)
@@ -281,17 +329,35 @@ func extractCompletion(resp *transformermodel.InternalLLMResponse) (Completion, 
 		return Completion{}, errReplyEmpty
 	}
 	completion := Completion{Reply: reply}
-	if resp.Usage != nil {
-		completion.InputTokens = resp.Usage.PromptTokens
-		completion.OutputTokens = resp.Usage.CompletionTokens
-		if completion.InputTokens < 0 {
-			completion.InputTokens = 0
-		}
-		if completion.OutputTokens < 0 {
-			completion.OutputTokens = 0
+	completion.addUsage(resp.Usage)
+	return completion, nil
+}
+
+// A Responses tool slot is only metadata for an existing Chat tool call. Never
+// interpret native/server tool output or a legacy function as an ordinary call.
+func hasUnsupportedAssistantTool(message *transformermodel.Message) bool {
+	if message.FunctionCall != nil || message.ToolCallID != nil || message.ToolCallName != nil || message.ToolCallIsError != nil ||
+		len(message.ResponsesWebSearchItems) != 0 || len(message.ResponsesWebSearchEvents) != 0 {
+		return true
+	}
+	seen := false
+	for _, slot := range message.ResponsesOutputSlots {
+		switch slot.Kind {
+		case "reasoning":
+		case "message":
+			if len(message.ToolCalls) != 0 && strings.TrimSpace(slot.Text) != "" {
+				return true
+			}
+		case "tool_call":
+			if seen || len(message.ToolCalls) != 1 || slot.Index != 0 {
+				return true
+			}
+			seen = true
+		default:
+			return true
 		}
 	}
-	return completion, nil
+	return false
 }
 
 // visibleAssistantText extracts only user-visible text from the final message.
@@ -303,7 +369,7 @@ func visibleAssistantText(message *transformermodel.Message) (string, bool) {
 	}
 	for _, part := range message.Content.MultipleContent {
 		switch strings.ToLower(strings.TrimSpace(part.Type)) {
-		case "tool_use", "server_tool_use", "tool_call", "function_call", "custom_tool_call", "tool_result":
+		case "tool_use", "server_tool_use", "tool_call", "function_call", "custom_tool_call", "tool_result", "mcp_tool_call", "web_search_call", "image_generation_call":
 			return "", true
 		}
 	}
