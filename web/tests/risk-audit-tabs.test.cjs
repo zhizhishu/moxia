@@ -72,6 +72,7 @@ test('three segments keep scope and feedback in review, then reply and records',
         './risk-rules': { renderRiskRules: show('rules') },
         './reply-guard-card': { ReplyGuardCard: 'ReplyGuardCard' },
         './operator-controls': { OperatorControls: 'OperatorControls' },
+        './change-history': { ChangeHistory: 'ChangeHistory' },
         './risk-cost': { renderRiskCost: (_, options) => { calls.push(options.defaultOpen); return null; } },
         './risk-records': { renderRiskRecords: show('records') },
     });

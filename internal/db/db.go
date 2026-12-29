@@ -152,6 +152,8 @@ func InitDB(dbType, dsn string, debug bool) error {
 		// 风控审查逐笔记账（next-1129 第 8 件，平台自担费用口径）。
 		&model.RequestAuditRecord{},
 		&model.AuditSettingChange{},
+		&model.AssistantMemory{},
+		&model.AuditReview{},
 		// 凭据脱敏实证遥测（redact_events）：同样只走这份名单，每次启动对齐结构
 		// （migrate/039 只兜底跑了一半的库）。这张表不进备份。
 		&model.RedactEvent{},

@@ -206,6 +206,16 @@ func UserDelete(id int, actorID int, ctx context.Context) error {
 		tx.Rollback()
 		return fmt.Errorf("failed to delete user client fingerprints: %w", err)
 	}
+	// A removed administrator's preferences and private annotations must
+	// not survive a subsequent account using the same numeric ID.
+	if err := tx.Where("admin_id = ?", id).Delete(&model.AssistantMemory{}).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := tx.Where("admin_id = ?", id).Delete(&model.AuditReview{}).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
 	if err := tx.Delete(&model.User{}, id).Error; err != nil {
 		tx.Rollback()
 		return fmt.Errorf("failed to delete user: %w", err)

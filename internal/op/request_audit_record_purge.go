@@ -64,12 +64,17 @@ func RequestAuditRecordPurge(ctx context.Context, now time.Time, rowRetention ti
 	}
 	return maintenancePurgeBatch(ctx, 200, func(tx *gorm.DB) *gorm.DB {
 		return tx.Model(&model.RequestAuditRecord{}).Where("created_at < ?", cutoff)
-	}, func(q *gorm.DB) *gorm.DB { return q.Delete(&model.RequestAuditRecord{}) })
+	}, func(q *gorm.DB) *gorm.DB { return q.Delete(&model.RequestAuditRecord{}) }, func(tx *gorm.DB, ids []int64) error {
+		// Clean only confirmed deletions, in the same transaction. No foreign
+		// key is assumed, and a candidate may have become ineligible.
+		remaining := tx.Model(&model.RequestAuditRecord{}).Select("id").Where("id IN ?", ids)
+		return tx.Where("record_id IN ? AND record_id NOT IN (?)", ids, remaining).Delete(&model.AuditReview{}).Error
+	})
 }
 
 // One bounded transaction per tick. Reapply the eligibility predicate on write;
 // a changed row must not be purged merely because it appeared in the candidate set.
-func maintenancePurgeBatch(ctx context.Context, limit int, scope func(*gorm.DB) *gorm.DB, apply func(*gorm.DB) *gorm.DB) (int64, error) {
+func maintenancePurgeBatch(ctx context.Context, limit int, scope func(*gorm.DB) *gorm.DB, apply func(*gorm.DB) *gorm.DB, after ...func(*gorm.DB, []int64) error) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
@@ -82,7 +87,15 @@ func maintenancePurgeBatch(ctx context.Context, limit int, scope func(*gorm.DB) 
 		}
 		res := apply(scope(tx).Where("id IN ?", ids))
 		affected = res.RowsAffected
-		return res.Error
+		if res.Error != nil {
+			return res.Error
+		}
+		for _, fn := range after {
+			if err := fn(tx, ids); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return 0, err

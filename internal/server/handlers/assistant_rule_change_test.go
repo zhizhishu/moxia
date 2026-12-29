@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	adminsetting "github.com/zhizhishu/moxia/internal/admin/setting"
@@ -109,6 +110,29 @@ func TestAssistantRuleConfirmationAndNativeVersion(t *testing.T) {
 		if !strings.Contains(cur.Value, part) {
 			t.Errorf("lost %s", part)
 		}
+	}
+	var changeRow model.AuditSettingChange
+	if err := db.GetDB().First(&changeRow, change.ChangeID).Error; err != nil {
+		t.Fatal(err)
+	}
+	changedAt := changeRow.CreatedAt.Add(-time.Hour)
+	if err := db.GetDB().Model(&changeRow).Update("created_at", changedAt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GetDB().Exec("UPDATE audit_setting_changes SET created_at = ? WHERE id < ?", changeRow.CreatedAt.Add(-2*time.Hour), change.ChangeID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []struct {
+		method, hit, verdict string
+		offset               int
+	}{{"decisions", "one_two", "pass", -5}, {"decisions", "one,other", "block", 1}, {"openai", "one", "block", 2}, {"decisions", "", "unaudited", 3}} {
+		if err := db.GetDB().Create(&model.RequestAuditRecord{Method: entry.method, RulesHit: entry.hit, Verdict: entry.verdict, CreatedAt: changedAt.Add(time.Duration(entry.offset) * time.Second)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	trend, err := op.ObserveAuditChange(e.ctx, uint64(change.ChangeID), time.Now())
+	if err != nil || trend.Before.Reviewed != 1 || trend.Before.Hits != 0 || trend.After.Hits != 1 || trend.After.Reviewed != 1 || trend.After.Unaudited != 1 {
+		t.Fatalf("trend=%+v err=%v", trend, err)
 	}
 	if readChoices().Rules[0].Previous != "old instruction" {
 		t.Fatal("no undo source")

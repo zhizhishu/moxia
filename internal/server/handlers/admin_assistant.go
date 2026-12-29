@@ -21,7 +21,7 @@ import (
 
 // admin_assistant.go — 管理员站内管理助手接口。
 //
-// 三个端点全部走管理端鉴权（Auth + AdminOnly，与 request_audit 同组），
+// 助手端点全部走管理端鉴权（Auth + AdminOnly，与 request_audit 同组），
 // 浏览器 Cookie 凭证的全局 CSRF 校验由 middleware.Auth 保留；响应一律 no-store。
 // assistant 包只提供数据与模型调用，权限、入参边界、并发与错误脱敏都在这里收口。
 
@@ -75,6 +75,9 @@ func registerAdminAssistantRoutes() {
 			router.NewRoute("/chat", http.MethodPost).
 				Handle(chatWithAssistant),
 		).
+		AddRoute(router.NewRoute("/memories", http.MethodGet).Handle(listAssistantMemories)).
+		AddRoute(router.NewRoute("/memories", http.MethodPost).Handle(saveAssistantMemory)).
+		AddRoute(router.NewRoute("/memories/:id", http.MethodDelete).Handle(forgetAssistantMemory)).
 		AddRoute(router.NewRoute("/rules", http.MethodGet).Handle(assistantEditableRules)).
 		AddRoute(router.NewRoute("/rule/apply", http.MethodPost).Handle(assistantApplyRule)).
 		AddRoute(router.NewRoute("/theme", http.MethodPost).Handle(installAssistantTheme)).
@@ -93,6 +96,7 @@ type assistantChatMessage struct {
 }
 
 type assistantChatRequest struct {
+	MemoryIDs     []uint                 `json:"memory_ids,omitempty"`
 	Scope         string                 `json:"scope"`
 	RecordID      uint                   `json:"record_id"`
 	IncludeSample bool                   `json:"include_sample"`
@@ -202,6 +206,9 @@ func getAssistantContext(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	if req.IncludeSample && !requireAdminLogin(c) {
+		return
+	}
 	scope, err := validateAssistantContextRequest(req)
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
@@ -229,6 +236,9 @@ func chatWithAssistant(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	if (len(req.MemoryIDs) > 0 || req.IncludeSample) && !requireAdminLogin(c) {
+		return
+	}
 	adminID := middleware.CurrentUserID(c)
 	if !acquireAssistantChatSlot(adminID) {
 		resp.Error(c, http.StatusTooManyRequests, "assistant chat is busy, retry later")
@@ -242,6 +252,14 @@ func chatWithAssistant(c *gin.Context) {
 	if err != nil {
 		writeAssistantError(c, err, "assistant context unavailable")
 		return
+	}
+	if len(req.MemoryIDs) != 0 {
+		memory, err := assistant.SelectedMemory(ctx, adminID, scope, req.MemoryIDs)
+		if err != nil {
+			privateDataError(c, err)
+			return
+		}
+		evidence.Lines = append(evidence.Lines, memory...)
 	}
 	completion, err := assistantComplete(ctx, req.ChannelID, modelName, buildAssistantSystemPrompt(evidence), turns)
 	if err != nil {

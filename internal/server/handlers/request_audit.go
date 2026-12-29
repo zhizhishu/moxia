@@ -32,6 +32,8 @@ func registerRequestAuditRoutes() {
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).
 		AddRoute(router.NewRoute("/changes", http.MethodGet).Handle(auditSettingHistory)).
+		AddRoute(router.NewRoute("/reviews/:id", http.MethodGet).Handle(getAuditReview)).
+		AddRoute(router.NewRoute("/reviews", http.MethodPost).Handle(saveAuditReview)).
 		AddRoute(
 			router.NewRoute("/records", http.MethodGet).
 				Handle(listRequestAuditRecords),

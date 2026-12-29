@@ -3,6 +3,8 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	adminsetting "github.com/zhizhishu/moxia/internal/admin/setting"
@@ -85,6 +87,24 @@ func auditSettingHistory(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
+	if raw, ok := c.GetQuery("change_id"); ok {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 {
+			resp.Error(c, http.StatusBadRequest, "请选择有效的变更")
+			return
+		}
+		trend, err := op.ObserveAuditChange(c.Request.Context(), id, time.Now())
+		if errors.Is(err, op.ErrAuditChangeNotFound) {
+			resp.Error(c, http.StatusNotFound, "没有对应的规则变更")
+			return
+		}
+		if err != nil {
+			resp.Error(c, http.StatusInternalServerError, "读取变更前后的记录失败")
+			return
+		}
+		resp.Success(c, trend)
+		return
+	}
 	rows, err := op.RecentAuditChanges(c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, "读取变更记录失败")
