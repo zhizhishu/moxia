@@ -7,8 +7,37 @@ export type PetReply = { reply: string; input_tokens: number; output_tokens: num
 export type PetScope = 'none' | 'overview' | 'audit' | 'audit_record' | 'channels' | 'prompts' | 'detection' | 'logs';
 export type PetContext = { scope: PetScope; record_id?: number; include_sample?: boolean };
 export const PET_BASE = '/api/v1/assistant';
-export const PET_RECORD = 'moxia:assistant:record';
-export const PET_DRAFT = 'moxia:assistant:draft';
+export type MemoryScope = Exclude<PetScope, 'audit_record' | 'none'>;
+export type PetMemory = { id: number; scope: MemoryScope; text: string };
+
+export function memoryScope(scope: PetScope): MemoryScope | undefined {
+    if (scope === 'none') return undefined;
+    return scope === 'audit_record' ? 'audit' : scope;
+}
+
+export function memoryIssue(value: string) {
+    const text = value.trim();
+    if (!text) return '请输入一条偏好。';
+    if (Array.from(text).length > 240) return '偏好最多 240 字。';
+    const secret = /\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|AIza|xox[baprs]-|Bearer\s+|Basic\s+)[\w.+=/-]+|-----BEGIN [\w ]*PRIVATE KEY|eyJ[\w-]+\.[\w-]+\.|:\/\/[^\s/]+:[^\s/]+@/i;
+    const assignment = /(?:(?:api|private|access)[ _-]?key|authorization|password|passwd|secret|token|cookie|密钥|私钥|秘钥|口令|密码|令牌)["']?\s*(?:[=:：]|是|为|\s)\s*\S+/i;
+    const opaque = text.match(/[A-Za-z\d_+/=-]{32,}/g)?.some(word => /[a-z]/i.test(word) && /\d/.test(word));
+    if (secret.test(text) || assignment.test(text) || opaque) return '偏好中不能包含密钥或密码。';
+    return '';
+}
+
+// Use known labels only. Never turn a sample or a rule name into an instruction.
+export function recordSuggestion({ lines = [] }: PetEvidence) {
+    const has = (prefix: string) => lines.some(line => line.startsWith(prefix));
+    if (has('政策事件：')) return '核查这次政策事件：哪些是上游拒绝，哪些是站内处理？';
+    if (has('结论：未审')) return '这条记录显示未审。请核对放行原因和缺失的审查步骤。';
+    if (has('方法：reply_local')) return '核对回复拦截的依据，区分回复命中与请求命中。';
+    if (has('结论：拦截') && has('命中规则：无')) return '没有记录命中规则，拦截依据是什么？请列出仍需核实的证据。';
+    if (has('方法：decisions（决策模型）')) return '核对决策模型的分数、命中规则和结论是否一致，指出可能的误判。';
+    if (has('方法：local')) return '核对本地规则的命中依据和最终结论，哪些情况可能误判？';
+    if (has('方法：openai')) return '核对 OpenAI 审核的分数和处理结果，有哪些依据还不能确定？';
+    return '核对本条记录的处理经过和结论，区分已知事实与待查项。';
+}
 
 export function defaultScope(route: string): PetScope {
     switch (route) {
@@ -26,10 +55,10 @@ export function targetKey(t: PetTarget) {
     return JSON.stringify([t.channel_id, t.model]);
 }
 
-export function petPreference(userID: number, key: string, value?: string): string {
+export function petPreference(userID: number, key: 'hidden' | 'model' | 'skin', value?: string): string {
     const name = 'moxia.admin-pet.' + key + '.' + userID;
     try {
-        const store = key === 'hidden' || key === 'feedback' ? sessionStorage : localStorage;
+        const store = key === 'hidden' ? sessionStorage : localStorage;
         if (value !== undefined) store.setItem(name, value);
         return store.getItem(name) ?? '';
     } catch { return ''; }
@@ -54,8 +83,21 @@ export const petAPI = {
     targets: (signal: AbortSignal) => apiClient.get<PetTarget[]>(PET_BASE + '/targets', undefined, { signal }),
     evidence: (scope: PetContext, signal: AbortSignal) =>
         apiClient.post<PetEvidence>(PET_BASE + '/context', scope, undefined, { signal }),
-    chat: (target: PetTarget, scope: PetContext, messages: PetTurn[], signal: AbortSignal) =>
-        apiClient.post<PetReply>(PET_BASE + '/chat', {
+    memories: (scope: MemoryScope, signal: AbortSignal) =>
+        apiClient.get<{ items: PetMemory[] }>(PET_BASE + '/memories', { scope }, { signal }),
+    saveMemory: (scope: MemoryScope, value: string, id?: number) => {
+        const issue = memoryIssue(value);
+        if (issue) throw new Error(issue);
+        return apiClient.post<PetMemory>(PET_BASE + '/memories', {
+            scope, text: value.trim(), ...(id === undefined ? {} : { id }),
+        });
+    },
+    forgetMemory: (id: number) => apiClient.delete<{ deleted: true }>(PET_BASE + '/memories/' + id),
+    chat: (target: PetTarget, scope: PetContext, messages: PetTurn[], signal: AbortSignal, memoryIDs: readonly number[] = []) => {
+        const ids = [...new Set(memoryIDs)].filter(id => Number.isSafeInteger(id) && id > 0).slice(0, 3);
+        return apiClient.post<PetReply>(PET_BASE + '/chat', {
             ...scope, channel_id: target.channel_id, model: target.model, messages,
-        }, undefined, { signal }),
+            ...(memoryScope(scope.scope) && ids.length ? { memory_ids: ids } : {}),
+        }, undefined, { signal });
+    },
 };
