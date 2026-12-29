@@ -210,7 +210,7 @@ func sensitiveLimitRules(action, ip string, userID int) []authLimitRule {
 
 func AllowSensitiveUserAction(c *gin.Context, action string, userID int) (retryAfterSec int, allowed bool) {
 	switch action {
-	case "change_password", "redeem":
+	case "change_password", "redeem", "assistant_rule":
 		return authLimits.allow(sensitiveLimitRules(action, authLimitIP(c), userID), false)
 	default:
 		return 1, false

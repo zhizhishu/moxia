@@ -110,7 +110,12 @@ func getSettingList(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.Success(c, settings)
+	versions, err := adminsetting.ListAuditVersions(c.Request.Context(), settings)
+	if err != nil {
+		resp.Error(c, http.StatusInternalServerError, "读取审查版本失败")
+		return
+	}
+	resp.Success(c, versions)
 }
 
 // getSettingSecret returns the PLAINTEXT of the ONE secret the Settings page must be
@@ -148,9 +153,22 @@ func getSettingSecret(c *gin.Context) {
 }
 
 func setSetting(c *gin.Context) {
-	var setting model.Setting
-	if err := c.ShouldBindJSON(&setting); err != nil {
+	var req struct {
+		model.Setting
+		ExpectedRevision string `json:"expected_revision"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	setting := req.Setting
+	if op.VersionedAuditKey(setting.Key) {
+		updated, err := adminsetting.SaveAudit(c.Request.Context(), setting, req.ExpectedRevision, middleware.CurrentUserID(c))
+		if err != nil {
+			auditSettingError(c, err)
+			return
+		}
+		resp.Success(c, updated)
 		return
 	}
 	// Red-team prompts are executable experiment settings. The general settings

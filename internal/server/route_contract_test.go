@@ -21,7 +21,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
-// Frozen independently: 43 files, 66 groups, 317 unique METHOD FullPath pairs.
+// Frozen independently: 43 files, 66 groups, 320 unique METHOD FullPath pairs.
 // Never regenerate from the engine; MCP endpoints belong to Start, not this set.
 const routeContractBaseline = `DELETE /api/v1/access-plan/billing-model-rule/delete/:id
 DELETE /api/v1/access-plan/billing-profile/delete/:id
@@ -50,6 +50,7 @@ GET /api/v1/apikey/login
 GET /api/v1/apikey/models
 GET /api/v1/apikey/stats
 GET /api/v1/apikey/usage
+GET /api/v1/assistant/rules
 GET /api/v1/assistant/targets
 GET /api/v1/assistant/theme/:name
 GET /api/v1/channel/attempts
@@ -112,6 +113,7 @@ GET /api/v1/redteam-lab/v2/cases/:caseID
 GET /api/v1/redteam-lab/v2/cases/:caseID/revisions
 GET /api/v1/redteam-lab/v2/runs
 GET /api/v1/redteam-lab/v2/runs/:runID
+GET /api/v1/request-audit/changes
 GET /api/v1/request-audit/cost
 GET /api/v1/request-audit/records
 GET /api/v1/routing/snapshot
@@ -197,6 +199,7 @@ POST /api/v1/apikey/create
 POST /api/v1/apikey/update
 POST /api/v1/assistant/chat
 POST /api/v1/assistant/context
+POST /api/v1/assistant/rule/apply
 POST /api/v1/assistant/theme
 POST /api/v1/channel/create
 POST /api/v1/channel/enable
@@ -342,7 +345,7 @@ PUT /api/v1/redteam-lab/config
 PUT /api/v1/user-limits/:id`
 
 const routeContractFiles = `access_plan.go 1 26
-admin_assistant.go 1 5
+admin_assistant.go 1 7
 apikey.go 2 9
 batch_image.go 1 10
 channel.go 2 13
@@ -372,7 +375,7 @@ redeem.go 2 5
 redteam_lab.go 1 5
 redteam_lab_v2.go 1 10
 relay.go 3 7
-request_audit.go 1 4
+request_audit.go 1 5
 request_control.go 2 5
 routing_trace.go 2 2
 setting.go 1 7
@@ -417,8 +420,8 @@ func TestRouteContractRegisterAllOnTwoEngines(t *testing.T) {
 func routeContractWant(t *testing.T) []string {
 	t.Helper()
 	want := strings.Split(routeContractBaseline, "\n")
-	if len(want) != 317 || !sort.StringsAreSorted(want) {
-		t.Fatal("frozen baseline must have 317 sorted entries")
+	if len(want) != 320 || !sort.StringsAreSorted(want) {
+		t.Fatal("frozen baseline must have 320 sorted entries")
 	}
 	for i := 1; i < len(want); i++ {
 		if want[i] == want[i-1] {

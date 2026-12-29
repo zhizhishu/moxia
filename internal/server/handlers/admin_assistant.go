@@ -75,6 +75,8 @@ func registerAdminAssistantRoutes() {
 			router.NewRoute("/chat", http.MethodPost).
 				Handle(chatWithAssistant),
 		).
+		AddRoute(router.NewRoute("/rules", http.MethodGet).Handle(assistantEditableRules)).
+		AddRoute(router.NewRoute("/rule/apply", http.MethodPost).Handle(assistantApplyRule)).
 		AddRoute(router.NewRoute("/theme", http.MethodPost).Handle(installAssistantTheme)).
 		AddRoute(router.NewRoute("/theme/:name", http.MethodGet).Handle(serveAssistantTheme))
 }

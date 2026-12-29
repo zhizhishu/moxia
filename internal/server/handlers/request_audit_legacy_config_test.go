@@ -190,7 +190,11 @@ func TestRequestAuditLegacyConfigUpgrade(t *testing.T) {
 	t.Run("save_still_requires_channel_and_model", func(t *testing.T) {
 		save := func(raw string) *httptest.ResponseRecorder {
 			t.Helper()
-			body, err := json.Marshal(model.Setting{Key: model.SettingKeyRequestAudit, Value: raw})
+			current, err := op.ReadAuditSetting(ctx, model.SettingKeyRequestAudit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(gin.H{"key": model.SettingKeyRequestAudit, "value": raw, "expected_revision": current.Revision})
 			if err != nil {
 				t.Fatal(err)
 			}

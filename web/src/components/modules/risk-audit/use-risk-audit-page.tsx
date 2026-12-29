@@ -19,6 +19,7 @@ import { RECORD_VERDICT_LABEL_KEY, recordPartiallyUncovered, recordVerdictKind, 
 import { mergePresetPack, type PresetPackId } from './rule-presets';
 import { auditCostTotals } from './cost-series';
 import { createConfigSaveQueue } from './save-queue';
+import { useAuditVersion } from './use-audit-version';
 import { buildChannelModelOptions, type AuditModels } from './model-options';
 import { mappingExposure } from '../channel/form/model-mapping';
 
@@ -91,13 +92,13 @@ const configUpdater = (update: ConfigUpdate) => (typeof update === 'function' ? 
  * `pageLocale` 是页面当前语言标签（zh-Hans / zh-Hant / en），给预设包挑语言；hook 自己不读 useLocale。 */
 export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', presetLogID?: number) {
     const t = useTranslations('riskAudit');
-    const { raw, config, error, isLoading, refetch, baseRaw = '' } = useRequestAuditSetting();
+    const { raw, config, error, isLoading, refetch, baseRaw = '', auditRevision, baseRevision } = useRequestAuditSetting();
     const setSetting = useSetSetting();
     const { data: channelItems = [], isLoading: channelsLoading } = useChannelList();
     const { data: keys = [], isLoading: keysLoading } = useAPIKeyList();
 
     const [draft, setDraft] = useState<RequestAuditConfig>(config);
-    const revision = JSON.stringify([raw, baseRaw]);
+    const revision = JSON.stringify([raw, baseRaw, auditRevision, baseRevision]);
     const [syncedRaw, setSyncedRaw] = useState(revision);
     const [baseDraft, setBaseDraft] = useState<DecisionBaseConfig | null>(null);
     const base = baseDraft ?? { channel_id: config.channel_id, model: config.model, timeout_seconds: parseDecisionBase(baseRaw).timeout_seconds };
@@ -106,11 +107,13 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
     const [recordLogID, setRecordLogID] = useState(presetLogID);
     const [detailLogID, setDetailLogID] = useState<number>();
     const [saveQueue] = useState(() => createConfigSaveQueue<RequestAuditConfig>());
-    if (revision !== syncedRaw && !saveQueue.busy() && !baseSaving) {
+    const [editing, setEditing] = useState<{ mode: 'create' | 'edit'; rule: RequestAuditRule } | null>(null);
+    const versions = useAuditVersion(auditRevision, baseRevision, refetch);
+    if (revision !== syncedRaw && !saveQueue.busy() && !baseSaving && !editing && !baseDraft) {
+        versions.sync(auditRevision, baseRevision);
         setSyncedRaw(revision);
         setDraft(config);
     }
-    const [editing, setEditing] = useState<{ mode: 'create' | 'edit'; rule: RequestAuditRule } | null>(null);
 
     const [recordsPage, setRecordsPage] = useState(1);
     const [expandedRecords, setExpandedRecords] = useState<Set<number>>(new Set());
@@ -177,11 +180,11 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
         try { payload = serializeRequestAuditConfig(candidate, Boolean(baseRaw)); }
         catch (err) { toast.error(t('saveFailed'), { description: (err as Error).message }); return; }
         const next = saveQueue.enqueue(() => candidate, draft, (_value, done) => setSetting.mutate(
-            { key: REQUEST_AUDIT_SETTING_KEY, value: payload },
+            { key: REQUEST_AUDIT_SETTING_KEY, value: payload, expected_revision: versions.audit },
             {
-                onSuccess: () => { done(true); onSaved?.(); toast.success(successMessage ?? t('saved')); },
+                onSuccess: (saved) => { versions.accept(saved); done(true); onSaved?.(); toast.success(successMessage ?? t('saved')); },
                 onError: (mutateError) => {
-                    done(false);
+                    done(false, versions.onFailure(mutateError));
                     if (!saveQueue.busy()) setDraft(saveQueue.latest() ?? config);
                     toast.error(t('saveFailed'), { description: (mutateError as { message?: string } | null)?.message });
                 },
@@ -199,19 +202,20 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
         setBaseSaving(true);
         let stored = false;
         try {
-            await setSetting.mutateAsync({ key: DECISION_BASE_KEY, value: buildDecisionBaseSetting(base) });
+            versions.acceptBase(await setSetting.mutateAsync({ key: DECISION_BASE_KEY, value: buildDecisionBaseSetting(base), expected_revision: versions.base }));
             stored = true;
             const previous = JSON.parse(raw.trim() || '{}');
             if ('channel_id' in previous || 'model' in previous) {
                 delete previous.channel_id;
                 delete previous.model;
                 previous.decision ??= config.decision ?? { mode: 'block', trigger: 'always' };
-                await setSetting.mutateAsync({ key: REQUEST_AUDIT_SETTING_KEY, value: JSON.stringify(previous) });
+                versions.accept(await setSetting.mutateAsync({ key: REQUEST_AUDIT_SETTING_KEY, value: JSON.stringify(previous), expected_revision: versions.audit }));
             }
             await refetch?.();
             setBaseDraft(null);
             toast.success(t('saved'));
         } catch (err) {
+            versions.onFailure(err);
             toast.error(t(stored ? 'decision.cleanupFailed' : 'saveFailed'), { description: (err as Error).message });
         } finally { setBaseSaving(false); }
     };
@@ -273,8 +277,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
         });
     };
     const removeRule = (id: string) => {
-        if (!saveConfig({ ...draft, rules: draft.rules.filter((rule) => rule.id !== id) }, t('rules.deleted'))) return;
-        setEditing(null);
+        saveConfig({ ...draft, rules: draft.rules.filter((rule) => rule.id !== id) }, t('rules.deleted'), () => setEditing(null));
     };
     const toggleRule = (rule: RequestAuditRule, enabled: boolean) => {
         saveConfig((prev) => ({ ...prev, rules: prev.rules.map((item) => (item.id === rule.id ? { ...item, enabled } : item)) }));

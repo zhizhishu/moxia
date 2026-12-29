@@ -24,6 +24,7 @@ export function useCircuitBreaker() {
     const initialPolicyKeywords = useRef('');
     const [auditConfig, setAuditConfig] = useState('');
     const initialAuditConfig = useRef('');
+    const [auditRevision, setAuditRevision] = useState<string>();
 
     // 主动探测（P3）：开关存 'true'/'false'，上限/停手次数存十进制整数（与后端 seed 默认值同形）。
     const [probeOpen, setProbeOpen] = useState(false);
@@ -81,8 +82,8 @@ export function useCircuitBreaker() {
                 initialPolicyKeywords.current = pk.value;
             }
             const ra = settings.find(s => s.key === 'request_audit');
-            if (ra && ra.value !== initialAuditConfig.current) {
-                queueMicrotask(() => setAuditConfig(ra.value));
+            if (ra && (ra.value !== initialAuditConfig.current || ra.revision !== auditRevision)) {
+                queueMicrotask(() => { setAuditConfig(ra.value); setAuditRevision(ra.revision); });
                 initialAuditConfig.current = ra.value;
             }
             if (th) {
@@ -104,7 +105,7 @@ export function useCircuitBreaker() {
                 }
             }
         }
-    }, [settings]);
+    }, [settings, auditRevision]);
 
     const handleSave = (key: string, value: string, initialValue: string) => {
         if (value === initialValue) return;
@@ -209,8 +210,9 @@ export function useCircuitBreaker() {
             }
         }
         if (compact === initialAuditConfig.current) return;
-        setSetting.mutate({ key: 'request_audit', value: compact }, {
-            onSuccess: () => {
+        setSetting.mutate({ key: 'request_audit', value: compact, expected_revision: auditRevision }, {
+            onSuccess: (saved) => {
+                setAuditRevision(saved?.revision);
                 toast.success(t('saved'));
                 initialAuditConfig.current = compact;
             },
@@ -276,7 +278,7 @@ export function useCircuitBreaker() {
         threshold, setThreshold, initialThreshold,
         cooldown, setCooldown, initialCooldown,
         maxCooldown, setMaxCooldown, initialMaxCooldown,
-        rules, setRules, policyKeywords, setPolicyKeywords, auditConfig, setAuditConfig,
+        rules, setRules, policyKeywords, setPolicyKeywords, auditConfig, setAuditConfig, auditRevision, setAuditRevision,
         probeOpen, setProbeOpen, probeEnabled, setProbeEnabled, initialProbeEnabled,
         probeDailyCap, setProbeDailyCap, initialProbeDailyCap,
         probeChannelCap, setProbeChannelCap, initialProbeChannelCap,

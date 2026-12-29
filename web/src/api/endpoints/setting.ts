@@ -11,6 +11,8 @@ import { useAuthStore } from './user';
 export interface Setting {
     key: string;
     value: string;
+    revision?: string;
+    expected_revision?: string;
 }
 
 export const SettingKey = {
@@ -187,7 +189,11 @@ export function useSetSetting() {
             return apiClient.post<Setting>('/api/v1/setting/set', data);
         },
         onSuccess: (data) => {
-            logger.log('Setting 设置成功:', data);
+            if (data.revision) {
+                queryClient.setQueryData<Setting[]>(['settings', 'list'], (old) =>
+                    old?.map(row => row.key === data.key ? data : row));
+            }
+            logger.log('Setting 设置成功:', data.key);
             queryClient.invalidateQueries({ queryKey: ['settings', 'list'] });
         },
         onError: (error) => {

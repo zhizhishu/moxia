@@ -373,10 +373,13 @@ export function useRequestAuditSetting() {
         [settings],
     );
     const parsed = useMemo(() => parseRequestAuditConfig(raw), [raw]);
-    const baseRaw = settings.find((item) => item.key === DECISION_BASE_KEY)?.value.trim() ?? '';
+    const auditRevision = settings.find((item) => item.key === REQUEST_AUDIT_SETTING_KEY)?.revision;
+    const decision = settings.find((item) => item.key === DECISION_BASE_KEY);
+    const baseRevision = decision?.revision;
+    const baseRaw = decision?.value.trim() ?? '';
     const base = parseDecisionBase(baseRaw);
     const config = baseRaw ? { ...parsed.config, channel_id: base.channel_id, model: base.model } : parsed.config;
-    return { raw, baseRaw, config, error: parsed.error, isLoading, refetch };
+    return { raw, baseRaw, auditRevision, baseRevision, config, error: parsed.error, isLoading, refetch };
 }
 
 // 审查记录与费用仅管理员可查。政策事件不算审查调用，不能把它的空 method 当成决策。

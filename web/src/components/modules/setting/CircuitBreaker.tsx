@@ -24,7 +24,7 @@ export function SettingCircuitBreaker() {
         threshold, setThreshold, initialThreshold,
         cooldown, setCooldown, initialCooldown,
         maxCooldown, setMaxCooldown, initialMaxCooldown,
-        rules, setRules, policyKeywords, setPolicyKeywords, auditConfig, setAuditConfig,
+        rules, setRules, policyKeywords, setPolicyKeywords, auditConfig, setAuditConfig, auditRevision, setAuditRevision,
         probeOpen, setProbeOpen, probeEnabled, setProbeEnabled, initialProbeEnabled,
         probeDailyCap, setProbeDailyCap, initialProbeDailyCap,
         probeChannelCap, setProbeChannelCap, initialProbeChannelCap,
@@ -54,8 +54,9 @@ export function SettingCircuitBreaker() {
         // parse -> serialize 会原样带回 text/row 保留天数等页面不渲染的字段，
         // 移除 JSON 编辑器后仍不能把它们写丢。
         const value = serializeRequestAuditConfig(nextConfig);
-        setSetting.mutate({ key: REQUEST_AUDIT_SETTING_KEY, value }, {
-            onSuccess: () => {
+        setSetting.mutate({ key: REQUEST_AUDIT_SETTING_KEY, value, expected_revision: auditRevision }, {
+            onSuccess: (saved) => {
+                setAuditRevision(saved?.revision);
                 setAuditConfig(value);
                 toast.success(t('saved'));
             },

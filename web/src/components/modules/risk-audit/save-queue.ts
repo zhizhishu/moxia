@@ -5,7 +5,7 @@
 // 队列必须能在 enqueue 当场发起第一次保存、并在 done 里同步推进下一个，否则「刚点完就断言
 // 已发出」的契约测不到。
 
-export type SaveDone = (ok: boolean) => void;
+export type SaveDone = (ok: boolean, invalidatePending?: boolean) => void;
 export type SaveRunner<T> = (next: T, done: SaveDone) => void;
 export type ConfigSaveQueue<T> = {
     /** 预演：按 enqueue 的同一口径算 next，不入队、不改状态（页面先拿它过保存闸门）。 */
@@ -30,12 +30,14 @@ export function createConfigSaveQueue<T>(): ConfigSaveQueue<T> {
     const start = (next: T, run: SaveRunner<T>) => {
         running = true;
         let settled = false;
-        run(next, (ok) => {
+        run(next, (ok, invalidatePending = false) => {
             // 每个 done 只生效一次：重复/迟到的回调不能把假成功写进 confirmed。
             if (settled) return;
             settled = true;
             if (ok) confirmed = next;
             running = false;
+            // A stale edition invalidates the assumptions of every queued mutation.
+            if (invalidatePending) waiting.length = 0;
             const queued = waiting.shift();
             if (queued) {
                 start(queued.next, queued.run);
