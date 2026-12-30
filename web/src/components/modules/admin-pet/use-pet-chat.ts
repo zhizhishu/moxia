@@ -72,8 +72,10 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     }, [changeMemory, selection, userID]);
     const pickContext = useCallback((next: PetContext) => {
         selected.current = next;
+        // Switching the page or selected object revokes its references, not the
+        // administrator's unsent text. Don't carry a sent request to a new target.
+        if (sending.current) setInput('');
         discard();
-        setInput('');
         setMemories(previous => previous.filter(m => m.scope === 'personal'));
         setThread(previous => ordinaryOnly(previous, true));
         setContext(next);
@@ -81,7 +83,9 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     const pickModel = (key: string) => {
         if (selection === key) return;
         const keep = context.record_id && !selection;
+        const unsent = !selection && !sending.current ? input : '';
         clear();
+        if (unsent) setInput(unsent);
         selected.current = undefined;
         if (keep) setContext({ ...context, include_sample: false });
         setSelection(key);

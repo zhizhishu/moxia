@@ -121,6 +121,41 @@ test('selection is passive, revokes sample and preferences and cancels stale inf
     assert.equal(calls.filter(call => call.path.endsWith('/chat')).length, 1);
 });
 
+test('object, page and sample changes keep only unsent text, not an authorization or edit', async t => {
+    const calls = [];
+    const ui = runtime(t, {
+        async get() { return [{ channel_id: 1, model: 'example', protocol: 'openai-chat' }]; },
+        async post(path, body) { calls.push({ path, body }); return { lines: [], sample: 'private fixture' }; },
+    });
+    const { usePetChat } = ui.load('use-pet-chat.ts');
+    let route = 'risk-audit';
+    const render = () => ui.render(() => usePetChat(2, route, true));
+    const select = detail => ui.window.dispatchEvent(Object.assign(new Event('moxia:audit-selection'), { detail }));
+    const text = '对比一下这两笔请求，\n  不要修改配置。';
+    render().setInput(text);
+    render().pickModel(JSON.stringify([1, 'example']));
+    await tick();
+    assert.equal(render().input, text);
+    render().pickContext({ scope: 'audit_record', record_id: 9, include_sample: true });
+    render(); await tick();
+    render().pickMemories([{ scope: 'audit', id: 8, text: 'old context' }]);
+    render().setDraft({ kind: 'rule', rule_id: 'example', before: 'old', after: 'new' });
+    select(10);
+    const next = render();
+    assert.equal(next.input, text);
+    assert.equal(next.draft, undefined);
+    assert.equal(next.evidence, undefined);
+    assert.deepEqual(next.context, { scope: 'audit_record', record_id: 10 });
+    assert.deepEqual(next.memories, []);
+    route = 'log'; render();
+    assert.equal(render().input, text);
+    assert.equal(render().context.scope, 'logs');
+    assert.equal(calls.some(call => call.path.endsWith('/chat')), false);
+    render().newChat(true);
+    assert.equal(render().input, '');
+    assert.equal(render().temporary, true);
+});
+
 test('switching preferences, data or models does not replay earlier turns or selections', async t => {
     const requests = [];
     const ui = runtime(t, {
