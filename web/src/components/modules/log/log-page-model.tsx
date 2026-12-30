@@ -209,17 +209,13 @@ export function resolveLogTimeRange(startDate: string, endDate: string) {
 /** 生效筛选的可删除小药丸：点 × 清掉这一维筛选，让「现在到底在看什么」一目了然。 */
 export function FilterPill({ label, clearLabel, onClear }: { label: string; clearLabel: string; onClear: () => void }) {
     return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 py-1 pl-3 pr-1 text-xs font-medium text-primary">
-            <span className="max-w-[14rem] truncate">{label}</span>
+        <span className="inline-flex items-center gap-1 max-w-full rounded-full border border-primary/30 bg-primary/10 pl-3 text-xs font-medium text-primary md:py-1 md:pr-1">
+            <span className="max-w-[14rem] truncate" title={label}>{label}</span>
             <button
                 type="button"
                 onClick={onClear}
-                aria-label={clearLabel}
-                // 药丸本身是紧凑芯片：移动端全局 44px 点击区会把这个 16px 的 × 撑成方块，
-                // 一排生效筛选因此变成好几行。data-compact="true" 是 globals.css 留的
-                // 紧凑出口，min-h-0 min-w-0 再显式压掉最小尺寸。
-                data-compact="true"
-                className="grid size-4 min-h-0 min-w-0 place-items-center rounded-full text-primary/70 transition-colors hover:bg-primary/20 hover:text-primary"
+                aria-label={`${clearLabel} · ${label}`}
+                className="grid size-11 shrink-0 place-items-center rounded-full text-primary/70 transition-colors hover:bg-primary/20 hover:text-primary md:size-5"
             >
                 <X className="size-3" />
             </button>
