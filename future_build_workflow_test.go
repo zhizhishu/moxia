@@ -100,13 +100,20 @@ func TestFutureBuildValidationAndImageScopeContract(t *testing.T) {
 	}
 	found := map[string]bool{}
 	positions := map[string]int{}
+	var frontendArtifact string
+	frontendBuilds := 0
 	for i, step := range validate.Steps {
 		positions[step.Name] = i
+		frontendBuilds += strings.Count(step.Run, "pnpm run build")
 		switch step.Name {
 		case "Checkout":
 			found[step.Name] = step.Uses == "actions/checkout@v5" && fmt.Sprint(step.With["fetch-depth"]) == "0"
 		case "Check project map":
 			found[step.Name] = strings.TrimSpace(step.Run) == "python3 -B scripts/gen_project_map.py --check"
+		case "Upload frontend for images":
+			frontendArtifact, _ = step.With["name"].(string)
+			found[step.Name] = step.Uses == "actions/upload-artifact@v7" && frontendArtifact != "" &&
+				step.With["path"] == "static/out" && step.With["include-hidden-files"] == true && step.With["if-no-files-found"] == "error"
 		case "Run go vet":
 			found[step.Name] = strings.TrimSpace(step.Run) == "go vet ./..."
 		case "Upload artifact":
@@ -121,6 +128,9 @@ func TestFutureBuildValidationAndImageScopeContract(t *testing.T) {
 		}
 	}
 	embed, hasEmbed := positions["Embed frontend output"]
+	if frontendBuilds != 1 || !found["Upload frontend for images"] || positions["Upload frontend for images"] <= embed {
+		t.Error("validate 必须只构建一次前端，并在嵌入后上传完整的 static/out")
+	}
 	vet, hasVet := positions["Run go vet"]
 	tests, hasTests := positions["Run Go tests"]
 	if !hasEmbed || !hasVet || !hasTests || !(embed < vet && vet < tests) {
@@ -131,9 +141,14 @@ func TestFutureBuildValidationAndImageScopeContract(t *testing.T) {
 		t.Fatalf("image 缺少 build_image 守卫: %s", image.If)
 	}
 	for _, step := range image.Steps {
+		if strings.Contains(step.Run, "pnpm run build") {
+			t.Error("image 不应重新构建前端")
+		}
 		switch step.Name {
+		case "Download validated frontend":
+			found[step.Name] = step.Uses == "actions/download-artifact@v8" && step.With["name"] == frontendArtifact && step.With["path"] == "static/out"
 		case "Build release artifacts":
-			found[step.Name] = strings.Contains(step.Run, "bash scripts/build.sh docker-binaries") &&
+			found[step.Name] = found["Download validated frontend"] && strings.Contains(step.Run, "bash scripts/build.sh docker-binaries --prebuilt-frontend") &&
 				!strings.Contains(step.Run, "bash scripts/build.sh release")
 		case "Build and push (Alpine)", "Build and push (Debian)":
 			found[step.Name] = true

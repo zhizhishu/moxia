@@ -127,6 +127,18 @@ jobs:
           rm -rf static/out
           mv web/out static/out
 
+      # Publish the exact tree used by //go:embed all:out, including hidden files.
+      - name: Upload frontend for images
+        if: github.ref == 'refs/heads/future' && steps.image_scope.outputs.build_image == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: moxia-frontend-${{ github.sha }}
+          path: static/out
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
       - name: Run go vet
         run: go vet ./...
 
@@ -170,24 +182,18 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+      - name: Download validated frontend
+        uses: actions/download-artifact@v8
         with:
-          version: latest
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
+          name: moxia-frontend-${{ github.sha }}
+          path: static/out
 
       - name: Build release artifacts
         run: |
           GIT_VERSION="${{ needs.validate.outputs.upstream_version }}" \
           GIT_AUTHOR="zhizhishu" \
           GIT_REPO="${FUTURE_REPO}" \
-          bash scripts/build.sh docker-binaries
+          bash scripts/build.sh docker-binaries --prebuilt-frontend
 
       - name: Docker meta (Debian)
         id: meta-debian
