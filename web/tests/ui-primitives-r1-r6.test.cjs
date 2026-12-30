@@ -1,13 +1,13 @@
 // Run from web/: node --test tests/ui-primitives-r1-r6.test.cjs
 //
 // Stage-0 shared primitives (R1 flat surfaces, R5 intent actions, R6 menu,
-// hover delays, motion tokens). Source-level assertions plus load() for the two
-// zero-import modules; rendering the TSX primitives is covered by the slices.
+// hover delays, motion tokens). Exercise components through the same TS loader as the slices.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
+const { createRuntime, findAll, findElement, text, widgets } = require('./hlwy-harness.cjs');
 
 const root = path.join(__dirname, '..');
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
@@ -20,35 +20,31 @@ const PRIMITIVES = [
     'src/hooks/use-safe-submenu.ts',
 ];
 
-test('flat surfaces: REGION_CLASS has no border/shadow, SURFACE_CLASS has no shadow', () => {
-    const src = read('src/components/ui/surface.tsx');
-    const region = /REGION_CLASS\s*=\s*'([^']*)'/.exec(src);
-    const surface = /SURFACE_CLASS\s*=\s*'([^']*)'/.exec(src);
-    assert.ok(region && surface, 'both class constants are declared');
-    assert.doesNotMatch(region[1], /\bborder/);
-    assert.doesNotMatch(region[1], /shadow/);
-    assert.doesNotMatch(surface[1], /shadow/);
-    assert.match(src, /data-slot="surface"/);
-    assert.match(src, /<section/);
+test('Surface and Region expose their styling slots and preserve caller content and attributes', () => {
+    const { Surface, Region } = load('src/components/ui/surface.tsx');
+    const tree = Surface({ 'aria-label': 'metrics', children: Region({ id: 'trend', children: '42' }) });
+    assert.equal(tree.type, 'section');
+    assert.equal(tree.props['aria-label'], 'metrics');
+    assert.equal(tree.props['data-slot'], 'surface');
+    const region = findElement(tree, (n) => n.props.id === 'trend');
+    assert.equal(region.props['data-slot'], 'region');
+    assert.equal(text(region), '42');
 });
 
-test('INTENT_ACTIONS_CLASS is hover/focus revealed but never display-hidden', () => {
-    const src = read('src/components/ui/intent-actions.tsx');
-    const match = /INTENT_ACTIONS_CLASS\s*=\s*([\s\S]*?);\n/.exec(src);
-    assert.ok(match, 'INTENT_ACTIONS_CLASS is declared');
-    const value = match[1];
-    for (const token of [
-        'md:opacity-0',
-        'md:group-hover/row:opacity-100',
-        'md:group-focus-within/row:opacity-100',
-        'pointer-coarse:opacity-100',
-    ]) {
-        assert.ok(value.includes(token), `${token} is present`);
+test('pinning row actions changes presentation without swallowing focus or hiding the action group', () => {
+    const { IntentActions } = load('src/components/ui/intent-actions.tsx');
+    const focused = [];
+    const render = (pinned) => IntentActions({ pinned, role: 'group', onFocus: () => focused.push(pinned) });
+    const normal = render(false);
+    const pinned = render(true);
+    assert.notEqual(normal.props.className, pinned.props.className);
+    for (const action of [normal, pinned]) {
+        assert.equal(action.props.role, 'group');
+        assert.equal(action.props['data-slot'], 'intent-actions');
+        assert.ok(!action.props.hidden && !action.props.inert);
+        action.props.onFocus();
     }
-    assert.equal(value.includes('hidden'), false);
-    assert.equal(value.includes('invisible'), false);
-    assert.match(src, /export const INTENT_ROW = 'group\/row'/);
-    assert.match(src, /data-slot="intent-actions"/);
+    assert.deepEqual(focused, [false, true]);
 });
 
 test('zero @/ imports in the six Stage-0 primitives (G3 test-loader rule)', () => {
@@ -57,11 +53,15 @@ test('zero @/ imports in the six Stage-0 primitives (G3 test-loader rule)', () =
     }
 });
 
-test('surface, intent-actions and safe-triangle stay hook-free', () => {
-    for (const rel of ['src/components/ui/surface.tsx', 'src/components/ui/intent-actions.tsx', 'src/lib/safe-triangle.ts']) {
-        const src = read(rel);
-        assert.doesNotMatch(src, /\buse(State|Effect|Ref|Memo|Callback)\b/, `${rel} has no hooks`);
-        assert.doesNotMatch(src, /window\.|document\./, `${rel} touches no browser globals`);
+test('row actions render on the server and keep their button in both pinned and reveal modes', () => {
+    const { createElement } = require('react');
+    const { renderToStaticMarkup } = require('react-dom/server');
+    const { IntentActions } = load('src/components/ui/intent-actions.tsx');
+    for (const pinned of [true, false]) {
+        const button = createElement('button', { type: 'button' }, 'Edit');
+        const html = renderToStaticMarkup(createElement(IntentActions, { pinned }, button));
+        assert.match(html, /<button\b[^>]*>Edit<\/button>/);
+        assert.doesNotMatch(html, /\s(?:hidden|inert|aria-hidden="true")[\s=>]/);
     }
 });
 
@@ -84,35 +84,67 @@ test('safe-triangle exposes the geometry (loadable runtime)', () => {
     assert.equal(typeof stepSubmenu, 'function');
 });
 
-test('tooltip wrapper waits 350ms and closes after 220ms', () => {
-    const src = read('src/components/animate-ui/components/animate/tooltip.tsx');
-    assert.match(src, /openDelay = 350/);
-    assert.match(src, /closeDelay = 220/);
-    assert.match(src, /<TooltipProviderPrimitive openDelay=\{openDelay\} closeDelay=\{closeDelay\} \{\.\.\.props\} \/>/);
+test('tooltip wrapper forwards the shared delay defaults and explicit overrides', () => {
+    const { HOVER_DELAY } = load('src/lib/hover-delays.ts');
+    const { TooltipProvider } = load('src/components/animate-ui/components/animate/tooltip.tsx', {
+        'motion/react-client': {},
+        '@/components/animate-ui/primitives/animate/tooltip': widgets('TooltipProvider'),
+    });
+    const defaults = TooltipProvider({ children: 'tip' });
+    assert.equal(defaults.type, 'TooltipProvider');
+    assert.equal(defaults.props.openDelay, HOVER_DELAY.tooltip.open);
+    assert.equal(defaults.props.closeDelay, HOVER_DELAY.tooltip.close);
+    assert.equal(defaults.props.children, 'tip');
+    const custom = TooltipProvider({ openDelay: 0, closeDelay: 50 });
+    assert.equal(custom.props.openDelay, 0);
+    assert.equal(custom.props.closeDelay, 50);
 });
 
-test('dashboard InfoTip uses HOVER_DELAY timers, not an instant pointer-enter open', () => {
-    const src = read('src/components/modules/dashboard/parts.tsx');
-    assert.match(src, /import \{ HOVER_DELAY \} from '\.\.\/\.\.\/\.\.\/lib\/hover-delays'/);
-    assert.equal(/setOpen\(true\)/.test(src), false, 'no direct open inside onPointerEnter');
-    assert.match(src, /HOVER_DELAY\.infoTip\.open/);
-    assert.match(src, /HOVER_DELAY\.infoTip\.close/);
-    assert.match(src, /onPointerEnter=\{\(e\) => \{ if \(e\.pointerType === 'mouse'\) schedule\(true\); \}\}/);
-    assert.match(src, /onPointerLeave=\{\(e\) => \{ if \(e\.pointerType === 'mouse'\) schedule\(false\); \}\}/);
-    assert.match(src, /onPointerEnter=\{\(\) => clear\(\)\}/);
-    assert.match(src, /useEffect\(\(\) => clear, \[\]\)/);
+test('dashboard InfoTip delays mouse hover, cancels closing over content and ignores touch hover', (t) => {
+    const runtime = createRuntime();
+    const { HOVER_DELAY: { infoTip } } = load('src/lib/hover-delays.ts');
+    const { InfoTip } = load('src/components/modules/dashboard/parts.tsx', {
+        react: runtime.react, recharts: {}, 'lucide-react': widgets('CircleHelp'),
+        '@/components/ui/popover': widgets('Popover PopoverTrigger PopoverContent'),
+    });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const previous = globalThis.window;
+    globalThis.window = { setTimeout, clearTimeout };
+    t.after(() => {
+        if (previous === undefined) delete globalThis.window;
+        else globalThis.window = previous;
+    });
+    const render = () => runtime.render(InfoTip, { children: 'help' });
+    const trigger = findElement(render(), (n) => n.type === 'PopoverTrigger');
+    const mouse = { pointerType: 'mouse' };
+    trigger.props.onPointerEnter({ pointerType: 'touch' });
+    t.mock.timers.tick(infoTip.open);
+    assert.equal(render().props.open, false);
+    trigger.props.onPointerEnter(mouse);
+    t.mock.timers.tick(infoTip.open - 1);
+    assert.equal(render().props.open, false);
+    t.mock.timers.tick(1);
+    assert.equal(render().props.open, true);
+    trigger.props.onPointerLeave(mouse);
+    const content = findElement(render(), (n) => n.type === 'PopoverContent');
+    content.props.onPointerEnter(mouse);
+    t.mock.timers.tick(infoTip.close);
+    assert.equal(render().props.open, true);
+    content.props.onPointerLeave(mouse);
+    t.mock.timers.tick(infoTip.close - 1);
+    assert.equal(render().props.open, true);
+    t.mock.timers.tick(1);
+    assert.equal(render().props.open, false);
 });
 
-test('motion tokens exist once in their own blocks', () => {
-    const src = read('src/app/globals.css');
-    for (const token of ['--motion-enter-ease:', '--motion-exit-ease:', '--motion-soft-ease:']) {
-        assert.equal(src.split(token).length - 1, 1, `${token} declared once`);
+test('theme easing variables resolve to the corresponding root curves regardless of declaration order', () => {
+    const root = cssBlockOf(':root {');
+    const theme = cssBlockOf('@theme inline {');
+    for (const phase of ['enter', 'exit', 'soft']) {
+        const token = `--motion-${phase}-ease`;
+        assert.match(root, new RegExp(`${token}:\\s*cubic-bezier\\([^)]+\\)`));
+        assert.match(theme, new RegExp(`--ease-${phase}:\\s*var\\(\\s*${token}\\s*\\)`));
     }
-    for (const token of ['--ease-enter:', '--ease-exit:', '--ease-soft:']) {
-        assert.equal(src.split(token).length - 1, 1, `${token} mapped once`);
-    }
-    assert.match(src, /--z-lightbox: 90;\n  --motion-enter-ease: cubic-bezier\(0\.32, 0\.72, 0, 1\);/);
-    assert.match(src, /--shadow-2xl: var\(--elevation-2xl\);\n  --ease-enter: var\(--motion-enter-ease\);/);
 });
 
 test('button no longer transitions every property', () => {
@@ -138,10 +170,8 @@ test('design-system baseline stays empty (G2)', () => {
     assert.deepEqual(baseline, { entries: {} });
 });
 
-// ----------------- Lane A · D3 tokens + public primitives (source-only) -------
-// read() + regex/includes only: these assertions never call load(), so the
-// `d3-motion:` subset runs without node_modules/typescript (CI name filter).
-const cssSource = read('src/app/globals.css');
+// ----------------- Lane A · D3 tokens + public primitives --------------------
+const cssSource = read('src/app/globals.css').replace(/\r\n/g, '\n');
 const cssBlockOf = (start) => {
     const at = cssSource.indexOf(start);
     assert.notEqual(at, -1, `${start} block must exist`);
@@ -174,7 +204,7 @@ test('d3-motion: D3 light/dark tokens are static literals and color-mix is gone'
         '--card-lift': '0 0 0 0 transparent',
     };
     const rootBlock = cssBlockOf(':root {');
-    const darkBlock = cssBlockOf('html.dark,\n.dark {');
+    const darkBlock = cssBlockOf('.dark {');
     for (const [name, value] of Object.entries(light)) {
         assert.equal(rootBlock.split(`${name}:`).length - 1, 1, `${name} declared once in :root`);
         assert.ok(rootBlock.includes(`${name}: ${value};`), `:root ${name} is the static literal`);
@@ -269,7 +299,34 @@ test('d3-motion: REGION_CLASS paints the token and keeps no border/shadow', () =
     assert.doesNotMatch(src, /from\s+['"]@\//, 'surface stays alias-free');
 });
 
-test('d3-motion: the four new primitives are alias-free and keep their locked signatures', () => {
+test('NumberTicker exposes the full value once and paints the corresponding digits', () => {
+    const { NumberTicker } = load('src/components/ui/number-ticker.tsx');
+    for (const value of [0, 120, '-1,024.5%']) {
+        const tree = NumberTicker({ value });
+        assert.equal(text(tree), String(value));
+        const mask = findElement(tree, (n) => String(n.props['aria-hidden']) === 'true');
+        assert.ok(mask, 'painted digits are hidden from assistive technology');
+        const digits = findAll(mask, (n) => n.props['data-ticker-digit'] !== undefined);
+        assert.equal(digits.map((n) => n.props['data-ticker-digit']).join(''), String(value).replace(/\D/g, ''));
+    }
+});
+
+test('MicroBars labels meaningful charts, hides decorations and scales valid samples', () => {
+    const { MicroBars } = load('src/components/ui/micro-bars.tsx');
+    const values = [4, 2, -1, NaN];
+    const chart = MicroBars({ values, label: 'traffic', titles: ['A', 'B', 'C', 'D'], failedValues: [1, 9, 0, 0] });
+    assert.equal(chart.props.role, 'img');
+    assert.equal(chart.props['aria-label'], 'traffic');
+    assert.equal(MicroBars({ values }).props['aria-hidden'], true);
+    const bars = findAll(chart, (n) => n.props.title);
+    assert.deepEqual(bars.map((n) => n.props.title), ['A', 'B', 'C', 'D']);
+    const percent = (n) => Number(n.props.style.height.match(/([\d.]+)%/)[1]);
+    assert.deepEqual(bars.map(percent), [100, 50, 0, 0]);
+    assert.equal(percent(bars[0].props.children), 25);
+    assert.equal(percent(bars[1].props.children), 100);
+});
+
+test('d3-motion: alias-free primitives keep reduced motion and sheet and slide APIs', () => {
     const files = {
         ticker: 'src/components/ui/number-ticker.tsx',
         bars: 'src/components/ui/micro-bars.tsx',
@@ -279,22 +336,9 @@ test('d3-motion: the four new primitives are alias-free and keep their locked si
     for (const rel of Object.values(files)) {
         assert.doesNotMatch(read(rel), /from\s+['"]@\//, `${rel} imports no @/ alias`);
     }
-    const ticker = read(files.ticker);
-    assert.match(ticker, /export function NumberTicker\(\{\s*value,\s*className\s*\}\s*:\s*\{\s*value:\s*string\s*\|\s*number;\s*className\?:\s*string;?\s*\}\): ReactElement/);
-    assert.match(ticker, /<span className="sr-only">\{text\}<\/span>/);
-    assert.ok(ticker.includes('motion-reduce:animate-none'), 'ticker ships a motion-reduce fallback');
-    assert.match(ticker, /data-ticker-digit=\{ch\}/);
-    assert.match(ticker, /data-ticker-strip=""/);
-    assert.doesNotMatch(ticker, /\buse[A-Z]\w*\s*\(/);
-    assert.doesNotMatch(ticker, /window\.|document\./);
-
-    const bars = read(files.bars);
-    assert.match(bars, /export function MicroBars\(\{\s*values,\s*className,\s*label\s*\}\s*:\s*\{\s*values:\s*number\[\];\s*className\?:\s*string;\s*label\?:\s*string;?\s*\}\): ReactElement/);
-    assert.ok(bars.includes('data-slot="micro-bars"'));
-    assert.ok(bars.includes('motion-reduce:animate-none'), 'bars ship a motion-reduce fallback');
-    assert.ok(bars.includes('bg-primary/28'), 'today stays the only primary bar');
-    assert.doesNotMatch(bars, /\buse[A-Z]\w*\s*\(/);
-    assert.doesNotMatch(bars, /window\.|document\./);
+    for (const file of [files.ticker, files.bars]) {
+        assert.ok(read(file).includes('motion-reduce:animate-none'), `${file} ships a motion-reduce fallback`);
+    }
 
     assert.match(read(files.sheet), /export function BottomSheet\(\{ open, onOpenChange, title, description, children, className, fullOnly = false \}/);
     assert.match(read(files.slide), /export function SlideConfirm\(\{ label, confirmedLabel, onConfirm, disabled, className \}/);
