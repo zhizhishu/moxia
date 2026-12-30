@@ -15,8 +15,9 @@ import { logCountQueryKey } from './keys';
  */
 
 /** Admin detail dialog: fetch one log including request/response bodies. */
-export async function fetchLogById(id: number): Promise<RelayLog> {
-    return apiClient.get<RelayLog>(`/api/v1/log/${id}`);
+export async function fetchLogById(id: number | string, signal?: AbortSignal): Promise<RelayLog> {
+    if (typeof id === 'string' && !/^[1-9]\d{0,18}$/.test(id)) throw new Error('Invalid log ID');
+    return apiClient.get<RelayLog>(`/api/v1/log/${id}`, undefined, { signal });
 }
 
 /**

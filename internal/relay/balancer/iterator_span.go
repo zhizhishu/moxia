@@ -6,6 +6,14 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 )
 
+// StartRaceAttempt distinguishes concurrent contenders from ordinary retries.
+// Spans are appended after completion, not in dispatch order.
+func (it *Iterator) StartRaceAttempt(channelID, keyID int, name string) *AttemptSpan {
+	s := it.StartAttempt(channelID, keyID, name)
+	s.attempt.DispatchMode = "race"
+	return s
+}
+
 func (s *AttemptSpan) SetRouteScope(endpoint, capability string) {
 	if s == nil || s.ended {
 		return

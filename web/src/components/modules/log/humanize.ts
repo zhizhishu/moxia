@@ -362,11 +362,14 @@ export function getLogVerdict(
         for (const a of attempts) {
             const name = a.channel_name ?? '';
             if (!name) continue;
-            if (a.status === 'failed') failedNames.add(name);
+            if (a.status === 'failed' && a.msg !== 'raced_out') failedNames.add(name);
             else if (a.status === 'success') rescueName = name;
         }
         if (failedNames.size > 0 && rescueName) {
             const failedList = [...failedNames].join('、');
+            if (attempts.some(a => a.msg === 'raced_out' || ('dispatch_mode' in a && a.dispatch_mode === 'race'))) {
+                return { kind: 'warn', text: '⚠️ 有并发竞速。失败渠道：' + failedList + '；最终成功：' + rescueName + '。' };
+            }
             return {
                 kind: 'warn',
                 text: `⚠️ 渠道「${failedList}」失败 → 自动切换到「${rescueName}」成功`,
@@ -374,7 +377,7 @@ export function getLogVerdict(
         }
         return {
             kind: 'warn',
-            text: '⚠️ 部分渠道失败，重试成功',
+            text: attempts.some(a => a.msg === 'raced_out') ? '⚠️ 存在并发竞速，取消的候选不计失败。' : '⚠️ 部分渠道失败，重试成功',
         };
     }
 
@@ -389,6 +392,7 @@ export function getLogVerdict(
     const status = log.error_status ?? 0;
 
     // 2. 客户端侧
+    if (code === 'moxia_request_canceled') return { kind: 'config', text: '管理员已终止请求。' };
     if (code === 'moxia_client_canceled') {
         return { kind: 'client', text: '❌ 客户端已取消请求。' };
     }

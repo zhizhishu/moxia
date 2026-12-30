@@ -435,6 +435,7 @@ func (it *Iterator) StartAttempt(channelID, channelKeyID int, channelName string
 			ChannelName:  channelName,
 			ModelName:    it.candidates[it.index].ModelName,
 			AttemptNum:   it.count,
+			DispatchMode: "serial",
 			Sticky:       it.IsSticky(),
 		},
 		startTime: time.Now(),

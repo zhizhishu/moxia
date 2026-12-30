@@ -204,7 +204,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
         const refs = effective.scope === 'audit_record' && !effective.selection ? { ...effective, selection: {} } : effective;
         try {
             const result = await petAPI.chat(target, refs, messages, request.signal, used.map(m => m.id), {
-                ...(effective.scope === 'none' ? {} : { on_demand: true }),
+                ...(!temporary && site ? { on_demand: true } : {}),
                 ...(used.length && Object.keys(versions).length === used.length ? { memory_versions: versions } : {}),
                 ...(earlier.length ? { earlier } : {}),
             });
@@ -229,7 +229,8 @@ export function usePetChat(userID: number, route: string, open: boolean) {
                     pin([]); setMemories([]); setFailure('记忆已变化，请重新勾选后再发送。');
                 } else setFailure(status === 429 ? '小墨正在忙，请稍后再发。' : status === 504 ? '模型等待超时，没有自动重发。'
                     : status === 403 ? '需要管理员权限。' : status === 404 ? '找不到这条记录，可能已过期。'
-                    : status === 400 ? '请检查敏感信息、对象或模型名称。' : status === 409 ? '配置已发生变化，请重新核对。'
+                    : status === 400 && e.message?.includes('凭据') ? '消息或上下文里可能含有凭据。请去掉实际密钥或密码再发。'
+                    : status === 400 ? '请检查本次查询条件或所选模型。' : status === 409 ? '配置已发生变化，请重新核对。'
                     : '没有收到完整回复。可在小墨设置里关闭站内工具后再试。');
             }
         } finally {

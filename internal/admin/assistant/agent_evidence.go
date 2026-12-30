@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -17,7 +18,7 @@ import (
 // Allow ordinary URLs in general conversation, but not credentials embedded
 // in messages. Tool arguments and earlier text use the stricter SafeAgentText.
 func SafeConversationText(s string) bool {
-	return !privatePattern.MatchString(s) && !memoryCredential.MatchString(s) && !evidenceSampleAuthField.MatchString(s) && !evidenceSampleSecretField.MatchString(s) && !strings.Contains(s, "-----BEGIN") && xredact.Secrets(s) == s
+	return !privatePattern.MatchString(s) && !hasCredentialValue(s) && !evidenceSampleAuthField.MatchString(s) && !evidenceSampleSecretField.MatchString(s) && !strings.Contains(s, "-----BEGIN") && xredact.Secrets(s) == s
 }
 
 // SafeAgentText rejects suspicious field values instead of silently changing the
@@ -33,7 +34,9 @@ func SafeAgentText(s string, max int) bool {
 // user agent strings, provider identifiers, arbitrary error codes or bodies.
 func failureKind(code string) string {
 	switch code {
-	case "moxia_client_canceled":
+	case "moxia_request_canceled":
+		return "管理员终止"
+	case "moxia_client_canceled", "octopus_client_canceled":
 		return "客户端取消"
 	case "moxia_upstream_stream_error":
 		return "上游响应流异常，具体断点未知"
@@ -71,8 +74,9 @@ func InspectRequest(ctx context.Context, id int64) (Evidence, error) {
 		UseTime, TotalAttempts, ErrorStatus int
 		IsStream                            bool
 		ErrorCode                           string
+		Attempts                            []byte
 	}
-	err := conn.Model(&model.RelayLog{}).Select("use_time", "total_attempts", "is_stream", "error_status", "error_code").Where("id = ?", id).Take(&row).Error
+	err := conn.Model(&model.RelayLog{}).Select("use_time", "total_attempts", "is_stream", "error_status", "error_code", "attempts").Where("id = ?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return Evidence{}, ErrRecordNotFound
 	}
@@ -80,6 +84,7 @@ func InspectRequest(ctx context.Context, id int64) (Evidence, error) {
 		return Evidence{}, evidenceWrapReadError("请求", err)
 	}
 	lines := []string{fmt.Sprintf("耗时 %d ms，业务尝试 %d 次，流式 %t", row.UseTime, row.TotalAttempts, row.IsStream), fmt.Sprintf("错误状态 %d（0 表示未记录）：%s", row.ErrorStatus, failureKind(row.ErrorCode))}
+	lines = append(lines, requestAttemptFacts(row.Attempts)...)
 	var stages []model.RequestAuditRecord
 	const capRows = 10
 	err = conn.Select("id", "method", "verdict", "policy_event", "policy_category").Where("relay_log_id = ?", id).Order("created_at ASC, id ASC").Limit(capRows + 1).Find(&stages).Error
@@ -97,6 +102,48 @@ func InspectRequest(ctx context.Context, id int64) (Evidence, error) {
 		lines = append(lines, fmt.Sprintf("审查记录 #%d，%s", v.ID, stageSummary(v)))
 	}
 	return Evidence{Title: "请求 #" + strconv.FormatInt(id, 10), Lines: lines}, nil
+}
+
+// Only stable site-local IDs, enums and measured values are needed for a
+// follow-up. Never forward channel names, bodies, messages, paths or key IDs.
+func requestAttemptFacts(raw []byte) []string {
+	var attempts []model.ChannelAttempt
+	if len(raw) == 0 || json.Unmarshal(raw, &attempts) != nil || len(attempts) == 0 {
+		return nil
+	}
+	var facts []string
+	const limit = 8
+	for i, a := range attempts {
+		if i == limit {
+			facts = append(facts, "仅列前 8 条调度记录，不推断后续结果")
+			break
+		}
+		kind := "未计为有效尝试"
+		switch {
+		case a.Msg == model.AttemptMsgRacedOut && a.Status == model.AttemptFailed:
+			kind = "竞速取消，不计失败"
+		case a.Status == model.AttemptSuccess:
+			kind = "成功"
+		case a.Status == model.AttemptFailed:
+			kind = "失败"
+		}
+		if a.DispatchMode == "race" {
+			kind = "并发 · " + kind
+		} else if a.DispatchMode == "serial" {
+			kind = "顺序 · " + kind
+		}
+		if a.ChannelID > 0 {
+			kind = fmt.Sprintf("渠道 #%d · %s", a.ChannelID, kind)
+		}
+		if a.HTTPStatus >= 100 && a.HTTPStatus < 600 {
+			kind += fmt.Sprintf(" · HTTP %d", a.HTTPStatus)
+		}
+		if a.Duration >= 0 {
+			kind += fmt.Sprintf(" · %d ms", a.Duration)
+		}
+		facts = append(facts, kind)
+	}
+	return facts
 }
 
 // No automatic migration from local term hits, policy events, ambiguous hits

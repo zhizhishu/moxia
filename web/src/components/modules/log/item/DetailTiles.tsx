@@ -17,13 +17,13 @@ function DetailTile({ icon, label, children }: { icon: ReactNode; label: ReactNo
     );
 }
 
-export function DetailTiles({ log, p, sensitiveVisible, t }: { log: RelayLog; p: LogPresentation; sensitiveVisible: boolean; t: CardTranslations }) {
+export function DetailTiles({ log, directID, p, sensitiveVisible, t }: { log: RelayLog; directID?: string; p: LogPresentation; sensitiveVisible: boolean; t: CardTranslations }) {
     const { endpointLines, requestAPIKeyName, userName, channelKeyRemark, reasoningEffort, attempts, StatusIcon,
         statusLabel, statusTextClass, upstreamPaths, humanErrorCode, attemptCount, isModelTest, humanUsageSource, humanUsageReason } = p;
     return (
         <div className="grid min-w-0 grid-cols-2 gap-2 md:grid-cols-6">
             <DetailTile icon={<Hash className="size-3.5" />} label={t('logId')}>
-                <MonoSafeText mode="wrap" value={String(log.id)} className="block text-xs text-foreground" />
+                <MonoSafeText mode="wrap" value={directID ?? String(log.id)} className="block text-xs text-foreground" />
             </DetailTile>
             {endpointLines.length > 0 && (
                 <DetailTile icon={<MessageSquare className="size-3.5" />} label={t('endpoint')}>

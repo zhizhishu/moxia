@@ -7,15 +7,14 @@ package relay
 // 或 EnableScopedDebugGrant(正整数, ttl) 时，才会为那个精确的 API Key ID 挂上记录器；
 // ID<=0 或其他 ID 都不采集。
 //
-// 只保存协议字段的安全投影与时序：入站认证头/Cookie 不落任何值，未知头只留头名与
-// 隐藏标记；响应头里的 Set-Cookie/颁发凭据和任意回显凭据都隐藏；超长值先检查再截断。
+// 在普通模式的管理员 HTTP 失败文档之外，只增存协议字段的安全投影与时序：入站认证头/
+// Cookie 不落任何值，未知头只留头名与隐藏标记，响应头里的颁发/回显凭据都隐藏。
 // 采集只读请求/响应对象，不改动真实传输字节。
 
 import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -70,10 +69,9 @@ func newDebugRecorderForAPIKey(apiKeyID int, start time.Time, inbound http.Heade
 		return newScopedDebugRecorder(start, inbound)
 	}
 	if d := newDebugRecorder(start, inbound); d != nil {
-		d.scopedSecrets = scopedInboundSecrets(inbound) // exact values for error-body masking only
 		return d
 	}
-	return &debugRecorder{start: start, failuresOnly: true, scopedSecrets: scopedInboundSecrets(inbound)}
+	return &debugRecorder{start: start, failuresOnly: true}
 }
 
 func newScopedDebugRecorder(start time.Time, inbound http.Header) *debugRecorder {
@@ -266,28 +264,13 @@ func scopedJSONObjectHasDuplicateKeys(raw string) bool {
 	return false
 }
 
-func scopedDebugURL(u *url.URL, secrets []string) string {
-	if u == nil {
-		return ""
-	}
-	projected := *u
-	projected.User = nil
-	projected.RawQuery = ""
-	projected.ForceQuery = false
-	projected.Fragment = ""
-	projected.RawFragment = ""
-	raw := adminSafeUpstreamText(projected.String(), secrets...)
-	return truncateUTF8(raw, dbmodel.RelayLogDebugMaxHeaderValue*2)
-}
-
 func (c *debugCall) endScoped(req *http.Request, resp *http.Response, err error) {
 	if c == nil || c.d == nil {
 		return
 	}
 	_ = err // 传输错误文本不进入安全诊断；只保留状态与时序。
 	headerMs := time.Since(c.sentAt).Milliseconds()
-	secrets := append([]string(nil), c.secrets...)
-	secrets = append(secrets, c.headerSecrets...)
+	secrets := append([]string(nil), c.headerSecrets...)
 	secrets = append(secrets, c.d.scopedSecrets...)
 	if req != nil {
 		secrets = scopedHeaderCredentials(req.Header, secrets)
@@ -295,33 +278,26 @@ func (c *debugCall) endScoped(req *http.Request, resp *http.Response, err error)
 	if resp != nil {
 		secrets = scopedHeaderCredentials(resp.Header, secrets)
 	}
-	c.secrets = secrets
+	headerSecrets := append(secrets, c.secrets...)
 
 	var method, urlStr string
 	var reqHeaders []dbmodel.RelayLogDebugHeader
 	if req != nil {
 		method = req.Method
-		if req.URL != nil {
-			urlStr = scopedDebugURL(req.URL, secrets)
-		}
-		reqHeaders = scopedHeaderProjection(req.Header, secrets, false)
+		urlStr = debugRequestURL(req.URL, secrets, true)
+		reqHeaders = scopedHeaderProjection(req.Header, headerSecrets, false)
 	}
-	var status int
 	var respHeaders []dbmodel.RelayLogDebugHeader
 	if resp != nil {
-		status = resp.StatusCode
-		respHeaders = scopedHeaderProjection(resp.Header, secrets, false)
+		respHeaders = scopedHeaderProjection(resp.Header, headerSecrets, false)
 	}
 	c.d.mu.Lock()
 	c.rec.Method = method
 	c.rec.URL = urlStr
 	c.rec.HeaderMs = headerMs
-	c.rec.Status = status
+	c.recordResponseLocked(resp)
 	c.rec.RequestHeaders = reqHeaders
 	c.rec.ResponseHeaders = respHeaders
-	c.rec.Error = ""
-	c.rec.ErrorBody = ""
-	c.rec.Notes = nil
 	c.d.mu.Unlock()
 }
 
@@ -340,7 +316,6 @@ func scopedProjectInfo(info *dbmodel.RelayLogDebugInfo) {
 	for i := range info.Calls {
 		info.Calls[i].ChannelName = ""
 		info.Calls[i].Error = ""
-		info.Calls[i].ErrorBody = ""
 		info.Calls[i].Notes = nil
 	}
 	for i := range info.Routes {

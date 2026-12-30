@@ -16,9 +16,8 @@ import (
 // 用户口径（本轮拍板）：管理员诊断里**只**遮蔽渠道自己的上游凭据，用户请求内容里出现的
 // 任何密钥一律原样保留，供管理员审查。
 //
-// 因此这个函数只有唯一的合法用法：上游响应体、上游传输错误、以及由它们派生的诊断文本
-// （attempts.msg / debug ErrorBody / debug Error / debug URL）。绝不允许把它套到
-// internalRequest.RawRequest、提示词、入站头这些**用户侧**内容上——
+// 只用于上游派生的诊断摘要、传输错误、协议头与 URL，不用于管理员失败文档。
+// 绝不允许把它套到 internalRequest.RawRequest、提示词、入站头这些**用户侧**内容上——
 // admin_redaction_test.go 有一条反向检查盯着这件事。
 //
 // 与 clientSafeUpstreamMessage 的关系：两者共用同一套替换（精确值 + 凭据形状），区别只在
@@ -44,6 +43,28 @@ func adminSafeUpstreamText(msg string, exactSecrets ...string) string {
 		}
 	}
 	return clientSafeUpstreamText(strings.NewReplacer(pairs...).Replace(msg))
+}
+
+// The audit/transport-error list also contains the channel's whole base URL
+// and host. Those are useful evidence here, not credentials. Observe a URL copy
+// using only the per-send credential list, before applying the metadata cap.
+func debugRequestURL(u *url.URL, credentials []string, scoped bool) string {
+	if u == nil || u.Opaque != "" {
+		return ""
+	}
+	projected := *u
+	projected.User = nil
+	projected.Fragment, projected.RawFragment = "", ""
+	if scoped {
+		projected.RawQuery, projected.ForceQuery = "", false
+	}
+	if scopedHeaderHasExactSecret(projected.Path, credentials) {
+		// Match the decoded path too, including a key containing escaped slashes.
+		projected.Path = adminSafeUpstreamText(projected.Path, credentials...)
+		projected.RawPath = ""
+	}
+	raw := xredact.TransportURL(projected.String())
+	return truncateUTF8(adminSafeTransportText(raw, credentials), dbmodel.RelayLogDebugMaxHeaderValue*2)
 }
 
 // Only upstream headers take this path. Inbound text and headers remain
@@ -178,8 +199,12 @@ func loggedFailureMessage(err error, secrets []string) string {
 	if errors.As(err, &tr) && tr.URL != "" {
 		text = strings.ReplaceAll(text, tr.URL, xredact.TransportURL(tr.URL))
 	}
-	if len(secrets) == 0 {
-		return adminSafeUpstreamText(text)
+	return adminSafeTransportText(text, secrets)
+}
+
+func adminSafeTransportText(text string, secrets []string) string {
+	if !strings.ContainsAny(text, "%+") {
+		return adminSafeUpstreamText(text, secrets...)
 	}
 	encoded := append([]string(nil), secrets...)
 	for _, secret := range secrets {

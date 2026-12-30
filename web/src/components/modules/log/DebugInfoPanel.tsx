@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { Bug, ChevronDown, ChevronUp } from 'lucide-react';
+import { CopyIconButton } from '@/components/common/CopyButton';
 import { cn } from '@/lib/utils';
 import type { RelayLogDebugCall, RelayLogDebugHeader, RelayLogDebugInfo } from '@/api/endpoints/log';
 import {
@@ -15,9 +16,8 @@ import {
 } from './debug-info';
 
 /**
- * 详情弹窗里的「调试详情」。只有「日志模式 = 调试」期间的请求才有数据，没有就不渲染。
- *
- * 数据来自详情接口（列表/实时流不带）。凭据类请求头后端已整值隐藏，这里只负责展示。
+ * 管理员详情：普通模式也可带 HTTP 失败文档，协议头和选路信息则按调试模式附加。
+ * 列表和实时流不带这些字段。正文按收到的文本展示和复制，不解析、不重排。
  * 默认折叠：多数时候看的是请求/响应正文，调试详情点开才看。
  */
 export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogDebugInfo | null; defaultOpen?: boolean }) {
@@ -37,7 +37,7 @@ export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogD
                 <Bug className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
                 <span className="text-sm font-medium text-foreground">调试详情</span>
                 <span className="min-w-0 truncate text-xs text-muted-foreground">
-                    {calls.length} 次转发 · 总耗时 {debugMs(info.timing?.total_ms)}
+                    已记录 {calls.length} 次转发 · 总耗时 {debugMs(info.timing?.total_ms)}
                 </span>
                 <span className="ml-auto shrink-0">
                     {open ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}
@@ -50,7 +50,7 @@ export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogD
                         <div className="grid grid-cols-3 gap-2 md:grid-cols-6">
                             {timing.map((row) => (
                                 <div key={row.key} className="min-w-0 rounded-md border border-border/60 bg-card/60 px-2 py-2">
-                                    <div className="truncate text-[10px] text-muted-foreground">{row.label}</div>
+                                    <div className="truncate text-[10px] text-muted-foreground">{row.key === 'calls' ? '已记录转发' : row.label}</div>
                                     <div className="truncate font-mono text-xs tabular-nums text-foreground">{row.value}</div>
                                 </div>
                             ))}
@@ -84,8 +84,9 @@ export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogD
                     )}
 
                     <p className="text-[11px] leading-5 text-muted-foreground">
-                        密钥不保存。请求头按名称显示，调试详情保留 3 天。
-                        {info.truncated ? ` 内容较多，已省略一部分${info.dropped_calls ? `（少记 ${info.dropped_calls} 次请求）` : ''}。` : ''}
+                        调试详情仅管理员可见，保留 3 天。
+                        {info.truncated ? ' 部分调试信息不完整。' : ''}
+                        {info.dropped_calls ? ` 有 ${info.dropped_calls} 次转发未记录。` : ''}
                     </p>
                 </div>
             )}
@@ -131,8 +132,51 @@ function RouteBlock({ route }: { route: NonNullable<RelayLogDebugInfo['routes']>
     );
 }
 
+function failureBodyStatus({ error_body_state: state, error_body: body, status }: RelayLogDebugCall) {
+    const retained = body ? '，仅保留片段' : '，未保留正文';
+    switch (state) {
+        case 'complete': return body ? '完整' : '已读完，正文为空';
+        case 'not_read': return '未读取正文';
+        case 'incomplete': return `读取未完成${retained}`;
+        case 'size_limit': return `超过单份正文大小上限${retained}`;
+        case 'row_limit': return `达到本条日志的正文总量上限${retained}`;
+        case 'read_error': return '读取正文失败';
+        case 'unsupported_encoding': return '不支持此响应编码';
+        case 'non_text': return '正文不是可展示的文本';
+        default:
+            if (state) return `未知采集状态：${state}`;
+            if (body) return '未记录完整性';
+            return status && (status < 200 || status >= 300) ? '未记录正文和读取状态' : null;
+    }
+}
+
+function FailureText({ label, status, text }: { label: string; status?: string; text?: string }) {
+    return (
+        <section aria-label={label} className="mt-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+                <span className="font-medium text-foreground">{label}</span>
+                {status && <span>{status}</span>}
+                {text && (
+                    <CopyIconButton
+                        text={text}
+                        className="ml-auto inline-flex size-8 items-center justify-center rounded-md hover:bg-muted hover:text-foreground max-md:size-11"
+                        copyIconClassName="size-4"
+                        checkIconClassName="size-4"
+                    />
+                )}
+            </div>
+            {text && (
+                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg p-2 font-mono text-[11px] leading-5 text-foreground/90 [overflow-wrap:anywhere]" data-slot="code-region">
+                    {text}
+                </pre>
+            )}
+        </section>
+    );
+}
+
 function CallCard({ call, index }: { call: RelayLogDebugCall; index: number }) {
     const tone = debugCallTone(call.status, call.error);
+    const bodyStatus = failureBodyStatus(call);
     return (
         <li
             className={cn(
@@ -165,17 +209,8 @@ function CallCard({ call, index }: { call: RelayLogDebugCall; index: number }) {
                     {call.method ? `${call.method} ` : ''}{call.url}
                 </div>
             )}
-            {call.error && (
-                <div className="mt-2 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-[11px] text-destructive [overflow-wrap:anywhere]">{call.error}</div>
-            )}
-            {call.error_body && (
-                <div className="mt-2">
-                    <div className="text-[11px] text-muted-foreground">服务商返回的错误</div>
-                    <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg p-2 font-mono text-[11px] leading-5 text-foreground/90 [overflow-wrap:anywhere]" data-slot="code-region">
-                        {call.error_body}
-                    </pre>
-                </div>
-            )}
+            {call.error && <FailureText label="传输错误" text={call.error} />}
+            {bodyStatus && <FailureText label="上游失败原文" status={bodyStatus} text={call.error_body} />}
             {(call.notes?.length ?? 0) > 0 && (
                 <ul className="mt-2 space-y-1 text-[11px] text-amber-700 dark:text-amber-300">
                     {call.notes!.map((note, i) => (

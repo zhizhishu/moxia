@@ -8,11 +8,12 @@ import { marketModelName } from '@/lib/model-aliases';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { CopyIconButton } from '@/components/common/CopyButton';
-import { ErrorSafeText, MonoSafeText, SafeText } from '@/components/common/SafeText';
+import { MonoSafeText, SafeText } from '@/components/common/SafeText';
 import { attemptShowsOutputIncomplete } from '../output-incomplete';
 import { logAttemptLabel } from './RetryBadgeWithPopover';
 import { attemptStatusBadgeClass, formatDuration } from './format';
 import type { CardTranslations, LogPresentation } from './presentation';
+import { attemptHTTP, attemptKind, cancellationKind } from './attempt-evidence';
 
 export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticExpanded }: {
     log: RelayLog; p: LogPresentation; t: CardTranslations;
@@ -20,32 +21,24 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
 }) {
     const { hasError, hasPartialFailure, shouldShowAttempts, hasMultipleAttempts, attemptCount, attempts } = p;
     const blocked = log.error_code === 'moxia_request_audit_blocked';
-    if (!(blocked || hasError || hasPartialFailure || shouldShowAttempts)) return null;
+    const canceled = cancellationKind(log);
+    if (!(blocked || canceled || hasError || hasPartialFailure || shouldShowAttempts)) return null;
     return (
         <div className={cn(
             "flex-initial min-h-0 flex flex-col rounded-lg border overflow-hidden md:max-h-[40%]",
             hasError ? "bg-destructive/5 border-destructive/20" : hasPartialFailure ? "bg-amber-500/5 border-amber-500/20" : "bg-secondary/30 border-border/50"
         )}>
-            <div className={cn(
-                "flex items-center gap-2 px-4 py-3 shrink-0 cursor-pointer select-none hover:bg-muted/50 transition-colors",
-                hasError && "hover:bg-destructive/10", hasPartialFailure && "hover:bg-amber-500/10"
-            )} onClick={() => setIsDiagnosticExpanded(!isDiagnosticExpanded)}>
-                {hasError ? <AlertCircle className="size-4 text-destructive" /> : hasPartialFailure ? <AlertCircle className="size-4 text-amber-600 dark:text-amber-300" /> : <RotateCw className="size-4 text-muted-foreground" />}
-                <span className={cn("text-sm font-medium", hasError ? "text-destructive" : hasPartialFailure ? "text-amber-700 dark:text-amber-300" : "text-secondary-foreground")}>
-                    {hasError ? t('errorInfo') : hasPartialFailure ? t('warningInfo') : t('retryDetails')}
-                </span>
-                <div className="ml-auto flex min-w-0 items-center gap-2">
-                    {blocked && <button type="button" className="text-xs text-primary hover:underline max-md:min-h-11" onClick={(event) => {
-                        event.stopPropagation();
-                        void import('../../risk-audit/risk-audit-preset').then(({ openAuditRecords }) => openAuditRecords(log.id));
-                    }}>{t('auditRecords')}</button>}
-                    {hasMultipleAttempts && (
-                        <Badge variant="outline" className={cn("text-xs border-0", hasError ? "bg-destructive/10 text-destructive" : hasPartialFailure ? "bg-amber-500/10 text-amber-700 dark:text-amber-300" : "bg-secondary text-secondary-foreground")}>
-                            {attemptCount} {t('attempts')}
-                        </Badge>
-                    )}
-                    {isDiagnosticExpanded ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}
-                </div>
+            <div className="flex min-w-0 shrink-0 items-center gap-2 px-3">
+                <button type="button" aria-expanded={isDiagnosticExpanded} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium"
+                    onClick={() => setIsDiagnosticExpanded(!isDiagnosticExpanded)}>
+                    {hasError || hasPartialFailure ? <AlertCircle className="size-4 shrink-0" /> : <RotateCw className="size-4 shrink-0" />}
+                    {canceled ? t(canceled) : hasError ? t('errorInfo') : hasPartialFailure ? t('warningInfo') : t('attemptDetails')}
+                    {hasMultipleAttempts && <span className="ml-auto text-xs font-normal text-muted-foreground">{attemptCount} {t('attempts')}</span>}
+                    {isDiagnosticExpanded ? <ChevronUp className="size-4 shrink-0" /> : <ChevronDown className="size-4 shrink-0" />}
+                </button>
+                {blocked && Number.isSafeInteger(log.id) && <button type="button" className="min-h-11 text-xs text-primary hover:underline" onClick={() => {
+                    void import('../../risk-audit/risk-audit-preset').then(({ openAuditRecords }) => openAuditRecords(log.id));
+                }}>{t('auditRecords')}</button>}
             </div>
             <AnimatePresence initial={false}>
                 {isDiagnosticExpanded && (
@@ -57,20 +50,28 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
                                     <div className="absolute right-0 top-0"><CopyIconButton text={log.error ?? ''}
                                         className="p-1 rounded-md text-destructive/60 hover:text-destructive hover:bg-destructive/10 transition-colors"
                                         copyIconClassName="size-4" checkIconClassName="size-4" /></div>
-                                    <ErrorSafeText value={log.error} className="block pr-8 text-sm" />
+                                    <SafeText mode="wrap" value={log.error} className="block pr-8 text-sm" />
                                 </div>
                             )}
                             {shouldShowAttempts && (
                                 <div className="flex min-w-0 flex-col gap-2">
-                                    {attempts.map((attempt, idx) => (
+                                    {attempts.map((attempt, idx) => {
+                                        const kind = attemptKind(attempt);
+                                        const http = attemptHTTP(attempt);
+                                        return (
                                         <div key={idx} className={cn(
                                             "text-xs p-3 rounded-xl border transition-colors flex min-w-0 flex-col gap-2",
-                                            attempt.status === 'success' ? "bg-primary/5 border-primary/20 hover:bg-primary/10" : "bg-destructive/5 border-destructive/20 hover:bg-destructive/10"
+                                            kind === 'raceLost' || (attempt.status !== 'failed' && attempt.status !== 'success')
+                                                ? 'bg-muted/50' : attempt.status === 'success' ? 'bg-primary/5' : 'bg-destructive/5'
                                         )}>
-                                            <div className="flex min-w-0 flex-col gap-1 md:flex-row md:items-start md:gap-2">
-                                                <Badge className={cn("h-5 w-fit shrink-0 px-2 text-[10px] font-bold uppercase shadow-none border-0", attemptStatusBadgeClass(attempt.status))}>
-                                                    {logAttemptLabel(attempt.status, t)}
+                                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                                <Badge className={cn('h-5 w-fit shrink-0 border-0 px-2 text-[11px] font-medium shadow-none',
+                                                    kind === 'raceLost' ? 'bg-muted text-muted-foreground' : attemptStatusBadgeClass(attempt.status))}>
+                                                    {kind === 'raceLost' ? t(kind) : logAttemptLabel(attempt.status, t)}
                                                 </Badge>
+                                                {kind && kind !== 'raceLost' && <span className="text-muted-foreground">{t(kind)}</span>}
+                                                {http && <span className="font-mono">{http}</span>}
+                                                <MonoSafeText value={`#${attempt.attempt_num || idx + 1} - ${formatDuration(attempt.duration)}`} className="ml-auto shrink-0 text-[11px] text-muted-foreground" />
                                                 {attemptShowsOutputIncomplete(attempts, idx) && <Badge variant="outline" data-output-incomplete="" className="h-5 w-fit shrink-0 border-0 bg-muted px-2 text-[10px] font-normal text-muted-foreground">{t('outputIncomplete')}</Badge>}
                                                 <SafeText mode="wrap" value={attempt.channel_name} className="min-w-0 text-xs font-semibold text-foreground md:flex-1" />
                                                 <div className="flex min-w-0 items-center gap-1 md:flex-1">
@@ -82,11 +83,13 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
                                                     <MonoSafeText mode="wrap" value={marketModelName(attempt.model_name)} className="min-w-0 text-[11px] text-muted-foreground" />
                                                 </div>
                                                 {attempt.upstream_path && <MonoSafeText mode="wrap" value={attempt.upstream_path} className="min-w-0 text-[11px] text-muted-foreground md:flex-1" />}
-                                                <MonoSafeText value={`#${attempt.attempt_num || idx + 1} - ${formatDuration(attempt.duration)}`} className="shrink-0 text-[11px] text-muted-foreground" />
                                             </div>
-                                            {attempt.msg && <ErrorSafeText value={attempt.msg} className="block min-w-0 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-[11px] text-destructive/90" />}
+                                            {attempt.msg && kind !== 'raceLost' && <div className="flex min-w-0 items-start gap-2">
+                                                <SafeText mode="wrap" value={attempt.msg} className="min-w-0 flex-1 text-xs text-foreground" />
+                                                <CopyIconButton text={attempt.msg} className="size-11 shrink-0 justify-center" />
+                                            </div>}
                                         </div>
-                                    ))}
+                                    ); })}
                                 </div>
                             )}
                         </div>

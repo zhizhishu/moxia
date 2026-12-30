@@ -5,7 +5,7 @@ package relay
 // 🔴 只观察，不改出站：
 //   - 请求头在**发送返回之后**才读（只读 map，不 Clone 进请求、不重排、不改大小写）；
 //   - 不读、不重挂请求体（出站 body 字节由「记录发给上游的实际请求」开关单独负责）；
-//   - 不碰 TLS、头序、路由、计费。关闭时 m.debug == nil，所有钩子第一行就返回。
+//   - 不碰 TLS、头序、路由、计费。普通模式只记 HTTP 失败，调试才附加协议证据。
 //
 // 认证头和传输错误摘要走原有保护。管理员错误文档与调试元数据分别计量，
 // 不把用户消息当作凭据扫描，不向普通用户、列表或实时流返回调试详情。
@@ -21,7 +21,6 @@ import (
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
-	"github.com/zhizhishu/moxia/internal/utils/xredact"
 )
 
 // debugRecorder 在一次请求内共享（竞速的每个 racer 拿到的是 metrics 副本，
@@ -30,6 +29,7 @@ import (
 type debugRecorder struct {
 	failuresOnly  bool
 	richCalls     int
+	failureCalls  int // 协议记录里的成功/无响应调用不占 HTTP 失败名额
 	bodyBytes     int
 	mu            sync.Mutex
 	start         time.Time
@@ -56,14 +56,14 @@ type debugRecorder struct {
 }
 
 type debugCall struct {
-	minimal        bool
-	failureHeaders http.Header // only until errorBody; no request or body retained
-	d              *debugRecorder
-	rec            dbmodel.RelayLogDebugCall
-	sentAt         time.Time
+	minimal         bool
+	failureEncoding string // snapshot only; do not retain the response header map
+	d               *debugRecorder
+	rec             dbmodel.RelayLogDebugCall
+	sentAt          time.Time
 
-	// secrets 是这一发上游调用实际使用的渠道凭据原文（attemptSecretValues）：上游响应体/
-	// 传输错误/上游 URL 写进管理员日志前先精确替换掉它们（B01）。用户请求体不经这里。
+	// 传输错误摘要还需保护渠道地址；URL 仅用凭据名单。
+	// 二者都不用于改写管理员可见的 HTTP 错误文档。
 	secrets       []string
 	headerSecrets []string
 }
@@ -79,7 +79,7 @@ func newDebugRecorder(start time.Time, inbound http.Header) *debugRecorder {
 	return &debugRecorder{start: start, inbound: debugHeaders(inbound)}
 }
 
-// enableDebugCapture 在调试模式打开时给本次请求挂上记录器。关闭时什么都不做。
+// enableDebugCapture 给本次请求挂上失败记录器，按模式附加协议采集。
 func (m *RelayMetrics) enableDebugCapture(inbound http.Header) {
 	if m == nil {
 		return
@@ -137,13 +137,13 @@ func (d *debugRecorder) target(channel *dbmodel.Channel, keyID int, keyMaterial 
 	d.mu.Unlock()
 }
 
-// begin 在发往上游之前调用，只记时间和渠道，不碰请求。超过次数上限返回 nil。
+// begin 在发往上游之前调用。协议名额用完后仍观察 HTTP 失败。
 func (d *debugRecorder) begin(channelID int, channelName string, keyID int, secrets, headerSecrets []string) *debugCall {
 	if d == nil {
 		return nil
 	}
 	now := time.Now()
-	call := &debugCall{d: d, sentAt: now, secrets: secrets, headerSecrets: headerSecrets}
+	call := &debugCall{d: d, sentAt: now}
 	call.rec.StartMs = now.Sub(d.start).Milliseconds()
 	call.rec.ChannelID = channelID
 	call.rec.ChannelName = channelName
@@ -151,13 +151,10 @@ func (d *debugRecorder) begin(channelID int, channelName string, keyID int, secr
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.failuresOnly || d.richCalls >= dbmodel.RelayLogDebugMaxCalls {
-		if d.scoped {
-			d.dropped++
-			return nil
-		}
 		call.minimal = true
 		return call // register only on a real HTTP failure
 	}
+	call.secrets, call.headerSecrets = secrets, headerSecrets
 	d.richCalls++
 	d.calls = append(d.calls, call)
 	return call
@@ -194,7 +191,7 @@ func debugRecorderFrom(ctx context.Context) *debugRecorder {
 }
 
 // debugBegin 给「拿不到 metrics、只有 req」的发送点用：从 req 的 ctx 取记录器，
-// 渠道 / Key 用选路循环 target 进来的那一份。调试关着时返回 nil。
+// 渠道 / Key 用选路循环 target 进来的那一份。上下文没有记录器时返回 nil。
 func debugBegin(req *http.Request) *debugCall {
 	if req == nil {
 		return nil
@@ -208,21 +205,18 @@ func (c *debugCall) end(req *http.Request, resp *http.Response, err error) {
 		return
 	}
 	if c.minimal {
-		c.endFailureOnly(req, resp)
+		c.endFailureOnly(resp)
 		return
 	}
 	if c.d.scoped {
 		c.endScoped(req, resp, err)
 		return
 	}
-	if resp != nil && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
-		c.failureHeaders = resp.Header
-	}
 	headerMs := time.Since(c.sentAt).Milliseconds()
 	var method, url string
 	var reqHeaders []dbmodel.RelayLogDebugHeader
-	// Collect both sides before projecting either: response cookies and request
-	// authorization can be echoed under any header name or in the error body.
+	// Collect both sides before projecting either: cookies and authorization
+	// can be echoed under any header name or in the URL.
 	headerSecrets := append([]string(nil), c.headerSecrets...)
 	if req != nil {
 		headerSecrets = headerCredentials(req.Header, headerSecrets)
@@ -230,34 +224,26 @@ func (c *debugCall) end(req *http.Request, resp *http.Response, err error) {
 	if resp != nil {
 		headerSecrets = headerCredentials(resp.Header, headerSecrets)
 	}
-	c.secrets = append(append([]string(nil), c.secrets...), headerSecrets...)
 	if req != nil {
 		method = req.Method
-		if req.URL != nil {
-			// URL 已去掉查询串里的渠道凭据：Gemini 一类渠道的 key 就在 query 上。
-			url = truncateUTF8(adminSafeUpstreamText(xredact.TransportURL(req.URL.String()), c.secrets...), dbmodel.RelayLogDebugMaxHeaderValue*2)
-		}
+		url = debugRequestURL(req.URL, headerSecrets, false)
 		reqHeaders = debugOutboundHeaders(req.Header, headerSecrets)
 	}
-	var status int
 	var respHeaders []dbmodel.RelayLogDebugHeader
 	if resp != nil {
-		status = resp.StatusCode
 		respHeaders = debugOutboundHeaders(resp.Header, headerSecrets)
 	}
 	var errText string
 	if err != nil {
 		// 传输错误会带完整 URL（含 ?key=）与地址：上游侧文本，先遮蔽渠道凭据（B01）。
-		errText = truncateUTF8(loggedFailureMessage(err, c.secrets), 1024)
+		secrets := append(append([]string(nil), c.secrets...), headerSecrets...)
+		errText = truncateUTF8(loggedFailureMessage(err, secrets), 1024)
 	}
 	c.d.mu.Lock()
 	c.rec.Method = method
 	c.rec.URL = url
 	c.rec.HeaderMs = headerMs
-	c.rec.Status = status
-	if resp != nil && (status < 200 || status >= 300) {
-		c.rec.ErrorBodyState = "not_read"
-	}
+	c.recordResponseLocked(resp)
 	c.rec.RequestHeaders = reqHeaders
 	c.rec.ResponseHeaders = respHeaders
 	c.rec.Error = errText
@@ -292,7 +278,7 @@ func (ra *relayAttempt) debugBeginCall() *debugCall {
 		id, name = ra.channel.ID, ra.channel.Name
 	}
 	call := ra.metrics.debug.begin(id, name, ra.usedKey.ID, attemptAuditSecrets(ra.channel, ra.usedKey.ChannelKey), debugChannelHeaderSecrets(ra.channel, ra.usedKey.ChannelKey))
-	// 超过次数上限时 call 为 nil：同样覆盖掉，免得报错原文写到上一发的记录里。
+	// 即使协议名额用完也更新当前调用，避免把失败原文写到上一发。
 	ra.debugCall = call
 	return call
 }

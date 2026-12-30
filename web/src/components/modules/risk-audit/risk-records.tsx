@@ -133,7 +133,7 @@ function RawReason({ reason, t }: { reason: string; t: RiskAuditState['t'] }) {
     return (
         <div className="min-w-0 max-w-full">
             <div className="text-[11px] font-medium leading-5 text-muted-foreground">{t('records.reasonRaw')}</div>
-            <p className="min-w-0 max-w-full break-all font-mono text-[11px] leading-5 text-muted-foreground">{reason}</p>
+            <p className="min-w-0 max-w-full whitespace-pre-wrap break-all font-mono text-[11px] leading-5 text-muted-foreground">{reason}</p>
         </div>
     );
 }
@@ -263,15 +263,15 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
                     {releasingBlockID === blockID ? <Loader2 className="size-3.5 animate-spin" /> : t('records.release')}
                 </button>
             ) : null,
-            viewer: sample ? (
+            viewer: sample || record.reason?.trim() ? (
                 <div className="flex min-w-0 flex-col gap-2 animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
                     {record.reason ? <RawReason reason={record.reason} t={t} /> : null}
-                    <SampleViewer raw={sample} t={t} />
+                    {sample && <SampleViewer raw={sample} t={t} />}
                 </div>
             ) : null,
         };
     });
-    const active = rows.find(({ expanded, sample }) => expanded && sample);
+    const active = rows.find(({ expanded, viewer }) => expanded && viewer);
     return (
         <div className="min-w-0 max-w-full overflow-hidden [&_table]:table-fixed">
             <Card
@@ -384,9 +384,9 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
                                             {sample ? <p className="line-clamp-2 text-muted-foreground">{preview}</p> : null}
                                         </td>
                                         <td className="py-4 pl-2 pr-6">
-                                            {sample || release ? (
+                                            {(sample || record.reason?.trim()) || release ? (
                                                 <div className="flex min-w-0 flex-wrap justify-end gap-2">
-                                                    {sample ? (
+                                                    {(sample || record.reason?.trim()) ? (
                                                         <button
                                                             type="button"
                                                             aria-expanded={expanded}
@@ -438,9 +438,9 @@ function RiskRecords({ state }: { state: RiskAuditState }) {
                                     {sample && <p className="line-clamp-2 break-words text-xs text-muted-foreground">{preview}</p>}
                                     {links}
 
-                                    {sample || release ? (
+                                    {(sample || record.reason?.trim()) || release ? (
                                         <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                            {sample ? (
+                                            {(sample || record.reason?.trim()) ? (
                                                 <RecordDetailSheet
                                                     expanded={expanded}
                                                     onToggle={() => toggleRecord(record.id)}

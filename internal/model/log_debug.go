@@ -4,8 +4,8 @@ import "strings"
 
 // 日志模式（log_mode）：普通 / 调试。
 //
-// 普通（默认）：运行日志只打 warn 及以上；中继日志照旧记录，不多存任何东西。
-// 调试：运行日志打到 debug；中继日志额外带一份 RelayLogDebugInfo（见下）。
+// 普通（默认）：运行日志只打 warn 及以上；中继日志保留 HTTP 失败记录。
+// 调试：运行日志打到 debug；中继日志在失败记录之外附加协议与选路信息。
 //
 // 🔴 调试只是「多看」，不是「多做」：它不改发往上游的任何字节（头、头序、TLS、body），
 // 不改路由（优先/轮询照旧），不改计费。所有采集都发生在请求发出之后的只读副本上。
@@ -31,7 +31,7 @@ const (
 
 // 调试元数据预算与 HTTP 错误文档分开；后者在采集和日志排队时按实际字节计量。
 const (
-	RelayLogDebugMaxCalls        = 12        // 最多记录 12 次上游调用（重试/换家/竞速）
+	RelayLogDebugMaxCalls        = 12        // 最多 12 次完整协议记录；HTTP 失败另计
 	RelayLogDebugMaxHeaders      = 64        // 每组请求头/响应头最多 64 个
 	RelayLogDebugMaxHeaderValue  = 512       // 单个头的值最多 512 字节
 	RelayLogDebugMaxRouteTrace   = 4 * 1024  // 选路说明最多 4KB
@@ -42,20 +42,20 @@ const (
 	RelayLogDebugHeaderHiddenTag = "[已隐藏]"
 )
 
-// RelayLogDebugInfo 是调试模式下额外记进一条中继日志的明细。
-// 只在详情接口返回；列表 / 实时流 / 导出摘要都不带；非管理员读取时清空。
+// RelayLogDebugInfo 是 HTTP 失败记录和可选的调试明细。
+// 仅管理员详情和完整导出可见；列表、实时流、摘要及普通用户读取都不带。
 type RelayLogDebugInfo struct {
 	// InboundHeaders 是客户端发给我们的请求头（既有管理员详情契约；不用于出站认证材料遮蔽）。
 	InboundHeaders []RelayLogDebugHeader `json:"inbound_headers,omitempty"`
 	// Routes 是选路决定：哪个分组、优先还是轮询、候选顺序和原因。
 	Routes []RelayLogDebugRoute `json:"routes,omitempty"`
-	// Calls 是每一次真正发往上游的 HTTP 调用，按发出顺序。
+	// Calls 是已记录的上游 HTTP 调用，按发出顺序。普通模式仅包含失败。
 	Calls []RelayLogDebugCall `json:"calls,omitempty"`
 	// Timing 是整次请求的分段耗时（毫秒；-1 = 没测到）。
 	Timing RelayLogDebugTiming `json:"timing"`
-	// Truncated 为 true 表示有内容因为上限被截掉了。
+	// Truncated 表示有明细缺失；具体的失败文档状态见各调用的 ErrorBodyState。
 	Truncated bool `json:"truncated,omitempty"`
-	// DroppedCalls 是超出 RelayLogDebugMaxCalls 没记下的调用次数。
+	// DroppedCalls 是超出采集上限没记下的调用次数。
 	DroppedCalls int `json:"dropped_calls,omitempty"`
 }
 
@@ -140,7 +140,9 @@ type RelayLogDebugCall struct {
 	ResponseHeaders []RelayLogDebugHeader `json:"response_headers,omitempty"`
 	// Error 是这次调用在拿到响应头之前的错误（连接失败、超时等）。
 	Error string `json:"error,omitempty"`
-	// ErrorBody is the original text in the authorized detail view. ErrorBodyState explains omissions.
+	// ErrorBody 是获授权的原文或已保留的前缀。只有 complete 且正文缺省时表示已读到空响应。
+	// not_read / read_error / unsupported_encoding / non_text 无可用正文；incomplete /
+	// size_limit / row_limit 可能有片段。历史记录缺状态时不能推断是否完整。
 	ErrorBody      string `json:"error_body,omitempty"`
 	ErrorBodyState string `json:"error_body_state,omitempty"`
 	// Notes 是这次调用之后网关做了什么（同 Key 改发、降级等）。

@@ -10,6 +10,7 @@ import type { PetChatState } from './use-pet-chat';
 
 const readLabels: Record<string, string> = {
     inspect_request: '核对请求与关联阶段', inspect_record: '读取审查记录', inspect_page: '查看当前页面摘要',
+    inspect_failures: '按用户核对失败请求', inspect_failure_sample: '核对代表请求与渠道尝试',
     inspect_mapping: '核对现有映射', inspect_rule: '核对当前规则说明', inspect_prompt_scope: '查看提示词生效范围',
 };
 

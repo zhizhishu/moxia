@@ -354,7 +354,8 @@ func TestScopedDebugCaptureProjectsSafeProtocolAndTiming(t *testing.T) {
 	respBefore := resp.Header.Clone()
 
 	call.end(req, resp, nil)
-	call.errorBody([]byte("rejected " + inboundToken + " " + channelKey + " " + issuedCookieVal))
+	rawBody := "rejected " + inboundToken + " " + channelKey + " " + issuedCookieVal
+	call.errorBody([]byte(rawBody))
 	call.note("must not be persisted in scoped mode")
 	if !reflect.DeepEqual(reqBefore, req.Header) || !reflect.DeepEqual(respBefore, resp.Header) {
 		t.Fatal("scoped observation mutated live request/response headers")
@@ -374,8 +375,15 @@ func TestScopedDebugCaptureProjectsSafeProtocolAndTiming(t *testing.T) {
 	if got.URL != "http://upstream.example:8443/v1/chat/completions" {
 		t.Fatalf("URL must drop userinfo/query/fragment, got %q", got.URL)
 	}
-	if got.Error != "" || got.ErrorBody != "" || len(got.Notes) != 0 {
-		t.Fatalf("scoped mode must not store error body/notes: %+v", got)
+	if got.Error != "" || len(got.Notes) != 0 {
+		t.Fatal("scoped mode must not store transport error text or notes")
+	}
+	if got.ErrorBody != rawBody || got.ErrorBodyState != "complete" {
+		t.Fatal("scoped mode changed the authorized HTTP failure document")
+	}
+	row := dbmodel.RelayLog{DebugInfo: info}
+	if op.RelayLogRedact(row).DebugInfo != nil || op.RelayLogOmitContent(row).DebugInfo != nil {
+		t.Fatal("scoped error document escaped the administrator detail boundary")
 	}
 	if info.Timing.TotalMs != 2000 || info.Timing.FirstTokenMs != 500 || info.Timing.GenerationMs != 1500 {
 		t.Fatalf("timing projection wrong: %+v", info.Timing)
@@ -453,8 +461,10 @@ func TestScopedDebugCaptureProjectsSafeProtocolAndTiming(t *testing.T) {
 		channelKey, issuedCookie, issuedCookieVal, issuedToken,
 		"private-channel-name", "private-group", "user:pass", "foo=bar", "dup-channel-1", "dup-channel-2",
 	} {
-		if strings.Contains(string(raw), secret) {
-			t.Fatalf("scoped debug info leaked %q: %s", secret, raw)
+		// Only the exact, separately asserted upstream document may contain its
+		// synthetic echoes. No extra occurrence in any protocol field is allowed.
+		if strings.Count(string(raw), secret) != strings.Count(rawBody, secret) {
+			t.Fatal("scoped protocol metadata leaked a credential or private field")
 		}
 	}
 	if len(raw) > dbmodel.RelayLogDebugMaxTotalBytes {

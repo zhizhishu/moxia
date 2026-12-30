@@ -29,9 +29,14 @@ export function memoryIssue(value: string) {
     if (Array.from(text).length > 240) return '偏好最多 240 字。';
     if (/\s{2}|[\r\n]|:\/\//.test(text)) return '请使用不含网址、换行或连续空格的短句。';
     const secret = /\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|AIza|xox[baprs]-|Bearer\s+|Basic\s+)[\w.+=/-]+|-----BEGIN [\w ]*PRIVATE KEY|eyJ[\w-]+\.[\w-]+\.|:\/\/[^\s/]+:[^\s/]+@/i;
-    const assignment = /(?:(?:api|private|access)[ _-]?key|authorization|password|passwd|secret|token|cookie|密钥|私钥|秘钥|口令|密码|令牌)["']?\s*(?:[=:：]|是|为|\s)\s*\S+/i;
+    const field = /(?:(?:api|private|access|secret)[ _-]?key|authorization|password|passwd|secret|token|cookie|密钥|私钥|秘钥|口令|密码|令牌)["' ]*([=:：是为])\s*/gi;
+    const assigned = Array.from(text.matchAll(field)).some(match => {
+        if (/[=:：]/.test(match[1])) return true;
+        const tail = text.slice((match.index ?? 0) + match[0].length);
+        return !!tail && !/^(?:什么|怎么|怎样|如何|哪个|哪些|哪种|多少|何时|何处|否|不是|啥|何|一种|一个|一段|一串|用来|指|由|用作|模型|衡量|文本|表示|身份|用户|必要|可选)/.test(tail);
+    });
     const opaque = text.match(/[A-Za-z\d_+/=-]{32,}/g)?.some(word => /[a-z]/i.test(word) && /\d/.test(word));
-    if (secret.test(text) || assignment.test(text) || opaque) return '偏好中不能包含密钥或密码。';
+    if (secret.test(text) || assigned || opaque) return '偏好中不能包含密钥或密码。';
     return '';
 }
 

@@ -13,16 +13,19 @@ import { describeEchoComparison } from '../humanize';
 import { ExpandableValue } from '../ExpandableValue';
 import { useAuthStore } from '@/api/endpoints/user';
 import { RetryBadgeWithPopover, logAttemptLabel } from './RetryBadgeWithPopover';
+import { attemptKind } from './attempt-evidence';
 import { OUTPUT_INCOMPLETE_BADGE_CLASS, shouldShowFastServiceTier } from './format';
 
-function routeTrail(attempts: ChannelAttempt[], t: (key: string) => string) {
+export function routeTrail(attempts: ChannelAttempt[], t: (key: string) => string) {
+    const parallel = attempts.some(a => ['racing', 'raceLost'].includes(attemptKind(a) ?? ''));
     return attempts.map((attempt, index) => {
         const code = attempt.http_status || attempt.msg?.match(/(?:^\s*|\b(?:http(?:\/[\d.]+)?|status(?:[ _]code)?)\s*[:=]?\s*)([1-5]\d\d)\b/i)?.[1];
-        const status = code || logAttemptLabel(attempt.status, t);
-        const elapsed = index < attempts.length - 1 && attempt.duration > 0
+        const kind = attemptKind(attempt);
+        const status = kind === 'raceLost' ? t('raceLost') : [kind === 'racing' ? t('racing') : '', code || logAttemptLabel(attempt.status, t)].filter(Boolean).join(' ');
+        const elapsed = (parallel || index < attempts.length - 1) && attempt.duration > 0
             ? ' · ' + (attempt.duration < 1000 ? attempt.duration + 'ms' : Number((attempt.duration / 1000).toFixed(1)) + 's') : '';
         return [attempt.channel_name, status].filter(Boolean).join(' ') + elapsed;
-    }).join(' → ');
+    }).join(parallel ? '  /  ' : ' → ');
 }
 
 interface LogRouteHeaderProps {

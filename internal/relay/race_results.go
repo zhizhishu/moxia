@@ -59,7 +59,7 @@ func recordLoserResults(
 		if res.channel == nil {
 			continue
 		}
-		span := parentReq.iter.StartAttempt(res.channel.ID, res.key.ID, res.channel.Name)
+		span := parentReq.iter.StartRaceAttempt(res.channel.ID, res.key.ID, res.channel.Name)
 		span.SetModelName(res.runtimeModel)
 		span.SetRouteScope(endpoint, res.capabilityKey)
 		// 输家的摘要只来自它自己的 metrics 副本，与赢家/兄弟互不可见。
@@ -80,7 +80,7 @@ func recordLoserResults(
 			continue
 		}
 		if res.canceled {
-			span.End(dbmodel.AttemptFailed, res.statusCode, dbmodel.AttemptMsgRacedOut)
+			endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, res.statusCode, dbmodel.AttemptMsgRacedOut, res.duration)
 			continue
 		}
 

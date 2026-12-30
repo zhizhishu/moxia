@@ -15,6 +15,8 @@ import { cn } from '@/lib/utils';
 import { TooltipProvider } from '@/components/animate-ui/components/animate/tooltip';
 import { formatBadgeCount, severityFilters, dateRangeShortcuts, DATE_RANGE_MAX_DAYS, FilterPill } from './log-page-model';
 import { LogFilterBar } from './log-filter-bar';
+import { ExactRequest } from './ExactRequest';
+import { pastedLogID } from './request-number';
 
 import type { useLogPageState } from './use-log-page-state';
 import type { useLogPageControls } from './use-log-page-controls';
@@ -43,7 +45,19 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
             <input
                 type="text"
                 value={searchKeyword}
-                onChange={(e) => { setSearchKeyword(e.target.value); setCurrentPage(1); }}
+                onPaste={(event) => {
+                    if (!isAdmin) return;
+                    const id = pastedLogID(event.clipboardData.getData('text/plain'));
+                    if (!id) return;
+                    // Keep the existing list filters, and never send this error as free-text search.
+                    event.preventDefault();
+                    state.setDirectRequest(id);
+                }}
+                onChange={(e) => {
+                    const value = e.target.value;
+                    state.setDirectRequest(isAdmin ? pastedLogID(value) : undefined);
+                    setSearchKeyword(value); setCurrentPage(1);
+                }}
                 placeholder={isAdmin ? t('list.searchPlaceholder') : t('list.searchPlaceholderUser')}
                 title={isAdmin ? t('list.searchTitle') : t('list.searchTitleUser')}
                 className="h-12 w-full rounded-lg border border-input bg-background pl-9 pr-12 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring md:h-9 md:pr-8 md:text-sm md:placeholder-shown:pr-2"
@@ -51,7 +65,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
             {searchKeyword && (
                 <button
                     type="button"
-                    onClick={() => { setSearchKeyword(''); setCurrentPage(1); }}
+                    onClick={() => { state.setDirectRequest(undefined); setSearchKeyword(''); setCurrentPage(1); }}
                     aria-label={t('list.clearSearch')}
                     className="absolute right-0 top-1/2 grid size-12 -translate-y-1/2 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground md:right-1 md:size-6"
                 >
@@ -365,6 +379,8 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                 </div>
                 {activePillsBlock}
             </div>
+            {isAdmin && state.directRequest && <ExactRequest key={state.directRequest} id={state.directRequest}
+                freeze={state.freezeLiveInsert} onDismiss={() => state.setDirectRequest(undefined)} />}
             </div>
             {(isQueryError || countsError) && (
                 <div role="alert" className="flex flex-none flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-2 text-sm">

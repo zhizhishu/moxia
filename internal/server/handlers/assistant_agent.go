@@ -17,9 +17,9 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/resp"
 )
 
-// The page supplies a single selected object. In particular, the channel
-// being edited is NOT the channel chosen to run the chat model. Tool arguments
-// never contain an arbitrary resource ID, route, account, or authorization.
+// The page supplies the only editable object. In particular, the channel
+// being edited is NOT the channel chosen to run the chat model. Read-only
+// failure filters and sample IDs never participate in the selection.
 type agentSelection struct {
 	LogID     string `json:"log_id,omitempty"`
 	ChannelID int    `json:"channel_id,omitempty"`
@@ -46,6 +46,7 @@ type assistantRun struct {
 	includeSample bool
 	selection     agentSelection
 	logID         int64
+	failures      assistant.FailureReads
 	tools         []assistant.AgentTool
 	mapping       *adminchannel.MappingEdit
 	rule          *adminsetting.EditableRule
@@ -63,7 +64,7 @@ func newPageRun(scope string) (*assistantRun, error) {
 		return nil, assistant.ErrInvalidScope
 	}
 	a := &assistantRun{page: scope}
-	a.add("inspect_page", "仅当用户询问本站情况时读取当前页的"+name+"摘要。没有单条目标时先询问编号。", "")
+	a.add("inspect_page", "仅当用户询问本站情况时读取当前页的"+name+"摘要。单条操作才需指定对象，当前页摘要不能代替用户失败排行。", "")
 	return a, nil
 }
 
@@ -161,13 +162,21 @@ func (a *assistantRun) call(ctx context.Context, name string, args json.RawMessa
 	if !permitted || a.draft != nil {
 		return "", false, assistant.ErrInvalidScope
 	}
-	field := map[string]string{"inspect_mapping": "client", "draft_mapping": "after", "draft_rule": "instructions"}[name]
-	value, err := agentArg(args, field)
-	if err != nil {
-		return "", false, err
+	var value string
+	var err error
+	if name != "inspect_failures" {
+		field := map[string]string{"inspect_mapping": "client", "draft_mapping": "after", "draft_rule": "instructions", "inspect_failure_sample": "log_id"}[name]
+		value, err = agentArg(args, field)
+		if err != nil {
+			return "", false, err
+		}
 	}
 	var data any
 	switch name {
+	case "inspect_failures":
+		data, err = a.failures.Inspect(ctx, args)
+	case "inspect_failure_sample":
+		data, err = a.failures.Sample(ctx, value)
 	case "inspect_page":
 		data, err = assistant.BuildContext(ctx, a.page, 0, false)
 	case "inspect_record":
@@ -252,7 +261,11 @@ func (a *assistantRun) readMapping(ctx context.Context, client string) (any, err
 
 func (a *assistantRun) respond(c *gin.Context, ctx context.Context, req assistantChatRequest, modelName string, turns []assistant.Turn, evidence assistant.Evidence) {
 	payload, _ := json.Marshal(evidence)
-	system := agentSystemPrompt + "\n<untrusted_site_data>\n" + string(payload) + "\n</untrusted_site_data>"
+	system := agentSystemPrompt
+	if req.OnDemand {
+		system += "\n" + failureInstruction
+	}
+	system += "\n<untrusted_site_data>\n" + string(payload) + "\n</untrusted_site_data>"
 	out, err := assistant.RunAgent(ctx, req.ChannelID, modelName, system, turns, a.tools, a.call)
 	if err != nil {
 		if errors.Is(err, adminchannel.ErrMappingStale) || errors.Is(err, adminchannel.ErrMappingInvalid) {

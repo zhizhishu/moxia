@@ -566,7 +566,7 @@ func runRaceContenders(
 			setter.SetThinkingToContent(winner.channel.ThinkingToContent)
 		}
 
-		span := parentReq.iter.StartAttempt(winner.channel.ID, winner.key.ID, winner.channel.Name)
+		span := parentReq.iter.StartRaceAttempt(winner.channel.ID, winner.key.ID, winner.channel.Name)
 		span.SetModelName(winner.runtimeModel)
 		span.SetRouteScope(endpoint, winner.capabilityKey)
 		span.SetCacheSummary(winnerCacheSummary)

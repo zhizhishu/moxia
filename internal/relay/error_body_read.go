@@ -91,8 +91,11 @@ func readErrorBodyFromResponse(resp *http.Response, limit int64) ([]byte, error)
 const maxFailureDocumentBytes = 8 << 20
 
 func (c *debugCall) readErrorResponse(resp *http.Response) ([]byte, error) {
+	if resp == nil || resp.Body == nil {
+		return nil, nil // no read; keep not_read rather than inventing an empty document
+	}
 	limit := upstreamErrorBodyLimit
-	if c != nil && !c.d.scoped {
+	if c != nil && c.rec.ErrorBodyState == "not_read" {
 		c.d.mu.Lock()
 		limit = max(limit, maxFailureDocumentBytes-c.d.bodyBytes+1)
 		c.d.mu.Unlock()
@@ -102,7 +105,7 @@ func (c *debugCall) readErrorResponse(resp *http.Response) ([]byte, error) {
 	// Do not let incomplete evidence beyond the classification prefix change
 	// the retry decision or the public response.
 	if len(b) >= upstreamErrorBodyLimit {
-		return b[:upstreamErrorBodyLimit], nil
+		return b[:upstreamErrorBodyLimit:upstreamErrorBodyLimit], nil
 	}
 	return b, err
 }

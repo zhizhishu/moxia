@@ -18,7 +18,25 @@ import (
 
 const maxMemories = 24
 
-var memoryCredential = regexp.MustCompile(`(?i)(?:密码|口令|密钥|令牌|秘钥|私钥|(?:api|access|secret)[ _-]?key|authorization|password|token|cookie)["' ]*(?:是|为|[:=：])|(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[a-z0-9_.-]{6,}`)
+// A technical question about a token is not a credential assignment. Keep
+// explicit assignments and token-shaped strings independent of this wording.
+var credentialValue = regexp.MustCompile(`(?i)(?:密码|口令|密钥|令牌|秘钥|私钥|(?:api|access|secret)[ _-]?key|authorization|password|passwd|token|cookie|secret)["' ]*[:=：]|(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[a-z0-9_.-]{6,}`)
+var credentialClause = regexp.MustCompile(`(?i)(?:密码|口令|密钥|令牌|秘钥|私钥|(?:api|access|secret)[ _-]?key|authorization|password|passwd|token|cookie|secret)["' ]*[是为]\s*`)
+var technicalQuestion = regexp.MustCompile(`^(?:什么|怎么|怎样|如何|哪个|哪些|哪种|多少|何时|何处|否|不是|啥|何|一种|一个|一段|一串|用来|指|由|用作|模型|衡量|文本|表示|身份|用户|必要|可选)`)
+
+func hasCredentialValue(text string) bool {
+	if credentialValue.MatchString(text) {
+		return true
+	}
+	for _, p := range credentialClause.FindAllStringIndex(text, -1) {
+		// In 为什么, the separator 为 is itself the first character.
+		tail := text[p[1]:]
+		if tail != "" && !technicalQuestion.MatchString(tail) {
+			return true
+		}
+	}
+	return false
+}
 
 var (
 	ErrPreference      = errors.New("偏好无效，请选择资料范围并填写不含凭据或网址的短句（最多 240 字）")
@@ -38,7 +56,7 @@ func memoryScope(scope string) (string, error) {
 }
 
 func validPreference(text string) bool {
-	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= 240 && !strings.ContainsFunc(text, unicode.IsControl) && !privatePattern.MatchString(text) && !memoryCredential.MatchString(text) && evidenceSanitizeSample(text) == text
+	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= 240 && !strings.ContainsFunc(text, unicode.IsControl) && !privatePattern.MatchString(text) && !hasCredentialValue(text) && evidenceSanitizeSample(text) == text
 }
 
 func ListMemories(ctx context.Context, adminID int, scope string) ([]model.AssistantMemory, error) {

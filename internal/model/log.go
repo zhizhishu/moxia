@@ -49,14 +49,16 @@ const (
 )
 
 type ChannelAttempt struct {
-	ChannelID    int           `json:"channel_id"`
-	ChannelKeyID int           `json:"channel_key_id,omitempty"`
-	ChannelName  string        `json:"channel_name"`
-	ModelName    string        `json:"model_name"`
-	UpstreamPath string        `json:"upstream_path,omitempty"`
-	Endpoint     string        `json:"endpoint_family,omitempty"`
-	Capability   string        `json:"capability,omitempty"`
-	AttemptNum   int           `json:"attempt_num"`
+	ChannelID    int    `json:"channel_id"`
+	ChannelKeyID int    `json:"channel_key_id,omitempty"`
+	ChannelName  string `json:"channel_name"`
+	ModelName    string `json:"model_name"`
+	UpstreamPath string `json:"upstream_path,omitempty"`
+	Endpoint     string `json:"endpoint_family,omitempty"`
+	Capability   string `json:"capability,omitempty"`
+	AttemptNum   int    `json:"attempt_num"`
+	// DispatchMode records how the attempt was scheduled. Absent on legacy rows.
+	DispatchMode string        `json:"dispatch_mode,omitempty"`
 	Status       AttemptStatus `json:"status"`
 	HTTPStatus   int           `json:"http_status,omitempty"`
 	Duration     int           `json:"duration"`

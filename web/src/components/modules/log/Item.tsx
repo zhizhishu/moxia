@@ -55,20 +55,20 @@ type LogDetailQueryValue = { data?: RelayLog; isLoading: boolean; error: string 
 const LogDetailQueryContext = React.createContext<LogDetailQueryValue>({ isLoading: false, error: null });
 
 /** One GET per open detail: bodies, audit and debug all consume this same provider. */
-function LogDetailQuery({ logId, children }: { logId: number; children: ReactNode }) {
+function LogDetailQuery({ logId, supplied, children }: { logId: number; supplied?: RelayLog; children: ReactNode }) {
     const canViewDetails = useAuthStore((state) => state.user?.role === 'admin');
     const query = useQuery({
-        enabled: canViewDetails,
+        enabled: canViewDetails && !supplied,
         queryKey: ['relay-log-detail', logId],
         queryFn: () => fetchLogById(logId),
         staleTime: 0,
         refetchOnWindowFocus: false,
     });
-    const value = useMemo<LogDetailQueryValue>(() => ({
+    const value = useMemo<LogDetailQueryValue>(() => supplied ? { data: supplied, isLoading: false, error: null } : ({
         data: query.data,
         isLoading: query.isLoading,
         error: query.error ? (query.error instanceof Error ? query.error.message : String(query.error)) : null,
-    }), [query.data, query.error, query.isLoading]);
+    }), [supplied, query.data, query.error, query.isLoading]);
     if (!canViewDetails) return <>{children}</>;
     return <LogDetailQueryContext.Provider value={value}>{children}</LogDetailQueryContext.Provider>;
 }
@@ -186,6 +186,7 @@ type LogCardProps = {
     canNavigatePrev?: boolean;
     canNavigateNext?: boolean;
     detailOnly?: boolean;
+    directID?: string;
 };
 
 /** Compare every mutable summary/evidence field and the controlled-dialog props. */
@@ -197,6 +198,7 @@ export function logCardPropsEqual(prev: LogCardProps, next: LogCardProps): boole
         && prev.onDetailOpenChange === next.onDetailOpenChange
         && prev.onNavigate === next.onNavigate
         && (prev.detailOnly ?? false) === (next.detailOnly ?? false)
+        && prev.directID === next.directID && (!next.directID || prev.log === next.log)
         && (prev.canNavigatePrev ?? false) === (next.canNavigatePrev ?? false)
         && (prev.canNavigateNext ?? false) === (next.canNavigateNext ?? false)
         && prev.log.model_audit_verdict === next.log.model_audit_verdict
@@ -212,7 +214,7 @@ export function logCardPropsEqual(prev: LogCardProps, next: LogCardProps): boole
 }
 
 export const LogCard = React.memo(function LogCard({
-    log, detailOpen, onDetailOpenChange, onNavigate, canNavigatePrev = false, canNavigateNext = false, detailOnly = false,
+    log, directID, detailOpen, onDetailOpenChange, onNavigate, canNavigatePrev = false, canNavigateNext = false, detailOnly = false,
 }: LogCardProps) {
     const t = useTranslations('log.card');
     const canViewDetails = useAuthStore((state) => state.user?.role === 'admin');
@@ -230,7 +232,9 @@ export const LogCard = React.memo(function LogCard({
     const tpsSlot = useThroughputBadge(log, p.isModelTest, p.requestEndpoint, t);
     // 第 2 条带的前半段（API Key + 用户）由 card-summary 出，和客户端/审计/回显同带。
     const identitySlot = <>{mcpBadgeSlot}{renderCardIdentity(log, p, canViewDetails, sensitiveVisible, t)}</>;
-    const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
+    const [expanded, setExpanded] = useState<{ id: number; value: boolean }>();
+    const isDiagnosticExpanded = expanded?.id === log.id ? expanded.value : p.hasMultipleAttempts || p.hasPartialFailure;
+    const setIsDiagnosticExpanded = (value: boolean) => setExpanded({ id: log.id, value });
     const [isTechExpanded, setIsTechExpanded] = useState(false);
     const handleDetailOpenChange = useCallback((open: boolean) => {
         onDetailOpenChange?.(log.id, open);
@@ -279,9 +283,9 @@ export const LogCard = React.memo(function LogCard({
             </div>
             {canViewDetails && <ProbeEvidenceList probes={log.passive_probes ?? []} />}
             {canViewDetails && log.model_audit_verdict ? <DetailAuditReport /> : null}
-            <DetailTiles log={log} p={p} sensitiveVisible={sensitiveVisible} t={t} />
+            {canViewDetails && <Diagnostics log={log} p={p} t={t} isDiagnosticExpanded={isDiagnosticExpanded} setIsDiagnosticExpanded={setIsDiagnosticExpanded} />}
+            <DetailTiles log={log} directID={directID} p={p} sensitiveVisible={sensitiveVisible} t={t} />
             {canViewDetails && <>
-                <Diagnostics log={log} p={p} t={t} isDiagnosticExpanded={isDiagnosticExpanded} setIsDiagnosticExpanded={setIsDiagnosticExpanded} />
                 <TechnicalDetails items={p.techMeta} isTechExpanded={isTechExpanded} setIsTechExpanded={setIsTechExpanded} />
                 <DetailDebugInfo />
                 <DetailAttachments />
@@ -296,7 +300,7 @@ export const LogCard = React.memo(function LogCard({
         </div>
     );
     const detailFooter = (
-        <div data-log-id={log.id} className="mt-auto flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 pt-4 pb-[env(safe-area-inset-bottom,0px)] text-xs text-muted-foreground md:gap-4 md:pb-0">
+        <div data-log-id={directID ?? log.id} className="mt-auto flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 pt-4 pb-[env(safe-area-inset-bottom,0px)] text-xs text-muted-foreground md:gap-4 md:pb-0">
             {renderDetailFooter(log, p, sensitiveVisible, t)}
         </div>
     );
@@ -310,7 +314,7 @@ export const LogCard = React.memo(function LogCard({
                     onOpenChange={handleDetailOpenChange}
                     title={
                         <span className="flex h-11 items-center gap-1 border-b border-hairline font-normal text-muted-foreground">
-                            <span className="min-w-0 flex-1 truncate font-mono text-xs">#{log.id}</span>
+                            <span className="min-w-0 flex-1 truncate font-mono text-xs">#{directID ?? log.id}</span>
                             <span className="flex shrink-0 gap-1">
                                 <DetailNavigation onNavigate={onNavigate} canNavigatePrev={canNavigatePrev} canNavigateNext={canNavigateNext} mobile />
                                 <SheetClose aria-label={t('closeDetail')} className="grid size-11 place-items-center rounded-lg hover:text-foreground">
@@ -320,7 +324,7 @@ export const LogCard = React.memo(function LogCard({
                         </span>
                     }
                 >
-                    <LogDetailQuery logId={log.id}>
+                    <LogDetailQuery logId={log.id} supplied={directID ? log : undefined}>
                         <div className="my-3 flex min-w-0 flex-wrap items-center gap-2 text-sm">
                             <ModelAvatar size={28} />
                             {mcpBadgeSlot}
@@ -336,10 +340,10 @@ export const LogCard = React.memo(function LogCard({
     return (
         <MorphingDialog open={Boolean(detailOpen)} onOpenChange={handleDetailOpenChange}>
             <MorphingDialogContainer>
-                <LogDetailQuery logId={log.id}>
+                <LogDetailQuery logId={log.id} supplied={directID ? log : undefined}>
                     <MorphingDialogContent className="relative flex h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-3xl bg-card px-4 py-4 text-card-foreground max-md:overflow-y-auto max-md:overscroll-contain max-md:pt-0 md:w-[80vw] md:max-w-6xl md:px-6">
                         <div className="sticky top-0 z-20 -mx-4 mb-2 flex items-center gap-1 border-b border-border/60 bg-card/95 px-4 py-2 backdrop-blur md:hidden">
-                            <span className="min-w-0 flex-1 truncate pl-1 font-mono text-xs text-muted-foreground">#{log.id}</span>
+                            <span className="min-w-0 flex-1 truncate pl-1 font-mono text-xs text-muted-foreground">#{directID ?? log.id}</span>
                             <DetailNavigation onNavigate={onNavigate} canNavigatePrev={canNavigatePrev} canNavigateNext={canNavigateNext} mobile />
                             <MorphingDialogClose className="static grid size-11 place-items-center rounded-lg text-muted-foreground transition-colors hover:text-foreground" />
                         </div>

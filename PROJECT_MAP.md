@@ -64,7 +64,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
 - [key](web/src/components/modules/key/index.tsx) (25 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
 - [live-routing](web/src/components/modules/live-routing/index.tsx) (13 files): `routing/index`, `routing/types`, `user`
-- [log](web/src/components/modules/log/index.tsx) (50 files): `apikey`, `intervention`, `log`, `log-severity`,
+- [log](web/src/components/modules/log/index.tsx) (53 files): `apikey`, `intervention`, `log`, `log-severity`,
   `log/hooks/request-state-feed`, `media-task`, `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports
@@ -343,8 +343,8 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
   HTTP adapters: access_plan, pause, user, user_quota
 - [assistant](internal/admin/assistant): `agent_evidence.go`, `agent_loop.go`, `agent_loop_reject_test.go`, `agent_loop_response.go`,
   `agent_loop_test.go`, `completion.go`, `completion_test.go`, `evidence.go`, `evidence_audit_record.go`, `evidence_audit_record_test.go`,
-  `evidence_scopes.go`, `evidence_test.go`, `memory.go`, `targets.go`, `targets_test.go`
-  HTTP adapters: admin_assistant, admin_preferences, assistant_agent
+  `evidence_scopes.go`, `evidence_test.go`, `failure.go`, `failure_test.go`, `memory.go`, `targets.go`, `targets_test.go`
+  HTTP adapters: admin_assistant, admin_preferences, assistant_agent, assistant_failure
 - [audit](internal/admin/audit): `enqueue.go`, `hlwy.go`, `presentation.go`, `request_audit.go`, `review.go`, `run.go`
   HTTP adapters: admin_preferences, model_audit, model_audit_hlwy, request_audit
 - [channel](internal/admin/channel): `attempts.go`, `mapping_edit.go`, `mapping_edit_plan.go`, `mapping_edit_test.go`, `orchestration.go`,
@@ -374,10 +374,10 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (115 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (384 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (388 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (705 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (707 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (5 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (12 Go files, including tests): shared cache snapshots and narrow runtime ports.

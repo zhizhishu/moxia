@@ -65,6 +65,8 @@ test('preferences have a scoped CRUD contract; no raw preference text goes to ch
 test('preference validation rejects secrets, blank text and more than 240 Unicode characters before POST', () => {
     const { calls, petAPI, memoryIssue } = setup();
     assert.equal(memoryIssue('墨'.repeat(240)), '');
+    for (const question of ['Token 是什么？', '密码是怎么验证的？', '请解释 Cookie 为什么失效', '优先解释 API Key 用途']) assert.equal(memoryIssue(question), '');
+    for (const secret of ['密码是示例内容','Token 为 not-a-real-key','不要记住 Cookie: example']) assert.notEqual(memoryIssue(secret),'');
     assert.equal(memoryIssue('😀'.repeat(240)), '');
     for (const text of ['  ', '墨'.repeat(241), 'sk-example-only', 'Bearer example', 'API_KEY=demo', '密码：示例', 'token: placeholder']) {
         assert.throws(() => petAPI.saveMemory('audit', text));

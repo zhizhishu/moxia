@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { MonoSafeText, SafeText } from '@/components/common/SafeText';
 import { attemptShowsOutputIncomplete } from '../output-incomplete';
 import { attemptRouteLabel, attemptStatusBadgeClass, formatAttemptStatus, formatDuration } from './format';
+import { attemptHTTP, attemptKind } from './attempt-evidence';
 
 interface RetryBadgeWithPopoverProps {
     channelName: string;
@@ -54,12 +55,13 @@ export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: Ret
                 align="start"
                 className="flex max-h-[min(24rem,calc(100dvh-2rem))] w-[min(20rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] flex-col gap-1 overflow-y-auto rounded-lg border bg-card p-2 shadow-sm"
             >
-                <p className="px-2 pt-1 text-xs font-medium text-foreground">{t('retryDetails')}</p>
+                <p className="px-2 pt-1 text-xs font-medium text-foreground">{t('attemptDetails')}</p>
                 {(() => {
-                    // The final attempt is the last success, otherwise the last attempt.
-                    let finalIdx = attempts.length - 1;
+                    // A late loser is never the selected result.
+                    const parallel = attempts.some(a => attemptKind(a) === 'raceLost' || attemptKind(a) === 'racing');
+                    let finalIdx = -1;
                     for (let i = attempts.length - 1; i >= 0; i--) {
-                        if (attempts[i].status === 'success') {
+                        if (attempts[i].status === 'success' && attempts[i].channel_id > 0) {
                             finalIdx = i;
                             break;
                         }
@@ -73,9 +75,10 @@ export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: Ret
                                 <span className="shrink-0 font-mono text-[10px] text-muted-foreground/70">#{idx + 1}</span>
                                 <Badge className={cn(
                                     "h-5 shrink-0 px-2 text-[10px] font-bold uppercase shadow-none border-0",
-                                    attemptStatusBadgeClass(attempt.status)
+                                    attemptKind(attempt) === 'raceLost' ? 'bg-muted text-muted-foreground' : attemptStatusBadgeClass(attempt.status)
                                 )}>
-                                    {logAttemptLabel(attempt.status, t)}
+                                    {attemptKind(attempt) === 'raceLost' ? t('raceLost') : logAttemptLabel(attempt.status, t)}
+                                    {attemptKind(attempt) === 'racing' && ' · ' + t('racing')}
                                 </Badge>
                                 <div className="flex min-w-0 flex-col flex-1">
                                     <SafeText mode="wrap" value={attempt.channel_name} className="text-xs font-semibold text-foreground" />
@@ -87,11 +90,11 @@ export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: Ret
                                         })()}
                                         <MonoSafeText
                                             mode="wrap"
-                                            value={`${marketModelName(attempt.model_name)} - ${formatDuration(attempt.duration)}`}
+                                            value={`${marketModelName(attempt.model_name)} · ${attemptHTTP(attempt)} ${formatDuration(attempt.duration)}`}
                                             className="text-[10px] text-muted-foreground"
                                         />
                                     </div>
-                                    {attempt.msg && attempt.status !== 'success' && (
+                                    {attempt.msg && attemptKind(attempt) !== 'raceLost' && attempt.status !== 'success' && (
                                         <MonoSafeText
                                             mode="wrap" value={attempt.msg}
                                             className={cn("text-[10px]", attempt.status === 'failed' ? "text-destructive/90" : "text-amber-600 dark:text-amber-400")}
@@ -106,7 +109,7 @@ export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: Ret
                                     )}
                                 </div>
                             </div>
-                            {idx < attempts.length - 1 && <div className="flex justify-center py-1"><ArrowDown className="size-3 text-muted-foreground/30" /></div>}
+                            {idx < attempts.length - 1 && !parallel && <div className="flex justify-center py-1"><ArrowDown className="size-3 text-muted-foreground/30" /></div>}
                         </div>
                     ));
                 })()}

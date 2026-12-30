@@ -242,6 +242,10 @@ func chatWithAssistant(c *gin.Context) {
 		return
 	}
 	adminID := middleware.CurrentUserID(c)
+	if req.OnDemand && (adminID <= 0 || !middleware.CurrentUserIsAdmin(c)) {
+		resp.Error(c, http.StatusForbidden, errAdminLoginRequired)
+		return
+	}
 	if !acquireAssistantChatSlot(adminID) {
 		resp.Error(c, http.StatusTooManyRequests, "assistant chat is busy, retry later")
 		return
@@ -275,6 +279,9 @@ func chatWithAssistant(c *gin.Context) {
 		}
 		if req.Selection != nil {
 			run, err = newAssistantRun(ctx, scope, req.RecordID, *req.Selection)
+		} else if scope == "none" {
+			// Site tools are enabled, but there is no page or editable target.
+			run = &assistantRun{}
 		} else {
 			run, err = newPageRun(scope)
 		}
@@ -284,6 +291,10 @@ func chatWithAssistant(c *gin.Context) {
 			run.add("inspect_record", "仅按需查看本条审查的原判、命中阶段与费用。只有管理员已明确附带时才含原文片段。", "")
 		}
 		evidence.Title = "本次只可按需查询选定对象"
+		if err == nil && req.OnDemand {
+			run.addFailureTools()
+			evidence.Title = "可按需跨页只读查询失败统计；其他工具仍限本页或已选对象"
+		}
 	}
 	if err == nil && (run == nil || scope == "audit_record" && !req.OnDemand) {
 		evidence, err = assistantBuildContext(ctx, scope, req.RecordID, req.IncludeSample)

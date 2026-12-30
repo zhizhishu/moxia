@@ -236,7 +236,7 @@ export interface RelayLog {
     // 🔴 **不保证是合法 JSON**：超过 128KB 时尾部会追加"[truncated: N bytes total]"标记，
     //    引用前必须先判截断，不能直接 JSON.parse。
     upstream_request_body?: string;
-    // 调试详情：只有「日志模式 = 调试」期间的请求才有，只在详情接口返回。
+    // 管理员详情及完整导出：普通模式也可能带 HTTP 失败记录。
     debug_info?: RelayLogDebugInfo;
     // 异步归档侧通道的四态附件视图；仅受权管理员日志详情返回。
     attachments?: RelayLogAttachmentView;
@@ -325,7 +325,7 @@ export interface LogExportParams {
     /** 中断信号：用户关掉导出对话框就真停下来。 */
     signal?: AbortSignal;
 }
-/** 调试模式下额外记录的请求明细（后端 model.RelayLogDebugInfo）。凭据类头的值恒为「[已隐藏]」。 */
+/** 调试模式下额外记录的协议头（后端 model.RelayLogDebugInfo）。 */
 export interface RelayLogDebugHeader {
     name: string;
     value: string;
@@ -355,6 +355,8 @@ export interface RelayLogDebugCall {
     response_headers?: RelayLogDebugHeader[];
     error?: string;
     error_body?: string;
+    /** 只有 complete 且没有正文时才表示确实读到了空响应。旧记录可能没有状态。 */
+    error_body_state?: 'complete' | 'not_read' | 'incomplete' | 'size_limit' | 'read_error' | 'row_limit' | 'unsupported_encoding' | 'non_text';
     notes?: string[];
 }
 

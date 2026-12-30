@@ -116,6 +116,17 @@ test('桌面和手机只标记记录编号，不挂载复核工作台，保留�
     }
 });
 
+test('an audit reason can be read in full without a captured sample', () => {
+    const { renderRiskRecords: render } = recordsView();
+    const reason = 'model_timeout: unexpected\n<example>';
+    const state = {t:key=>key,locale:'zh-Hans',recordsQuery:{},retention:{},expandedRecords:new Set([18]),
+        records:[{id:18,verdict:'block',reason}],recordKeyLabel:()=>'',recordOwnerLabel:()=>'',
+        recordVerdictTone:()=>'',recordVerdictLabel:()=> 'block',recordPolicyEventLabel:()=>''};
+    const all=nodes(render(state));
+    assert.ok(all.some(n=>n.type?.name==='RawReason' && n.props.reason===reason));
+    assert.ok(!all.some(n=>n.type?.name==='SampleViewer'));
+});
+
 test('按真实请求折叠，拦截优先，未关联的旧记录不合并', () => {
     const rows = [{ id: 8, relay_log_id: 9, verdict: 'observe' }, { id: 7 }, { id: 6, relay_log_id: 9, verdict: 'block' }, { id: 5, relay_log_id: 0 }];
     assert.equal(recordVerdictKind(rows[0]), 'observe');
