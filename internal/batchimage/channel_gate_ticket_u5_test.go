@@ -288,7 +288,7 @@ func u5SubmitOneItem(t *testing.T, ctx context.Context, service *Service, ownerI
 	t.Helper()
 	job, err := service.Submit(ctx, SubmitInput{
 		OwnerUserID:  ownerID,
-		OwnerTokenID: 1,
+		OwnerTokenID: seedBatchBillingKey(t, ownerID, 0),
 		Model:        modelName,
 		Items: []SubmitItem{{
 			CustomID:    "alpha",

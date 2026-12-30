@@ -99,8 +99,9 @@ func batchImageCreateFunded(ctx context.Context, job *model.BatchImageJob, items
 	}
 	var committed model.BatchImageJob
 	var wallet model.User
+	var keyStats *model.StatsAPIKey
 	err := write(ctx, func(tx *gorm.DB) error {
-		committed = model.BatchImageJob{}
+		committed, keyStats = model.BatchImageJob{}, nil
 		row := *job
 		row.OldHold, row.OldClaim = 0, -1
 		row.LegacyEvidence, row.LegacyDebit, row.LegacyPaid = nil, nil, nil
@@ -135,6 +136,9 @@ func batchImageCreateFunded(ctx context.Context, job *model.BatchImageJob, items
 		id := batchActionID(row.BatchID, model.UserBalanceModeCharge)
 		row.ChargeReceipt, row.Metadata = &id, batchMetadata(row.Metadata)
 		row.QuotedHold = row.HoldAmount
+		if keyStats, err = batchKeyAdmitTx(tx, &row); err != nil {
+			return err
+		}
 		if wallet, err = batchDebitTx(tx, &row, user, row.QuotedHold, now); err != nil {
 			return err
 		}
@@ -165,12 +169,14 @@ func batchImageCreateFunded(ctx context.Context, job *model.BatchImageJob, items
 	if err != nil && committed.ID != 0 {
 		stored, confirmed := batchConfirmWallet(ctx, committed, false)
 		if confirmed {
+			publishBatchKeyStats(keyStats)
 			*job = stored
 			return nil
 		}
 	}
 	if err == nil {
 		*job = committed
+		publishBatchKeyStats(keyStats)
 		userCacheMergeMoney(wallet)
 	}
 	return err

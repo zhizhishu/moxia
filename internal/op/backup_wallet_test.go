@@ -13,15 +13,18 @@ func TestMX10WalletBackupRoundTrip(t *testing.T) {
 	var wire []byte
 	var uid int
 	var pendingID int64
+	var keyID int
 	t.Run("source", func(t *testing.T) {
 		ctx := setupUserTest(t)
 		seedDefaultAdmin(t, ctx)
 		user := quotaTestUser(t, ctx)
 		uid = user.ID
+		keyID = batchTestCappedKey(t, uid, 50).ID
 		quotaTestPolicy(t, ctx, uid, 50, 20)
 		funded := func(price float64) *model.BatchImageJob {
 			t.Helper()
 			job, items := batch047Fixture(uid, price)
+			job.OwnerTokenID = keyID
 			job.RequestJSON = `{"task":"fixture"}`
 			items[0].Prompt, items[0].ReferenceImagesJSON = "fixture private prompt", `["fixture private image"]`
 			if err := BatchImageCreateFunded(ctx, job, items); err != nil {
@@ -92,7 +95,14 @@ func TestMX10WalletBackupRoundTrip(t *testing.T) {
 		if err := db.GetDB().First(&pending, pendingID).Error; err != nil || pending.SettlementReceipt != nil || pending.ActualDebit != 2 {
 			t.Fatal("lost the unsettled debit")
 		}
+		var restoredKey model.StatsAPIKey
+		if err := db.GetDB().First(&restoredKey, keyID).Error; err != nil || restoredKey.BatchReserved != 2 {
+			t.Fatalf("restored Key hold = %v, err=%v", restoredKey.BatchReserved, err)
+		}
 		batch047Finish(t, ctx, &pending, model.BatchImageJobStatusFailed)
+		if err := db.GetDB().First(&restoredKey, keyID).Error; err != nil || restoredKey.BatchReserved != 0 {
+			t.Fatal("restored reservation not released")
+		}
 		if _, err := DBImportIncremental(ctx, &d); err == nil {
 			t.Fatal("stale import must not resurrect a settled batch")
 		}

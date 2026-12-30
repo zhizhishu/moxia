@@ -130,35 +130,30 @@ func APIKeyAuth() gin.HandlerFunc {
 		// 在本函数的**成功出口、c.Next() 之前**判定（报告 R1）——也就是下面这些门全过了之后，
 		// 调用点见函数末尾。所有挂 APIKeyAuth 的出口（chat/图片/视频/MJ/任务/实时语音/raw）
 		// 一次覆盖，不逐路径接线。
-		//
-		// 准入即预留：UserCanRelay 在锁内扣下一笔在途额度，防住"N 个并发请求
-		// 在扣费发生前全部读到余额>0 而一起放行"。返回的 reservation 必须归还，
-		// 由 defer 兜住所有返回路径（含 panic）。
-		reservation, err := op.UserCanRelay(owner.ID, c.Request.Context())
-		if err != nil {
-			resp.Error(c, http.StatusPaymentRequired, err.Error())
-			c.Abort()
-			return
-		}
-		// 长连接（/v1/realtime）会话中途要判断"剩下的还够不够下一份"，而这笔在途预留是它自己占的，
-		// 不能算成别人的占用；把金额交给下游，见 relay.grokRealtimeBiller。
-		c.Set(QuotaReservationContextKey, reservation)
-		if reservation > 0 {
-			// 注意：defer 挂在 c.Next() 之前注册，因此它在整个下游 handler 链
-			// 执行完毕、实际扣费（UserRecordUsage）已经发生之后才跑 —— 正是需要的顺序。
-			defer op.UserReleaseQuota(owner.ID, reservation)
-		}
-		// Key 的花费上限：与上面同一个思路，准入时在锁内占一笔在途额度（已花 + 在途 >= 上限就拒绝），
-		// 并发请求不会在落账前一起冲过上限。访客 Key 归属管理员、不扣余额，这是它唯一的闸。
-		keyReservation, err := op.APIKeyReserve(apiKeyObj, 0)
-		if err != nil {
-			resp.Error(c, http.StatusUnauthorized, err.Error())
-			c.Abort()
-			return
-		}
-		c.Set(APIKeyReservationContextKey, keyReservation)
-		if keyReservation > 0 {
-			defer op.APIKeyReleaseReserve(apiKeyObj.ID, keyReservation)
+		// 批图在幂等查询后按完整报价与钱包一起冻结。若在这里再占请求量子，
+		// 刚好用完额度的订单无法提交、重试、查询或取消。
+		if !batchImageOwnsAdmission(c) {
+			reservation, err := op.UserCanRelay(owner.ID, c.Request.Context())
+			if err != nil {
+				resp.Error(c, http.StatusPaymentRequired, err.Error())
+				c.Abort()
+				return
+			}
+			// 长连接算剩余额度时扣除自己的量子。defer 在实际扣费后归还，含 panic。
+			c.Set(QuotaReservationContextKey, reservation)
+			if reservation > 0 {
+				defer op.UserReleaseQuota(owner.ID, reservation)
+			}
+			keyReservation, err := op.APIKeyReserve(apiKeyObj, 0)
+			if err != nil {
+				resp.Error(c, http.StatusUnauthorized, err.Error())
+				c.Abort()
+				return
+			}
+			c.Set(APIKeyReservationContextKey, keyReservation)
+			if keyReservation > 0 {
+				defer op.APIKeyReleaseReserve(apiKeyObj.ID, keyReservation)
+			}
 		}
 		endpointFamily := apiKeyEndpointFamilyForRequest(c.Request.Method, c.Request.URL.Path)
 		if endpointFamily != "" && !apiKeyObj.AllowsEndpointFamily(endpointFamily) {
@@ -223,6 +218,19 @@ func APIKeyAuth() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// Match registered routes, not a caller-controlled URL prefix. All other
+// authentication, endpoint-family and request-limit gates still apply.
+func batchImageOwnsAdmission(c *gin.Context) bool {
+	switch c.Request.Method + " " + c.FullPath() {
+	case "POST /v1/images/batches", "POST /v1/images/batches/:id/cancel",
+		"GET /v1/images/batches", "GET /v1/images/batches/models", "GET /v1/images/batches/:id",
+		"GET /v1/images/batches/:id/items", "GET /v1/images/batches/:id/items/:custom_id/content",
+		"GET /v1/images/batches/:id/download", "DELETE /v1/images/batches/:id/outputs", "DELETE /v1/images/batches/:id":
+		return true
+	}
+	return false
 }
 
 func ValidateAPIKey(ctx context.Context, secret string) (model.APIKey, model.User, error) {

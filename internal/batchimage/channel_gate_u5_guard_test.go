@@ -88,7 +88,7 @@ func TestU5WorkerPreservesHoldAndBindingUntilUpstreamProgress(t *testing.T) {
 	}
 	job, err := service.Submit(ctx, SubmitInput{
 		OwnerUserID:  ownerID,
-		OwnerTokenID: 1,
+		OwnerTokenID: seedBatchBillingKey(t, ownerID, 0),
 		Model:        modelName,
 		Items:        []SubmitItem{{CustomID: "fixture-item", Prompt: "u5 batch prompt", OutputCount: 1}},
 	})

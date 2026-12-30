@@ -48,8 +48,9 @@ func batchImageSettleBilling(ctx context.Context, jobID int64, userID int, write
 	var outstanding float64
 	var wallet *model.User
 	var candidate model.BatchImageJob
+	var keyStats *model.StatsAPIKey
 	err := write(ctx, func(tx *gorm.DB) error {
-		winner, wallet, outstanding = false, nil, 0
+		winner, wallet, outstanding, keyStats = false, nil, 0, nil
 		if _, err := lockedBatchPolicy(tx, userID); err != nil {
 			return err
 		}
@@ -128,6 +129,9 @@ func batchImageSettleBilling(ctx context.Context, jobID int64, userID int, write
 				return err
 			}
 		}
+		if keyStats, err = batchKeySettleTx(tx, job, units); err != nil {
+			return err
+		}
 		if err := tx.Model(&job).Updates(map[string]any{
 			"settlement_receipt": batchActionID(job.BatchID, "settle"), "refunded_amount": prior + refunded,
 			"charged_amount": target, "refund_owed_amount": outstanding, "success_count": success, "fail_count": failed, "cancelled_count": cancelled,
@@ -140,11 +144,13 @@ func batchImageSettleBilling(ctx context.Context, jobID int64, userID int, write
 	if err != nil {
 		if winner {
 			if _, confirmed := batchConfirmWallet(ctx, candidate, true); confirmed {
+				publishBatchKeyStats(keyStats)
 				return true, nil
 			}
 		}
 		return false, err
 	}
+	publishBatchKeyStats(keyStats)
 	if wallet != nil {
 		userCacheMergeMoney(*wallet)
 	}

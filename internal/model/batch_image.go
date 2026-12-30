@@ -257,6 +257,9 @@ type BatchImageJob struct {
 	RefundOwedAmount  float64 `json:"-" gorm:"type:double precision;default:0"`
 	ChargeReceipt     *string `json:"-" gorm:"size:96;uniqueIndex:ux_batch_charge"`
 	SettlementReceipt *string `json:"-" gorm:"size:96;uniqueIndex:ux_batch_settle"`
+	// KeyReserved is frozen with ChargeReceipt. NULL predates Key accounting
+	// or has no Key; zero is a metered Key without a spending cap.
+	KeyReserved *float64 `json:"-" gorm:"type:double precision"`
 	// UnitPriceSnapshot 是**提交那一刻**的单价。
 	//
 	// 🔴 结算必须用这个快照，不能用当时的配置值：
