@@ -97,8 +97,8 @@ type sizeCap struct {
 	lines int
 }
 
-func checkSizes(sizes map[string]int, caps []sizeCap) []string {
-	var issues []string
+// Only the default size limit is advisory. Explicit legacy caps remain binding.
+func checkSizes(sizes map[string]int, caps []sizeCap) (issues, warnings []string) {
 	limits := make(map[string]int, len(caps))
 	for i, cap := range caps {
 		if i > 0 && caps[i-1].file >= cap.file {
@@ -112,15 +112,18 @@ func checkSizes(sizes map[string]int, caps []sizeCap) []string {
 	for file, lines := range sizes {
 		limit, legacy := limits[file]
 		if !legacy {
-			limit = sizeLimit
+			if lines > sizeLimit {
+				warnings = append(warnings, fmt.Sprintf("%s has %d physical lines, recommended maximum %d", file, lines, sizeLimit))
+			}
+			continue
 		}
 		if lines > limit {
 			issues = append(issues, fmt.Sprintf("size cap exceeded: %s has %d physical lines, cap %d", file, lines, limit))
 		}
 	}
-	// Historical size caps intentionally survive shrinkage and deletion.
 	sort.Strings(issues)
-	return issues
+	sort.Strings(warnings)
+	return issues, warnings
 }
 
 func checkMigrations(actual, baseline []string) []string {

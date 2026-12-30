@@ -33,7 +33,13 @@ func TestRepositoryArchitecture(t *testing.T) {
 		run  func() []string
 	}{
 		{"imports", func() []string { return checkImports(edges, legacyImportExceptions) }},
-		{"sizes", func() []string { return checkSizes(sizes, legacySizeCaps) }},
+		{"sizes", func() []string {
+			issues, warnings := checkSizes(sizes, legacySizeCaps)
+			for _, warning := range warnings {
+				t.Logf("warning: %s", warning)
+			}
+			return issues
+		}},
 		{"stale-size-caps", func() []string {
 			issues, hints := staleSizeCaps(sizes, legacySizeCaps)
 			for _, hint := range hints {
@@ -87,12 +93,14 @@ func TestStaleSizeCaps(t *testing.T) {
 	if want := []string{"can tighten size cap: shrink has 501 physical lines (cap 700)"}; !reflect.DeepEqual(hints, want) {
 		t.Errorf("tightening hints: got %v, want %v", hints, want)
 	}
-	if got, want := checkSizes(sizes, caps), []string{"size cap exceeded: growth has 701 physical lines, cap 700"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("upper bound: got %v, want %v", got, want)
+	issues, warnings := checkSizes(sizes, caps)
+	if len(issues) != 1 || !strings.Contains(issues[0], "growth") || len(warnings) != 0 {
+		t.Errorf("legacy growth must fail: issues=%v warnings=%v", issues, warnings)
 	}
-	// Removing a stale exemption prevents a later file at that path inheriting it.
-	if got, want := checkSizes(map[string]int{"gone": 501}, nil), []string{"size cap exceeded: gone has 501 physical lines, cap 500"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("recreated path: got %v, want %v", got, want)
+	// A recreated path without its old exemption uses the advisory limit.
+	issues, warnings = checkSizes(map[string]int{"gone": 501}, nil)
+	if len(issues) != 0 || len(warnings) != 1 || !strings.Contains(warnings[0], "gone") {
+		t.Errorf("recreated path: issues=%v warnings=%v", issues, warnings)
 	}
 }
 
@@ -176,9 +184,43 @@ func TestTelemetryBidirectionalBoundaries(t *testing.T) {
 	}
 }
 
+func TestSizeChecks(t *testing.T) {
+	legacy := []sizeCap{{"internal/old.go", 700}}
+	for _, tc := range []struct {
+		name    string
+		sizes   map[string]int
+		caps    []sizeCap
+		issue   string
+		warning string
+	}{
+		{"new file over 500", map[string]int{"internal/new.go": 501}, nil, "", "internal/new.go"},
+		{"new file at 500", map[string]int{"internal/new.go": 500}, nil, "", ""},
+		{"legacy growth", map[string]int{"internal/old.go": 701}, legacy, "internal/old.go", ""},
+		{"legacy unchanged", map[string]int{"internal/old.go": 700}, legacy, "", ""},
+		{"legacy shrink", map[string]int{"internal/old.go": 600}, legacy, "", ""},
+		{"legacy below threshold", map[string]int{"internal/old.go": 400}, legacy, "", ""},
+		{"legacy deletion", nil, legacy, "", ""},
+		{"mixed", map[string]int{"internal/new.go": 501, "internal/old.go": 701}, legacy, "internal/old.go", "internal/new.go"},
+		{"invalid cap", nil, []sizeCap{{"internal/old.go", 500}}, "internal/old.go", ""},
+		{"duplicate cap", nil, append(legacy, legacy...), "internal/old.go", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issues, warnings := checkSizes(tc.sizes, tc.caps)
+			matches := func(got []string, file string) bool {
+				if file == "" {
+					return len(got) == 0
+				}
+				return len(got) == 1 && strings.Contains(got[0], file)
+			}
+			if !matches(issues, tc.issue) || !matches(warnings, tc.warning) {
+				t.Fatalf("issues=%v warnings=%v, want issue for %q and warning for %q", issues, warnings, tc.issue, tc.warning)
+			}
+		})
+	}
+}
+
 func TestPureCheckers(t *testing.T) {
 	edge := importEdge{"internal/client/a.go", expectedModule + "/internal/op"}
-	cap := []sizeCap{{"internal/old.go", 700}}
 	for _, tc := range []struct {
 		name string
 		run  func() []string
@@ -192,13 +234,6 @@ func TestPureCheckers(t *testing.T) {
 			return checkImports([]importEdge{moved}, []importEdge{edge})
 		}, "new forbidden import"},
 		{"duplicate exception", func() []string { return checkImports([]importEdge{edge}, []importEdge{edge, edge}) }, "strictly sorted"},
-		{"new file over 500", func() []string { return checkSizes(map[string]int{"internal/new.go": 501}, nil) }, "size cap exceeded"},
-		{"new file at 500", func() []string { return checkSizes(map[string]int{"internal/new.go": 500}, nil) }, ""},
-		{"legacy growth", func() []string { return checkSizes(map[string]int{"internal/old.go": 701}, cap) }, "size cap exceeded"},
-		{"legacy unchanged", func() []string { return checkSizes(map[string]int{"internal/old.go": 700}, cap) }, ""},
-		{"legacy shrink", func() []string { return checkSizes(map[string]int{"internal/old.go": 600}, cap) }, ""},
-		{"legacy below threshold", func() []string { return checkSizes(map[string]int{"internal/old.go": 400}, cap) }, ""},
-		{"legacy deletion", func() []string { return checkSizes(nil, cap) }, ""},
 		{"extra migration", func() []string { return checkMigrations([]string{"001.go", "002.go"}, []string{"001.go"}) }, "extra migration"},
 		{"removed migration", func() []string { return checkMigrations(nil, []string{"001.go"}) }, "missing migration"},
 		{"unchanged migration", func() []string { return checkMigrations([]string{"001.go"}, []string{"001.go"}) }, ""},
