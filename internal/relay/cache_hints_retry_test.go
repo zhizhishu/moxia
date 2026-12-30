@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	llmmodel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
@@ -82,9 +83,6 @@ func TestPromptCacheKeyBoundaryRepro(t *testing.T) {
 			if bodyKey(t, req, "https://upstream.example/v1") != "" {
 				t.Fatal("third-party Chat must still omit the key")
 			}
-			if req.PromptCacheKey != &client {
-				t.Errorf("auto=%t: projection lost the key for same-attempt retries", auto)
-			}
 			base.restore(req, name)
 			if req.PromptCacheKey != &client {
 				t.Errorf("auto=%t: failover did not restore the client key", auto)
@@ -93,6 +91,28 @@ func TestPromptCacheKeyBoundaryRepro(t *testing.T) {
 			if bodyKey(t, req, official) != client {
 				t.Errorf("auto=%t: third-party Chat projection erased the client's original prompt cache key on retry", auto)
 			}
+		}
+	})
+	t.Run("wire projection", func(t *testing.T) {
+		ra, _, _ := newObservationTestAttempt(t, false)
+		ra.internalRequest, ra.requestModel = fresh(), name
+		client := "client-key"
+		ra.internalRequest.PromptCacheKey = &client
+		ra.channel = &dbmodel.Channel{
+			Type:     outbound.OutboundTypeOpenAIChat,
+			Cloak:    dbmodel.ChannelCloak{Shape: "codex"},
+			BaseUrls: []dbmodel.BaseUrl{{URL: "https://upstream.example/v1"}},
+		}
+		prepared, err := ra.prepareOutboundAttempt(context.Background(), &openaiOutbound.ChatOutbound{}, &outboundRetryOptions{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer prepared.request.Body.Close()
+		if prepared.request.Header.Get("Session-Id") != "" || prepared.request.Header.Get("X-Codex-Turn-Metadata") != "" {
+			t.Fatal("omitted Chat key leaked into Codex session headers")
+		}
+		if ra.internalRequest.PromptCacheKey != &client {
+			t.Fatal("projection lost the key for same-attempt retries")
 		}
 	})
 	t.Run("codex fallback", func(t *testing.T) {

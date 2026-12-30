@@ -64,7 +64,6 @@ func transformOutboundAttempt(
 type outboundWireFields struct {
 	stream                *bool
 	previousResponseID    *string
-	promptCacheKey        *string
 	messages              []model.Message
 	responsesInputRaw     json.RawMessage
 	responsesInstructions *string
@@ -75,7 +74,6 @@ func captureOutboundWireFields(req *model.InternalLLMRequest) outboundWireFields
 	return outboundWireFields{
 		stream:                req.Stream,
 		previousResponseID:    req.PreviousResponseID,
-		promptCacheKey:        req.PromptCacheKey,
 		messages:              slices.Clone(req.Messages),
 		responsesInputRaw:     slices.Clone(req.ResponsesInputRaw),
 		responsesInstructions: req.ResponsesInstructions,
@@ -86,7 +84,6 @@ func captureOutboundWireFields(req *model.InternalLLMRequest) outboundWireFields
 func (f outboundWireFields) restore(req *model.InternalLLMRequest) {
 	req.Stream = f.stream
 	req.PreviousResponseID = f.previousResponseID
-	req.PromptCacheKey = f.promptCacheKey // Third-party Chat omits it only on this wire.
 	req.Messages = f.messages
 	req.ResponsesInputRaw = f.responsesInputRaw
 	req.ResponsesInstructions = f.responsesInstructions
@@ -249,6 +246,10 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	if ra.chatHistoryRebuilt {
 		req.Messages = normalizeChatToolCallPairing(req.Messages)
 	}
+	// Third-party Chat omits the key on this wire. Keep the projection through
+	// copyHeaders (Codex session headers also read it), but not into a retry.
+	promptCacheKey := req.PromptCacheKey
+	defer func() { req.PromptCacheKey = promptCacheKey }()
 	outboundRequest, err := transformOutboundAttempt(ctx, adapter, ra.channel, ra.usedKey.ChannelKey, req)
 	original.restore(req)
 	if err != nil {
