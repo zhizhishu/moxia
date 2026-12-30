@@ -23,6 +23,15 @@ env:
   FUTURE_REPO: https://github.com/zhizhishu/moxia
 
 jobs:
+  # 同仓工作分支已在 push 时跑 Race；仅补齐来自 fork 或 main 的 PR。
+  race-pr:
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.event.pull_request.head.repo.full_name != github.repository || github.head_ref == 'main')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/race-test.yml
+
   validate:
     name: Validate future branch
     runs-on: ubuntu-latest

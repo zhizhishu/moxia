@@ -87,8 +87,9 @@ go build -o build/moxia .
 | 后端单元/回归 | `internal/**/*_test.go` | `go test -count=1 ./...` |
 | 前端脚本级回归 | `web/tests/*.test.cjs`（`node --test`） | `cd web && pnpm test` |
 | CI 编排 | `.github/workflows/future-build.yml` | push/PR 到 `future` 分支，或手动触发 |
+| 静态检查与 Race | `.github/workflows/race-test.yml` | 除 `future`、`main` 外的分支 push，或手动触发；来自 fork 或 `main`、目标为 `future` 的 PR 由 `future-build` 调用一次 |
 
-CI 的顺序是：装依赖 → 前端回归 → 前端构建 → 产物就位 → Go 测试 → 二进制 → 镜像。镜像任务的条件是非 PR **且** ref 为 `refs/heads/future`，因此 `future` 分支的 push 和满足该 ref 的手动触发都可能发布镜像；PR 不发布。
+发布流水线只在 `validate` 构建一次前端。需要发布镜像时，`image` 从同一次运行下载该提交的 `static/out`，用 `bash scripts/build.sh docker-binaries --prebuilt-frontend` 将其嵌入两种架构的二进制。缺少导出产物时直接失败；不带该参数的独立构建仍会自行构建前端。仅 `future` 的非纯文档推送、变更范围不明的推送或在该分支手动触发时发布镜像；PR 不发布。
 
 ## 生成产物、源码与测试夹具
 

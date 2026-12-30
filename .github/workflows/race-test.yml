@@ -2,9 +2,11 @@ name: race-test
 
 on:
   push:
-    branches:
-      - 'mw26/**'
-  pull_request:
+    branches-ignore:
+      - future
+      - main
+  # future-build calls this for PRs with no matching push in this repository.
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -17,9 +19,13 @@ permissions:
 jobs:
   static:
     name: Static checks (gofmt, build, vet, project map)
+    if: github.event.deleted != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The first push has no before SHA; keep HEAD~1 for the gofmt fallback.
+          fetch-depth: 2
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -58,6 +64,7 @@ jobs:
 
   race:
     name: go test -race ${{ matrix.name }}
+    if: github.event.deleted != true
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
