@@ -201,6 +201,7 @@ func (ra *relayAttempt) transformStreamChunk(ctx context.Context, data string, o
 	// Capture envelope ids on this chunk before the client projection.
 	ra.captureUpstreamEnvelope(internalStream)
 	ra.captureUpstreamIdentity(internalStream)
+	ra.observeChatStreamCacheRead(outAdapter, internalStream, payload)
 	// The inbound adapter stores the pointer it is given. Hand it a shallow copy
 	// whose client-visible model is A and whose system_fingerprint is cleared.
 	// Return the original chunk: callers use it only as the unprojected observation.

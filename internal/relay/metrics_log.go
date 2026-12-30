@@ -255,7 +255,7 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 }
 
 // attemptsWithReasoningTokenProvenance 返回「要落进这条日志的 attempts」：一个副本，
-// 其中**最终成功的那条尝试**带上了本次请求的用量口径（思考 token 是否与可见输出并列）。
+// 其中**最终成功的那条尝试**带上了本次请求的思考用量口径和上游实际回报的缓存写入。
 //
 // 为什么要钉在下标而不是另开一列：节奏二选一——一列就是 schema 变更，而 attempts JSON
 // 里本来就属于“这次尝试身上发生了什么”。
@@ -286,6 +286,20 @@ func attemptsWithReasoningTokenProvenance(attempts []model.ChannelAttempt, usage
 	copy(out, attempts)
 	separate := resp.Usage.SeparateReasoningTokens
 	out[idx].ReasoningTokensSeparate = &separate
+	// Snapshot upstream evidence only. The nested total is not an additional
+	// charge, and the lifetime buckets are not cache reads or Claude writes.
+	if write := resp.Usage.OpenAICacheWrite; write != nil {
+		clone := func(n *int64) *int64 {
+			if n == nil {
+				return nil
+			}
+			v := *n
+			return &v
+		}
+		out[idx].ReportedCacheWriteTokens = clone(write.Tokens)
+		out[idx].ReportedCacheWrite30mTokens = clone(write.TTL30mTokens)
+		out[idx].ReportedCacheWrite12hTokens = clone(write.TTL12hTokens)
+	}
 	return out
 }
 

@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -46,6 +47,44 @@ func TestConvertAnthropicClientUsageSubtractsOpenAIStyleCachedInput(t *testing.T
 
 	if usage.InputTokens != 30 || usage.OutputTokens != 12 || usage.CacheReadInputTokens != 30 {
 		t.Fatalf("unexpected OpenAI-style usage: %#v", usage)
+	}
+}
+
+func TestMessagesStreamUsageCountsCacheOnce(t *testing.T) {
+	// Each stream accounts for 100 input tokens and 5 output tokens. Only
+	// separate-cache providers report the uncached portion as the prompt.
+	for _, tc := range []struct {
+		name, first, last  string
+		prompt, hit, write int64
+	}{
+		{"included read, sparse details", `{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":7}}`,
+			`{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_tokens_details":{"audio_tokens":3}}`, 100, 7, 0},
+		{"included read and write", `{"prompt_tokens":100,"cache_read_input_tokens":30,"cache_creation_input_tokens":10}`,
+			`{"completion_tokens":5}`, 100, 30, 10},
+		{"separate read and write", `{"input_tokens":10,"cache_read_input_tokens":80,"cache_creation_input_tokens":10}`,
+			`{"output_tokens":5}`, 10, 80, 10},
+		{"explicit zero replaces read", `{"prompt_tokens":100,"prompt_cache_hit_tokens":7}`,
+			`{"completion_tokens":5,"prompt_cache_hit_tokens":0}`, 100, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := &MessagesInbound{}
+			for _, raw := range []string{tc.first, tc.last} {
+				var usage transformerModel.Usage
+				if err := json.Unmarshal([]byte(raw), &usage); err != nil {
+					t.Fatal(err)
+				}
+				in.streamChunks = append(in.streamChunks, &transformerModel.InternalLLMResponse{Usage: &usage})
+			}
+			resp, err := in.GetInternalResponse(context.Background())
+			if err != nil || resp == nil || resp.Usage == nil {
+				t.Fatalf("aggregate: %v, response=%+v", err, resp)
+			}
+			u := resp.Usage
+			if u.TotalTokens != 105 || u.PromptTokens != tc.prompt || u.CompletionTokens != 5 ||
+				u.PromptTokensDetails == nil || u.PromptTokensDetails.CachedTokens != tc.hit || u.CacheCreationInputTokens != tc.write {
+				t.Fatalf("expected cache counted once: usage=%+v details=%+v", u, u.PromptTokensDetails)
+			}
+		})
 	}
 }
 

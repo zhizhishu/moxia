@@ -82,6 +82,10 @@ type ChannelAttempt struct {
 	// 指针故意和 attempts 一起序列化: 不新增列/不迁移, 与 OutputIncompleteReason
 	// 同一个位置。纯解释标记, 不改状态/错误/计费/出站 byte。
 	ReasoningTokensSeparate *bool `json:"reasoning_tokens_separate,omitempty"`
+	// OpenAI 回执的写入总量与分桶，nil 未报，0 明报。只存证，不是额外用量或命中。
+	ReportedCacheWriteTokens    *int64 `json:"reported_cache_write_tokens,omitempty"`
+	ReportedCacheWrite30mTokens *int64 `json:"reported_cache_write_30m_tokens,omitempty"`
+	ReportedCacheWrite12hTokens *int64 `json:"reported_cache_write_12h_tokens,omitempty"`
 	// CacheSummary 是这次尝试**最后一次真实出站**请求体的缓存断点摘要（见
 	// log_cache_summary.go）。nil = 没采到（开关关闭 / 不是 Anthropic 形态 / 根本
 	// 没发出去）。纯观测：不改状态、消息、错误、计费或任何出站字节。

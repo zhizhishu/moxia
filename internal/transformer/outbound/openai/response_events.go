@@ -95,6 +95,8 @@ type ResponsesUsage struct {
 	TotalTokens                     int64 `json:"total_tokens"`
 	CacheCreationInputTokens        int64 `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens            int64 `json:"cache_read_input_tokens,omitempty"`
+
+	cacheWrite *model.OpenAICacheWrite
 }
 
 type ResponsesError struct {
@@ -232,6 +234,7 @@ func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 	}
 
 	*u = ResponsesUsage(aux.responsesUsageAlias)
+	u.cacheWrite = model.ParseOpenAICacheWrite(data)
 	if aux.OutputTokens != nil {
 		u.OutputTokens = *aux.OutputTokens
 	}

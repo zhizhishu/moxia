@@ -283,6 +283,7 @@ func convertResponsesUsage(usage *ResponsesUsage) *model.Usage {
 		CompletionTokens:                usage.OutputTokens,
 		TotalTokens:                     usage.TotalTokens,
 		CacheCreationInputTokens:        usage.CacheCreationInputTokens,
+		OpenAICacheWrite:                usage.cacheWrite,
 		PromptTokensPresent:             usage.InputTokensPresent || usage.InputTokens != 0,
 		CacheCreationInputTokensPresent: usage.CacheCreationInputTokensPresent || usage.CacheCreationInputTokens != 0,
 	}

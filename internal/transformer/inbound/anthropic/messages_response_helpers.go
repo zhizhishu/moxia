@@ -88,7 +88,12 @@ func mergeInboundStreamUsage(prev, next *model.Usage) *model.Usage {
 	}
 	merged.AnthropicUsage = prev.AnthropicUsage || merged.AnthropicUsage
 	merged.SeparateCacheInputTokens = prev.SeparateCacheInputTokens || merged.SeparateCacheInputTokens
-	merged.TotalTokens = merged.PromptTokens + merged.CompletionTokens + cached + merged.CacheCreationInputTokens
+	// OpenAI prompt_tokens already includes cache reads and writes. Only
+	// native Messages and separate-cache proxies report them outside the prompt.
+	merged.TotalTokens = merged.PromptTokens + merged.CompletionTokens
+	if merged.AnthropicUsage || merged.SeparateCacheInputTokens {
+		merged.TotalTokens += cached + merged.CacheCreationInputTokens
+	}
 	return &merged
 }
 
