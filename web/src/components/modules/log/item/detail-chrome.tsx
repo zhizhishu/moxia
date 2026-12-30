@@ -1,8 +1,8 @@
-import { ChevronLeft, ChevronRight, Clock, Cpu, DollarSign, KeyRound, Percent, Zap } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, KeyRound } from 'lucide-react';
 import type { RelayLog } from '@/api/endpoints/log';
 import { MonoSafeText } from '@/components/common/SafeText';
-import { formatCacheRate, formatDuration, formatFirstToken, formatTime, maskSensitive } from './format';
-import type { CardTranslations, LogPresentation } from './presentation';
+import { formatTime, maskSensitive } from './format';
+import type { LogPresentation } from './presentation';
 
 export function DetailNavigation({ onNavigate, canNavigatePrev, canNavigateNext, mobile = false }: {
     onNavigate?: (direction: -1 | 1) => void;
@@ -28,21 +28,11 @@ export function DetailNavigation({ onNavigate, canNavigatePrev, canNavigateNext,
     );
 }
 
-export function renderDetailFooter(log: RelayLog, p: LogPresentation, sensitiveVisible: boolean, t: CardTranslations) {
+export function renderDetailFooter(log: RelayLog, p: LogPresentation, sensitiveVisible: boolean) {
     return (
         <>
             <div className="flex items-center gap-2"><Clock className="size-3.5 text-muted-foreground" /><span className="tabular-nums">{formatTime(log.time)}</span></div>
             {p.requestAPIKeyName && <div className="flex min-w-0 items-center gap-2"><KeyRound className="size-3.5 shrink-0 text-muted-foreground" /><MonoSafeText value={maskSensitive(p.requestAPIKeyName, sensitiveVisible)} className="text-muted-foreground" /></div>}
-            <div className="flex items-center gap-2"><Zap className="size-3.5 text-muted-foreground" /><span className="min-w-0 break-words">{t('firstTokenTime')}: {formatFirstToken(log.ftut)}</span></div>
-            <div className="flex items-center gap-2"><Cpu className="size-3.5 text-muted-foreground" /><span className="min-w-0 break-words">{t('totalTime')}: {formatDuration(log.use_time)}</span></div>
-            {!p.isModelTest && (
-                <div className="flex items-center gap-2"><Percent className="size-3.5 text-muted-foreground" /><span className="min-w-0 break-words">
-                    {t('cacheHit')}: {(log.cache_hit_tokens ?? 0).toLocaleString()} / {formatCacheRate(log.cache_hit_rate)}
-                    {(log.cache_write_tokens ?? 0) > 0 && ` · ${t('cacheWrite')}: ${log.cache_write_tokens.toLocaleString()}`}
-                    {(log.cache_input_tokens ?? 0) > 0 && ` · ${t('cacheInput')}: ${log.cache_input_tokens.toLocaleString()}`}
-                </span></div>
-            )}
-            {!p.isModelTest && <div className="flex items-center gap-2"><DollarSign className="size-3.5 text-emerald-500" /><span className="whitespace-nowrap font-medium tabular-nums text-emerald-600 dark:text-emerald-400">{t('cost')}: {Number(log.cost).toFixed(6)}</span></div>}
         </>
     );
 }

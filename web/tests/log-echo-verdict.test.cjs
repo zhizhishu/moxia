@@ -160,7 +160,7 @@ function text(node) {
     return text(node.props?.children);
 }
 
-function loadCard(severity = 'success') {
+function loadCard(severity = 'success', role = 'admin') {
     const cardHooks = hooks();
     return load('src/components/modules/log/Item.tsx', {
         react: cardHooks.react,
@@ -185,7 +185,7 @@ function loadCard(severity = 'success') {
         '@/components/common/SafeText': widgets('ErrorSafeText MonoSafeText SafeText'),
         '@/components/ui/morphing-dialog': widgets('MorphingDialog MorphingDialogTrigger MorphingDialogContainer MorphingDialogContent MorphingDialogClose MorphingDialogTitle MorphingDialogDescription'),
         '@/components/ui/dialog': widgets('Dialog DialogContent DialogHeader DialogTitle'),
-        '@/api/endpoints/user': { useAuthStore: (select) => select({ user: { role: 'admin' } }) },
+        '@/api/endpoints/user': { useAuthStore: (select) => select({ user: { role } }) },
     });
 }
 
@@ -643,9 +643,31 @@ test('detail view explains the incomplete output, leaving the verdict colour alo
     const note = findElement(marked, (node) => node.props?.['data-output-incomplete-explain'] !== undefined);
     assert.ok(note, 'detail explains it in words');
     assert.equal(text(note), 'outputIncompleteExplain');
+    assert.equal(findElement(marked, n => n.type?.name === 'LazyLogBodies').props.incomplete, true);
     assert.ok(findElement(marked, (node) => /bg-emerald-500\/10/.test(String(node.props?.className))), 'verdict box keeps its success tint');
     const plain = LogCard.type({ log: sampleLog(), detailOnly: true, detailOpen: true });
     assert.equal(findElement(plain, (node) => node.props?.['data-output-incomplete-explain'] !== undefined), undefined, 'no note on a complete row');
+});
+
+test('detail keeps one success status in the header, alerts on failure, and mounts the reader only for administrators', () => {
+    const log = sampleLog({ attempts: [], request_content: 'synthetic request', response_content: 'synthetic response', upstream_request_body: 'outbound' });
+    const render = (severity, role) => loadCard(severity, role).LogCard.type({ log, detailOnly: true, detailOpen: true });
+    const plain = render('success', 'admin');
+    const header = findElement(plain, n => n.type?.name === 'LogRouteHeader');
+    assert.equal(header.props.statusLabel, 'successStatus');
+    assert.equal(findElement(plain, n => n.props?.value === '✅ 成功'), undefined);
+    const body = findElement(plain, n => n.type?.name === 'LazyLogBodies');
+    assert.equal(body.props.fallbackRequest, log.request_content);
+    assert.equal(body.props.fallbackResponse, log.response_content);
+    assert.equal(body.props.fallbackUpstreamRequest, log.upstream_request_body);
+    for (const [severity, tone] of [['warn', 'border-amber-500/30'], ['error', 'border-destructive/30']]) {
+        const alert = findElement(render(severity, 'admin'), n => n.props?.className?.includes?.(tone));
+        assert.ok(findElement(alert, n => n.type === 'SafeText' && !!n.props.value));
+    }
+    const user = render('success', 'user');
+    for (const name of ['LazyLogBodies', 'DetailAttachments', 'DetailDebugInfo', 'TechnicalDetails', 'Diagnostics']) {
+        assert.equal(findElement(user, n => n.type?.name === name), undefined, name);
+    }
 });
 
 test('route trail prefers structured status, reads old status messages, and falls back to status text', () => {

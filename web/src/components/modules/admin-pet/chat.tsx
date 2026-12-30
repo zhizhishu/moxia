@@ -133,8 +133,8 @@ export function PetChat({ chat, busy, setBusy, remember, manage }: Props & {
             </div>}
             <form className="ink-composer" onSubmit={e => { e.preventDefault(); submit(); }}>
                 <textarea rows={1} aria-label="给小墨发消息" ref={input} autoComplete="off" disabled={busy || !!pending}
-                    value={chat.input} onChange={e => chat.setInput(e.currentTarget.value)}
-                    placeholder={!target ? '先选一个模型…' : draft ? '想怎么改，直接说…' : messages.length ? '继续聊…' : '给小墨发消息…'}
+                    value={pending ? '' : chat.input} onChange={e => chat.setInput(e.currentTarget.value)}
+                    placeholder={pending ? '' : !target ? '先选一个模型…' : draft ? '想怎么改，直接说…' : messages.length ? '继续聊…' : '给小墨发消息…'}
                     onKeyDown={e => {
                         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) {
                             e.preventDefault(); submit();

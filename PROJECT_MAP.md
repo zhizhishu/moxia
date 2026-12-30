@@ -64,7 +64,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
 - [key](web/src/components/modules/key/index.tsx) (25 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
 - [live-routing](web/src/components/modules/live-routing/index.tsx) (13 files): `routing/index`, `routing/types`, `user`
-- [log](web/src/components/modules/log/index.tsx) (53 files): `apikey`, `intervention`, `log`, `log-severity`,
+- [log](web/src/components/modules/log/index.tsx) (56 files): `apikey`, `intervention`, `log`, `log-severity`,
   `log/hooks/request-state-feed`, `media-task`, `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports

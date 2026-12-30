@@ -8,7 +8,8 @@ import { useAccessPlanList } from '@/api/endpoints/access-plan';
 import { Card } from './Card';
 import { useSearchStore, useToolbarViewOptionsStore } from '@/components/modules/toolbar';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
-import { PillTabButton } from '@/components/common/PillTabButton';
+import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
+import { RotateCcw } from 'lucide-react';
 import {
     CHANNEL_ENDPOINT_FAMILIES,
     type ChannelEndpointFilter,
@@ -25,12 +26,31 @@ import {
 // 容器宽度：<560 单列；560–839 两列；>=840 稳定三列（900–1020 容器时卡片约 280–330px）。
 const GRID_COLUMNS = { default: 1, xs: 2, md: 3 } as const;
 
-// 两行筛选条共用同一套行样式：窄屏靠 flex-wrap 换行，不再横向滚出可视区。
-const FILTER_ROW = 'flex w-full min-w-0 flex-wrap items-center gap-1';
-const FILTER_ROW_DIVIDED = `${FILTER_ROW} border-t border-border/60 pt-1`;
-// 手机上方案与协议跟随渠道列表一起滚动，不在方案行再套一个滚动区。
-const FILTER_PLAN_ROW = `${FILTER_ROW} sm:[&>button]:max-w-[12rem]`;
-const FILTER_LABEL = 'shrink-0 px-1 text-xs md:text-[11px] font-medium text-muted-foreground';
+// 只将选择器的值序列化；提交时按清单取回原来的数字 ID / 协议，不从显示名反推。
+function renderFilter<T extends string | number>(
+    label: string, value: T, choices: (Omit<SearchableSelectOption, 'value'> & { id: T; badge: number })[],
+    onChange: (next: T) => void,
+) {
+    const selected = choices.find((option) => option.id === value);
+    return (
+        <div className="flex min-w-0 flex-1 flex-col gap-1 md:max-w-[22rem] md:flex-row md:items-center md:gap-3">
+            <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground md:shrink-0">
+                <span className="truncate">{label}</span>
+                <span className="tabular-nums">{selected?.badge}</span>
+            </span>
+            <SearchableSelect
+                ariaLabel={label} value={String(value)} searchable
+                options={choices.map(({ id, ...option }) => ({ ...option, value: String(id) }))}
+                onValueChange={(next) => {
+                    const match = choices.find((option) => String(option.id) === next);
+                    if (match && !match.disabled) onChange(match.id);
+                }}
+                className="min-h-11 w-full md:min-h-9 md:flex-1"
+                contentClassName="min-w-[min(18rem,calc(100vw-1rem))]"
+            />
+        </div>
+    );
+}
 
 // WebKit 缩放或收放浏览器栏时，固定底栏的底边不总是和 100dvh 对齐。
 // 列表已留底栏及安全区高度；仅在渠道页补两条底边的差，避免重复计算。
@@ -100,7 +120,7 @@ export function Channel() {
         });
     }, [channelsData, sortField, sortOrder]);
 
-    // 搜索 + 启停是两行筛选的共同底集：下面的计数、列表、RPM 都只在它上面切。
+    // 搜索 + 启停是两组筛选的共同底集：下面的计数、列表、RPM 都只在它上面切。
     const visibleChannels = useMemo(() => {
         const term = searchTerm.toLowerCase().trim();
         const bySearch = !term ? sortedChannels : sortedChannels.filter((c) => filterChannel(c.raw, term));
@@ -142,10 +162,10 @@ export function Channel() {
         [planChannels, endpointFilter]
     );
 
-    // 方案行：方案清单到了、且真有档位（或有没绑定的渠道）才占一行，加载中/空清单不闪。
-    const showPlanFilter = accessPlans !== undefined && (orderedPlans.length > 0 || planCounts.unbound > 0);
+    const showUnbound = planCounts.unbound > 0 || activePlanFilter === 'unbound';
+    const showPlanFilter = accessPlans !== undefined && (orderedPlans.length > 0 || showUnbound);
     const hasActiveFilter = activePlanFilter !== 'all' || endpointFilter !== 'all';
-    // 一键重置只回退这两行筛选；搜索（工具栏）和启停（视图选项）保持用户当前的选择。
+    // 搜索（工具栏）和启停（视图选项）保持用户当前的选择。
     const resetFilters = () => {
         setPlanFilter('all');
         setEndpointFilter('all');
@@ -158,58 +178,34 @@ export function Channel() {
 
     const mobile = useIsMobile();
     const filters = (
-        <div className="flex w-full min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2 py-1 shadow-xs max-md:rounded-2xl max-md:py-2">
-            {showPlanFilter && (
-                <div className={FILTER_PLAN_ROW}>
-                    <span className={FILTER_LABEL}>{tPlan('access-plan')}</span>
-                    <PillTabButton
-                        label={t('all')}
-                        count={planCounts.all}
-                        active={activePlanFilter === 'all'}
-                        onClick={() => setPlanFilter('all')}
-                    />
-                    {orderedPlans.map((plan) => {
-                        const count = planCounts.byPlan.get(plan.id) ?? 0;
-                        return (
-                            <PillTabButton
-                                key={plan.id}
-                                label={plan.display_name?.trim() || plan.slug || `#${plan.id}`}
-                                count={count}
-                                active={activePlanFilter === plan.id}
-                                disabled={count === 0 && activePlanFilter !== plan.id}
-                                onClick={() => setPlanFilter(plan.id)}
-                            />
-                        );
-                    })}
-                    {(planCounts.unbound > 0 || activePlanFilter === 'unbound') && (
-                        <PillTabButton
-                            label={tCard('unboundPlan')}
-                            count={planCounts.unbound}
-                            active={activePlanFilter === 'unbound'}
-                            onClick={() => setPlanFilter('unbound')}
-                        />
-                    )}
-                </div>
+        <div data-channel-filters className="flex w-full min-w-0 items-end gap-2 rounded-2xl border border-border bg-card p-3 md:items-center md:gap-6 md:px-4">
+            {showPlanFilter && renderFilter<ChannelPlanFilter>(tPlan('access-plan'), activePlanFilter, [
+                { id: 'all', label: t('all'), badge: planCounts.all },
+                ...orderedPlans.map((plan) => {
+                    const badge = planCounts.byPlan.get(plan.id) ?? 0;
+                    return {
+                        id: plan.id, label: plan.display_name?.trim() || plan.slug || `#${plan.id}`,
+                        keywords: `${plan.slug ?? ''} #${plan.id}`, badge,
+                        disabled: badge === 0 && activePlanFilter !== plan.id,
+                    };
+                }),
+                ...(showUnbound ? [{ id: 'unbound' as const, label: tCard('unboundPlan'), badge: planCounts.unbound }] : []),
+            ], setPlanFilter)}
+            {renderFilter<ChannelEndpointFilter>(t('endpointFilter'), endpointFilter, [
+                { id: 'all', label: t('all'), badge: endpointOptions.get('all') ?? 0 },
+                ...CHANNEL_ENDPOINT_FAMILIES
+                    .filter(({ id }) => (endpointOptions.get(id) ?? 0) > 0 || endpointFilter === id)
+                    .map(({ id, shortLabel, label }) => ({
+                        id, label: shortLabel, keywords: `${label} ${id}`, badge: endpointOptions.get(id) ?? 0,
+                    })),
+            ], setEndpointFilter)}
+            {hasActiveFilter && (
+                <button type="button" aria-label={tReset('reset')} title={tReset('reset')} onClick={resetFilters}
+                    className="ml-auto inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl text-xs text-muted-foreground hover:bg-muted hover:text-foreground md:h-9 md:px-2">
+                    <RotateCcw className="size-4" />
+                    <span className="hidden lg:inline">{tReset('reset')}</span>
+                </button>
             )}
-            <div className={showPlanFilter ? FILTER_ROW_DIVIDED : FILTER_ROW}>
-                <span className={FILTER_LABEL}>{t('endpointFilter')}</span>
-                <PillTabButton
-                    label={t('all')}
-                    count={endpointOptions.get('all') ?? 0}
-                    active={endpointFilter === 'all'}
-                    onClick={() => setEndpointFilter('all')}
-                />
-                {CHANNEL_ENDPOINT_FAMILIES.filter((family) => (endpointOptions.get(family.id) ?? 0) > 0 || endpointFilter === family.id).map((family) => (
-                    <PillTabButton
-                        key={family.id}
-                        label={family.shortLabel}
-                        count={endpointOptions.get(family.id) ?? 0}
-                        active={endpointFilter === family.id}
-                        onClick={() => setEndpointFilter(family.id)}
-                        disabled={(endpointOptions.get(family.id) ?? 0) === 0 && endpointFilter !== family.id}
-                    />
-                ))}
-            </div>
         </div>
     );
     if (filteredChannels.length === 0) {
@@ -224,15 +220,6 @@ export function Channel() {
                         <p className="mt-1 text-sm text-muted-foreground">
                             {channelsData.length === 0 ? t('emptyHint') : t('noMatchHint')}
                         </p>
-                    )}
-                    {channelsData && hasActiveFilter && (
-                        <button
-                            type="button"
-                            onClick={resetFilters}
-                            className="mt-3 inline-flex h-8 max-sm:h-11 items-center rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground shadow-xs hover:bg-muted/70"
-                        >
-                            {tReset('reset')}
-                        </button>
                     )}
                 </div>
             </div>

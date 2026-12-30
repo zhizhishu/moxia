@@ -17,7 +17,7 @@ export function useInkDock(route: string) {
             const near = new Set<HTMLElement>();
             if (window.innerWidth < 768 && box.width > 0) {
                 // Hit-test the small strip instead of scanning a whole virtual list on scroll.
-                for (const dx of [8, 32, 54]) for (const dy of [5, 24, 42]) {
+                for (const dx of [2, 25, 53]) for (const dy of [2, 22, 45]) {
                     const els = document.elementsFromPoint(box.left + dx, box.top + dy);
                     const el = els.find(n => n.matches('main [data-slot="switch"]'));
                     if (el instanceof HTMLElement) near.add(el);
@@ -59,15 +59,27 @@ export function useInkDock(route: string) {
         const dock = document.querySelector('[data-mobile-dock]');
         if (dock) observer.observe(dock);
         const main = document.querySelector('main');
-        const changes = new MutationObserver(schedule);
+        // An entering page can still be transformed (or not hit-testable) on
+        // the first frame. Recheck once after it settles, not on an interval.
+        let settle = 0;
+        function scheduleAfterLayout() {
+            schedule();
+            if (window.innerWidth >= 768 || settle) return;
+            settle = window.setTimeout(() => { settle = 0; schedule(); }, 460);
+        }
+        const changes = new MutationObserver(scheduleAfterLayout);
         if (main) changes.observe(main, { childList: true, subtree: true });
+        main?.addEventListener('animationend', schedule);
         window.addEventListener('scroll', schedule, { capture: true, passive: true });
         window.addEventListener('resize', measure);
         const vv = window.visualViewport;
         vv?.addEventListener('resize', measure);
         vv?.addEventListener('scroll', measure);
         measure();
+        scheduleAfterLayout();
         return () => {
+            main?.removeEventListener('animationend', schedule);
+            if (settle) window.clearTimeout(settle);
             window.removeEventListener('scroll', schedule, true);
             window.removeEventListener('resize', measure);
             vv?.removeEventListener('resize', measure);

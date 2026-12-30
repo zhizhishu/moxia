@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState, useCallback, type ReactNode } from 'react';
-import { ArrowUpFromLine, Loader2, MessageSquare, Send, X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { Close as SheetClose } from '@radix-ui/react-dialog';
 import { useTranslations } from 'next-intl';
 import { create } from 'zustand';
@@ -9,7 +9,6 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchLogById, type RelayLog } from '@/api/endpoints/log';
 import { useAuthStore } from '@/api/endpoints/user';
 import { cn } from '@/lib/utils';
-import { Badge } from '@/components/ui/badge';
 import { SafeText } from '@/components/common/SafeText';
 import {
     MorphingDialog, MorphingDialogTrigger, MorphingDialogContainer, MorphingDialogContent,
@@ -47,7 +46,10 @@ export const useSensitiveStore = create<SensitiveState>((set) => ({
     setSensitiveVisible: (sensitiveVisible) => set({ sensitiveVisible }),
 }));
 
-function DeferredJsonContent(props: { content: string | undefined; fallbackText: string; imagePlaceholders?: boolean }) {
+function DeferredJsonContent(props: {
+    content: string | undefined; fallbackText: string; imagePlaceholders?: boolean;
+    side?: 'request' | 'response'; heading?: string; incomplete?: boolean;
+}) {
     return <DeferredJsonContentView {...props} imageText={LogImagePlaceholderText} imageString={renderLogImageJsonString} />;
 }
 
@@ -73,54 +75,37 @@ function LogDetailQuery({ logId, supplied, children }: { logId: number; supplied
     return <LogDetailQueryContext.Provider value={value}>{children}</LogDetailQueryContext.Provider>;
 }
 
-function LazyLogBodies({ fallbackRequest, fallbackResponse, fallbackUpstreamRequest, requestLabel, responseLabel, upstreamRequestLabel, upstreamRequestHint, tokensLabel, cacheHitLabel, noRequestText, noResponseText, inputTokens, outputTokens, cacheHitTokens, isModelTest }: {
-    fallbackRequest?: string; fallbackResponse?: string; fallbackUpstreamRequest?: string;
-    upstreamRequestLabel: string; upstreamRequestHint: string; requestLabel: string; responseLabel: string;
-    tokensLabel: string; cacheHitLabel: string; noRequestText: string; noResponseText: string;
-    inputTokens: number; outputTokens: number; cacheHitTokens: number; isModelTest: boolean;
+function LazyLogBodies({ fallbackRequest, fallbackResponse, fallbackUpstreamRequest, incomplete }: {
+    fallbackRequest?: string; fallbackResponse?: string; fallbackUpstreamRequest?: string; incomplete: boolean;
 }) {
+    const t = useTranslations('log.card');
+    const [upstreamOpen, setUpstreamOpen] = useState(false);
     const detail = React.useContext(LogDetailQueryContext);
     const requestContent = detail.data?.request_content ?? fallbackRequest;
     const responseContent = detail.data?.response_content ?? fallbackResponse;
     const upstreamRequestBody = detail.data?.upstream_request_body ?? fallbackUpstreamRequest;
     const loading = detail.isLoading && !requestContent && !responseContent;
-    const error = detail.error;
+    const outputIncomplete = incomplete || (detail.data ? logOutputIncomplete(detail.data) : false);
+    const column = 'min-w-0 md:max-h-[58dvh] md:overflow-y-auto md:pr-2';
     return (
-        <div className="grid grid-cols-1 gap-4 pb-2 md:h-full md:min-h-0 md:grid-cols-2 md:pb-0">
-            <div className="flex min-h-[18rem] min-w-0 flex-col overflow-hidden rounded-2xl md:min-h-0" data-slot="code-region">
-                <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-hairline px-4 py-2">
-                    <Send className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate text-sm font-medium text-card-foreground">{requestLabel}</span>
-                    {!isModelTest && <Badge variant="secondary" className="ml-auto max-w-[55%] whitespace-normal text-left text-xs">{inputTokens.toLocaleString()} {tokensLabel} · {cacheHitLabel} {cacheHitTokens.toLocaleString()}</Badge>}
-                </div>
-                <div className="min-w-0 font-mono text-xs md:min-h-0 md:flex-1 md:overflow-auto md:px-4 md:pb-4">
-                    {loading ? <div className="flex items-center gap-2 p-4 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" />Loading…</div>
-                        : error ? <div className="p-4 text-xs text-destructive">{error}</div>
-                            : <DeferredJsonContent content={requestContent} fallbackText={noRequestText} imagePlaceholders />}
-                </div>
-            </div>
-            <div className="flex min-h-[18rem] min-w-0 flex-col overflow-hidden rounded-2xl md:min-h-0" data-slot="code-region">
-                <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-hairline px-4 py-2">
-                    <MessageSquare className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate text-sm font-medium text-card-foreground">{responseLabel}</span>
-                    {!isModelTest && <Badge variant="secondary" className="ml-auto max-w-[55%] whitespace-normal text-left text-xs">{outputTokens.toLocaleString()} {tokensLabel}</Badge>}
-                </div>
-                <div className="min-w-0 font-mono text-xs md:min-h-0 md:flex-1 md:overflow-auto md:px-4 md:pb-4">
-                    {loading ? <div className="flex items-center gap-2 p-4 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" />Loading…</div>
-                        : error ? <div className="p-4 text-xs text-destructive">{error}</div>
-                            : <DeferredJsonContent content={responseContent} fallbackText={noResponseText} imagePlaceholders />}
-                </div>
-            </div>
-            {upstreamRequestBody ? (
-                <div className="flex min-h-[14rem] min-w-0 flex-col overflow-hidden rounded-2xl md:col-span-2 md:min-h-0" data-slot="code-region">
-                    <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-hairline px-4 py-2">
-                        <ArrowUpFromLine className="size-4 shrink-0 text-muted-foreground" />
-                        <span className="truncate text-sm font-medium text-card-foreground">{upstreamRequestLabel}</span>
-                        <span className="ml-auto hidden shrink-0 text-[11px] text-muted-foreground md:block">{upstreamRequestHint}</span>
-                    </div>
-                    <div className="min-w-0 font-mono text-xs md:min-h-0 md:flex-1 md:overflow-auto md:px-4 md:pb-4"><DeferredJsonContent content={upstreamRequestBody} fallbackText={noRequestText} imagePlaceholders /></div>
-                </div>
-            ) : null}
+        <div className="grid min-w-0 shrink-0 grid-cols-1 gap-4 md:grid-cols-2 md:gap-x-6">
+            {loading && <div role="status" className="flex items-center gap-2 py-4 text-xs text-muted-foreground md:col-span-2"><Loader2 className="size-4 animate-spin" />Loading…</div>}
+            {detail.error && <div role="alert" className="break-words py-3 text-sm text-destructive md:col-span-2">{detail.error}</div>}
+            {!loading && (!detail.error || requestContent) && <section className={column}>
+                <DeferredJsonContent content={requestContent} fallbackText={t('noRequestContent')} side="request" heading={t('requestContent')} imagePlaceholders />
+            </section>}
+            {!loading && (!detail.error || responseContent) && <section className={column}>
+                <DeferredJsonContent content={responseContent} fallbackText={t('noResponseContent')} side="response" heading={t('responseContent')} incomplete={outputIncomplete} imagePlaceholders />
+            </section>}
+            {upstreamRequestBody && <details className="min-w-0 md:col-span-2" onToggle={(event) => setUpstreamOpen(event.currentTarget.open)}>
+                <summary className="min-h-11 cursor-pointer content-center py-2 text-sm font-medium text-muted-foreground hover:text-foreground">
+                    {t('upstreamRequestBody')}
+                    <span className="ml-3 hidden text-xs font-normal md:inline">{t('upstreamRequestBodyHint')}</span>
+                </summary>
+                {upstreamOpen && <div className={column}>
+                    <DeferredJsonContent content={upstreamRequestBody} fallbackText={t('noRequestContent')} imagePlaceholders />
+                </div>}
+            </details>}
         </div>
     );
 }
@@ -273,35 +258,30 @@ export const LogCard = React.memo(function LogCard({
     // 桌面弹窗和手机抽屉共用详情主体与页脚。
     const detailBody = (
         <div className="flex flex-col gap-4 max-md:[&_pre[data-slot=code-region]]:max-h-none md:min-h-full">
-            <div className={cn(
+            {(p.verdict.kind !== 'success' || p.outputIncomplete) && <div className={cn(
                 "shrink-0 rounded-xl border px-4 py-3 text-sm font-medium",
                 p.verdict.kind === 'success' ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                     : p.verdict.kind === 'warn' ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-destructive/30 bg-destructive/10 text-destructive",
             )}>
-                <SafeText mode="wrap" value={p.verdict.text} className="block" />
-                {p.outputIncomplete && <p data-output-incomplete-explain className="mt-1 text-xs font-normal leading-5 text-muted-foreground">{t('outputIncompleteExplain')}</p>}
-            </div>
-            {canViewDetails && <ProbeEvidenceList probes={log.passive_probes ?? []} />}
-            {canViewDetails && log.model_audit_verdict ? <DetailAuditReport /> : null}
+                {p.verdict.kind !== 'success' && <SafeText mode="wrap" value={p.verdict.text} className="block" />}
+                {p.outputIncomplete && <p data-output-incomplete-explain className="text-xs font-normal leading-5 text-muted-foreground">{t('outputIncompleteExplain')}</p>}
+            </div>}
             {canViewDetails && <Diagnostics log={log} p={p} t={t} isDiagnosticExpanded={isDiagnosticExpanded} setIsDiagnosticExpanded={setIsDiagnosticExpanded} />}
-            <DetailTiles log={log} directID={directID} p={p} sensitiveVisible={sensitiveVisible} t={t} />
+            <DetailTiles key={directID ?? log.id} log={log} directID={directID} p={p} sensitiveVisible={sensitiveVisible} t={t} />
             {canViewDetails && <>
+                <LazyLogBodies key={directID ?? log.id} fallbackRequest={log.request_content} fallbackResponse={log.response_content}
+                    fallbackUpstreamRequest={log.upstream_request_body} incomplete={p.outputIncomplete} />
+                <DetailAttachments />
+                <ProbeEvidenceList probes={log.passive_probes ?? []} />
+                {log.model_audit_verdict ? <DetailAuditReport /> : null}
                 <TechnicalDetails items={p.techMeta} isTechExpanded={isTechExpanded} setIsTechExpanded={setIsTechExpanded} />
                 <DetailDebugInfo />
-                <DetailAttachments />
-                <div className="overflow-hidden md:flex-[1_1_55dvh] md:min-h-[20rem]">
-                    <LazyLogBodies fallbackRequest={log.request_content} fallbackResponse={log.response_content}
-                        fallbackUpstreamRequest={log.upstream_request_body} requestLabel={t('requestContent')} responseLabel={t('responseContent')}
-                        upstreamRequestLabel={t('upstreamRequestBody')} upstreamRequestHint={t('upstreamRequestBodyHint')}
-                        tokensLabel={t('tokens')} cacheHitLabel={t('cacheHit')} noRequestText={t('noRequestContent')} noResponseText={t('noResponseContent')}
-                        inputTokens={log.input_tokens} outputTokens={log.output_tokens} cacheHitTokens={log.cache_hit_tokens ?? 0} isModelTest={p.isModelTest} />
-                </div>
             </>}
         </div>
     );
     const detailFooter = (
         <div data-log-id={directID ?? log.id} className="mt-auto flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 pt-4 pb-[env(safe-area-inset-bottom,0px)] text-xs text-muted-foreground md:gap-4 md:pb-0">
-            {renderDetailFooter(log, p, sensitiveVisible, t)}
+            {renderDetailFooter(log, p, sensitiveVisible)}
         </div>
     );
     // 手机的导航和关闭随把手固定在滚动区外。MorphingDialog 只提供正文懒加载用的 isOpen。
