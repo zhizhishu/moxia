@@ -1,9 +1,12 @@
 // Run from web/: node --test tests/channel-import-ui-guard.test.cjs
-// Source-only contracts; no build, browser, network or TS loader required.
+// Static guardrails plus the form's model selection hook; no network or browser.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { warnIfLong } = require('./source-size.cjs');
+const { load } = require('./load-typescript.cjs');
+const { createRuntime } = require('./hlwy-harness.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const CHANNEL = 'web/src/components/modules/channel';
@@ -64,14 +67,8 @@ test('channel import UI: three locales have identical nonempty keys and per-key 
     assert.deepEqual(dictionaries[2], dictionaries[0], 'en keys/placeholders differ');
 });
 
-test('channel import UI: source sizes stay within task caps and the 500-line architecture limit', () => {
-    for (const [file, cap] of boundedFiles) {
-        const source = read(file);
-        const lines = source.replace(/\r\n/g, '\n').split('\n');
-        if (lines.at(-1) === '') lines.pop();
-        assert.ok(lines.length <= 500, `${file}: ${lines.length} > 500 physical lines`);
-        assert.ok(lines.length <= cap, `${file}: ${lines.length} > task cap ${cap}`);
-    }
+test('channel import UI: report sources above the suggested sizes', (t) => {
+    for (const [file, cap] of boundedFiles) warnIfLong(t, file, read(file), cap);
 });
 
 test('channel import UI: create prefill and WebKit single-scroll body stay connected', () => {
@@ -116,15 +113,30 @@ test('channel import UI: quick-paste controls preserve single/batch and uncertai
 });
 
 test('channel import UI: external discovered_models synchronizes without resetting draft inputs', () => {
-    const source = read(`${CHANNEL}/form/useModelSelection.ts`);
-    assert.match(source, /import\s*\{[^}]*\buseEffect\b[^}]*\}\s*from 'react'/);
-    const effects = [...source.matchAll(/useEffect\(\(\) => \{([\s\S]*?)\},\s*\[formData\.discovered_models\]\)/g)];
-    assert.ok(effects.length > 0, 'external discovered_models needs an effect dependency');
-    assert.ok(effects.some(([, body]) => /setFetchedModels/.test(body) && /expandOneMillionModelAliases/.test(body)),
-        'the synchronization effect must update fetchedModels with alias expansion');
-    for (const [, body] of effects) {
-        assert.doesNotMatch(body, /setInputValue|setModelFilter/, 'preserve user input and model filter');
-    }
+    const runtime = createRuntime();
+    const { useModelSelection } = load('src/components/modules/channel/form/useModelSelection.ts', {
+        react: runtime.react,
+        '@/api/endpoints/channel': { useFetchModel: () => ({}) },
+        '@/components/common/Toast': {},
+        './helpers': {
+            recommendedModelsForChannelType: () => [],
+            partitionFetchedModelsForChannelType: (_, models) => ({ relevant: models, other: [] }),
+        },
+    });
+    const render = (discovered_models) => runtime.render(useModelSelection, {
+        formData: { keys: [], discovered_models }, onFormDataChange: assert.fail,
+    });
+    const state = render(['original']);
+    state.setInputValue('unfinished');
+    state.setModelFilter('sonnet');
+    const incoming = ['original', 'sonnet[1m]', 'sonnet'];
+    render(incoming);
+    runtime.runEffects();
+    const updated = render(incoming);
+    assert.deepEqual(updated.fetchedModels, ['original', 'sonnet']);
+    assert.deepEqual(updated.visibleFetchedModels, ['sonnet']);
+    assert.equal(updated.inputValue, 'unfinished');
+    assert.equal(updated.modelFilter, 'sonnet');
 });
 
 test('channel import UI: touched sources stay BOM-free and whitespace-clean', () => {

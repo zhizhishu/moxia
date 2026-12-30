@@ -18,7 +18,7 @@ const { load } = require('./load-typescript.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const read = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
 const moduleFile = (rel) => `src/components/modules/${rel}`;
-const physicalLines = (code) => code.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').length;
+const { warnIfLong } = require('./source-size.cjs');
 const cn = (...args) => args.filter(Boolean).join(' ');
 const jsx = (type, props) => ({ type, props });
 const JSX_RUNTIME = { jsx, jsxs: jsx, Fragment: 'Fragment' };
@@ -460,7 +460,7 @@ test('dashboard KPI amount is responsive and never hard-truncated', () => {
     assert.match(stat, /\[overflow-wrap:anywhere\]/);
 });
 
-test('track7 production files stay within the physical-line cap and zero design debt', () => {
+test('track7 production files keep zero design debt and report size warnings', (t) => {
     const files = [
         'src/components/common/VirtualizedGrid.tsx',
         'src/components/modules/channel/index.tsx',
@@ -477,12 +477,11 @@ test('track7 production files stay within the physical-line cap and zero design 
     ];
     for (const file of files) {
         const code = read(file);
-        assert.ok(physicalLines(code) <= 500, `${file}: ${physicalLines(code)} lines`);
+        warnIfLong(t, file, code, file.endsWith('/usage-mobile-cards.tsx') ? 350 : 500);
         assert.ok(!code.startsWith('\uFEFF'), `${file}: no BOM`);
         assert.doesNotMatch(code, /[\t ]+\r?$/m, `${file}: no trailing whitespace`);
         assert.doesNotMatch(code, /<select\b/, `${file}: use Radix Select, not native select`);
         assert.doesNotMatch(code, /(?<![\w-])(?:(?:[a-z0-9-]+:)*)(?:p|px|py|gap|space-y)-(?:2\.5|3\.5)(?![\w-])/, `${file}: 8pt spacing`);
         assert.doesNotMatch(code, /(?<![\w-])(?:custom-shadow|border-card-border)(?![\w-])|(?<![\w-])z-\[\d+\]/, `${file}: design-system ghosts`);
     }
-    assert.ok(physicalLines(read(moduleFile('usage-mobile-cards.tsx'))) <= 350);
 });

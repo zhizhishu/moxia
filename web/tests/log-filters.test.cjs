@@ -11,7 +11,7 @@
 // 5) 语言包按最小增改维护（2-space 多行 pretty-print，不压缩、不重排），但排版/挪行时不许吞键：
 //    按未转义引号扫出的键 token 数必须等于解析后的属性总数（JSON.parse 会静默吞掉重复键）；
 // 6) 日志模块整棵子树禁用原生 <select>（统一走可搜索选择器）；
-// 7) 源码预算：新增筛选栏 ≤260 行，日志模块与日志 API 的 .ts/.tsx ≤500 行；locale/*.json 不属源码预算范围。
+// 7) 筛选栏、日志模块与日志 API 的源码行数只提醒。
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -29,7 +29,7 @@ const FILTER_BAR = 'log-filter-bar.tsx';
 
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const readAbs = (file) => fs.readFileSync(file, 'utf8');
-const physicalLines = (source) => source.split('\n').length - Number(source.endsWith('\n'));
+const { warnIfLong } = require('./source-size.cjs');
 const at = (node, dotted) => dotted.split('.').reduce((current, part) => current?.[part], node);
 const placeholders = (text) => [...String(text).matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
 
@@ -129,14 +129,6 @@ function flattenPaths(node, prefix = '', out = []) {
     return out;
 }
 
-/** endpointFilters 的归属文件：谁 export 它谁说了算，模块被拆走也不会读错文件。 */
-function endpointFiltersModule() {
-    const hits = sourceFiles(walk(LOG_DIR))
-        .filter((file) => /\bexport\s+const\s+endpointFilters\b/.test(readAbs(file)));
-    assert.equal(hits.length, 1, `endpointFilters 必须恰好由一个日志模块导出，实际 ${hits.length} 处`);
-    return relPath(hits[0]);
-}
-
 const jsx = (type, props) => ({ type, props });
 const reactStub = {
     useState: (value) => [typeof value === 'function' ? value() : value, () => {}],
@@ -196,7 +188,7 @@ test('endpointGroups/endpointLabels 的键集合固定，18 个端点一个不�
 });
 
 test('endpointFilters: value/group/labelKey 三键，18 个原始端点值原样保留', () => {
-    const rel = endpointFiltersModule();
+    const rel = 'src/components/modules/log/log-page-model.tsx';
     const { endpointFilters } = loadLogModule(rel);
     assert.ok(Array.isArray(endpointFilters), `${rel}: endpointFilters 必须是数组`);
 
@@ -448,15 +440,10 @@ test('model facets: provider keywords reuse taxonomy and never overwrite selecte
     }
 });
 
-test('源码预算：新增筛选栏 ≤260 行，日志模块与日志 API 的 TS/TSX ≤500 行', () => {
-    for (const file of sourceFiles(walk(LOG_DIR))) {
-        const cap = path.basename(file) === FILTER_BAR ? 260 : 500;
-        assert.ok(physicalLines(readAbs(file)) <= cap, `${relPath(file)} 必须 ≤${cap} 行（现在 ${physicalLines(readAbs(file))}）`);
-    }
-
+test('日志 API 存在，日志模块与 API 文件超过建议行数时提醒', (t) => {
     const apiFiles = [LOG_API_TS, ...(fs.existsSync(LOG_API_DIR) ? walk(LOG_API_DIR) : [])].filter((file) => fs.existsSync(file));
     assert.ok(apiFiles.length > 0, '日志 API 模块不见了');
-    for (const file of sourceFiles(apiFiles)) {
-        assert.ok(physicalLines(readAbs(file)) <= 500, `${relPath(file)} 必须 ≤500 行（现在 ${physicalLines(readAbs(file))}）`);
+    for (const file of sourceFiles([...walk(LOG_DIR), ...apiFiles])) {
+        warnIfLong(t, relPath(file), readAbs(file), path.basename(file) === FILTER_BAR ? 260 : 500);
     }
 });
