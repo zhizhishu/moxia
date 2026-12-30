@@ -105,7 +105,7 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
             <td className="px-2 py-3">
                 {/* 用户 11-28 12:51：作用范围标签放不下就换行、行高跟着长、不裁（用户 11-28 13:45 覆盖 12:51 横排一行）。
                     超宽截断，完整内容悬停各标签 title 可见。 */}
-                <div className="flex max-w-[16rem] flex-wrap gap-1">
+                <div className="flex w-64 max-w-[16rem] flex-wrap gap-1">
                     {tags.map((tag) => (
                         <span key={`${tag.kind}-${tag.label}`} title={tag.title} className={cn('shrink-0 whitespace-nowrap rounded-lg px-1.5 py-0.5 text-[11px] font-semibold', TAG_STYLES[tag.kind])}>
                             {tag.label}
@@ -217,7 +217,8 @@ function RuleCard({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisabl
                         <div className="mt-0.5 truncate text-xs text-muted-foreground/50">暂无内容</div>
                     )}
                 </div>
-                <label className="flex shrink-0 cursor-pointer items-center" onClick={(event) => event.stopPropagation()} title={rule.enabled ? '关闭此规则' : '启用此规则'}>
+                {/* Keep the toggle on the leading edge, outside the fixed launcher column. */}
+                <label className="order-first -ml-1.5 flex shrink-0 cursor-pointer items-center" onClick={(event) => event.stopPropagation()} title={rule.enabled ? '关闭此规则' : '启用此规则'}>
                     <Switch
                         checked={rule.enabled}
                         disabled={togglePending}
