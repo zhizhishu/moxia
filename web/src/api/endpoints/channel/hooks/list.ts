@@ -14,7 +14,7 @@ import { normalizePlanIds, type Channel, type ChannelServer } from './types';
  * 
  * channels?.forEach(channel => console.log(channel.raw.name));
  */
-export function useChannelList(options?: { enabled?: boolean }) {
+export function useChannelList(options?: { enabled?: boolean; subscribed?: boolean }) {
     return useQuery({
         queryKey: ['channels', 'list'],
         queryFn: async () => {
@@ -76,7 +76,9 @@ export function useChannelList(options?: { enabled?: boolean }) {
             }
         })) as Array<{ raw: Channel; formatted: StatsMetricsFormatted }>,
         enabled: options?.enabled ?? true,
-        refetchInterval: 30000,
+        // Cache-only consumers still observe updates when enabled is false.
+        subscribed: options?.subscribed ?? true,
+        refetchInterval: options?.enabled === false ? false : 30000,
         refetchOnMount: 'always',
     });
 }

@@ -80,7 +80,8 @@ export function CommandPalette() {
     const role = useAuthStore((s) => s.user?.role);
     const setActiveItem = useNavStore((s) => s.setActiveItem);
     const setSearchTerm = useSearchStore((s) => s.setSearchTerm);
-    const { data: channels = [] } = useChannelList();
+    const searchChannels = open && role === 'admin';
+    const { data: channels = [] } = useChannelList({ enabled: searchChannels, subscribed: searchChannels });
     const [query, setQuery] = React.useState('');
     const [highlight, setHighlight] = React.useState(0);
     const listRef = React.useRef<HTMLDivElement>(null);
@@ -152,7 +153,7 @@ export function CommandPalette() {
             ]
             : [];
 
-        const channelEntries: CommandEntry[] = role === 'admin'
+        const channelEntries: CommandEntry[] = searchChannels
             ? channels.map((channel) => ({
                 key: `channel:${channel.raw.id}`,
                 group: '渠道',
@@ -162,7 +163,7 @@ export function CommandPalette() {
             }))
             : [];
         return [...pages, ...functionalShortcuts, ...channelEntries];
-    }, [role, channels, t, goPage, goChannel]);
+    }, [role, searchChannels, channels, t, goPage, goChannel]);
 
     const filtered = React.useMemo(() => {
         const terms = query.toLowerCase().split(/\s+/).filter(Boolean);

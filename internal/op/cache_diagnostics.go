@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 )
 
@@ -46,28 +45,22 @@ type cacheDiagnosticLogMeta struct {
 }
 
 func CacheDiagnosticsGet(ctx context.Context) (model.CacheDiagnostics, error) {
-	logs, err := cacheDiagnosticLogs(ctx)
-	if err != nil {
-		return model.CacheDiagnostics{}, err
-	}
-
 	byModel := map[string]*cacheDiagnosticAccumulator{}
 	byUser := map[string]*cacheDiagnosticAccumulator{}
 	byEndpoint := map[string]*cacheDiagnosticAccumulator{}
+	// The summary uses only counters. Only named buckets need distinct sets.
 	var total cacheDiagnosticAccumulator
-	total.promptCacheKeys = map[string]struct{}{}
-	total.stableAnchors = map[string]struct{}{}
-	total.recommendations = map[string]struct{}{}
 
-	for _, relayLog := range logs {
-		if relayLogClientEmptyRequest(relayLog) {
-			continue
-		}
+	// Distinct keys and stable anchors span pages and the pending queue.
+	err := walkCacheDiagnosticLogs(ctx, func(relayLog model.RelayLog) {
 		meta := cacheDiagnosticMeta(relayLog)
 		cacheDiagnosticAdd(&total, relayLog, meta)
 		cacheDiagnosticAdd(bucketAccumulator(byModel, modelCacheDiagnosticKey(relayLog)), relayLog, meta)
 		cacheDiagnosticAdd(bucketAccumulator(byUser, userCacheDiagnosticKey(relayLog)), relayLog, meta)
 		cacheDiagnosticAdd(bucketAccumulator(byEndpoint, endpointCacheDiagnosticKey(relayLog)), relayLog, meta)
+	})
+	if err != nil {
+		return model.CacheDiagnostics{}, err
 	}
 
 	modelBuckets := cacheDiagnosticBuckets(byModel)
@@ -87,6 +80,9 @@ func CacheDiagnosticsGet(ctx context.Context) (model.CacheDiagnostics, error) {
 		return issues[i].Severity < issues[j].Severity
 	})
 
+	if err := ctx.Err(); err != nil {
+		return model.CacheDiagnostics{}, err
+	}
 	summaryBucket := cacheDiagnosticBucket(&total)
 	return model.CacheDiagnostics{
 		GeneratedAt: time.Now().Unix(),
@@ -110,40 +106,6 @@ func CacheDiagnosticsGet(ctx context.Context) (model.CacheDiagnostics, error) {
 	}, nil
 }
 
-func cacheDiagnosticLogs(ctx context.Context) ([]model.RelayLog, error) {
-	var dbLogs []model.RelayLog
-	err := db.GetReadDB().WithContext(ctx).
-		Model(&model.RelayLog{}).
-		Select("id", "time", "user_id", "api_key_id", "request_endpoint", "request_path", "request_model_name", "actual_model_name", "input_tokens", "cache_hit_tokens", "cache_write_tokens", "cache_input_tokens", "request_content", "error_code", "error_strategy").
-		Find(&dbLogs).Error
-	if err != nil {
-		return nil, err
-	}
-
-	RelayLogHydrateBodiesBestEffort(ctx, dbLogs)
-
-	// Snapshot the in-memory cache under the lock BEFORE sizing logs, so the capacity hint
-	// reads the local copy's length instead of relayLogCache.n unlocked (a data race the
-	// background flusher now makes reachable — it reassigns the slice header off-request).
-	relayLogCacheLock.Lock()
-	cachedLogs := relayLogCache.snapshot()
-	relayLogCacheLock.Unlock()
-
-	seen := make(map[int64]struct{}, len(dbLogs))
-	logs := make([]model.RelayLog, 0, len(dbLogs)+len(cachedLogs))
-	for _, relayLog := range dbLogs {
-		seen[relayLog.ID] = struct{}{}
-		logs = append(logs, relayLog)
-	}
-	for _, relayLog := range cachedLogs {
-		if _, ok := seen[relayLog.ID]; ok {
-			continue
-		}
-		logs = append(logs, relayLog)
-	}
-	return logs, nil
-}
-
 func bucketAccumulator(buckets map[string]*cacheDiagnosticAccumulator, key string) *cacheDiagnosticAccumulator {
 	acc := buckets[key]
 	if acc == nil {
@@ -159,16 +121,6 @@ func bucketAccumulator(buckets map[string]*cacheDiagnosticAccumulator, key strin
 }
 
 func cacheDiagnosticAdd(acc *cacheDiagnosticAccumulator, relayLog model.RelayLog, meta cacheDiagnosticLogMeta) {
-	if acc.promptCacheKeys == nil {
-		acc.promptCacheKeys = map[string]struct{}{}
-	}
-	if acc.stableAnchors == nil {
-		acc.stableAnchors = map[string]struct{}{}
-	}
-	if acc.recommendations == nil {
-		acc.recommendations = map[string]struct{}{}
-	}
-
 	acc.requestCount++
 	acc.cacheHitToken += int64(relayLog.CacheHitTokens)
 	acc.cacheWriteToken += int64(relayLog.CacheWriteTokens)
@@ -178,14 +130,24 @@ func cacheDiagnosticAdd(acc *cacheDiagnosticAccumulator, relayLog model.RelayLog
 	}
 	if meta.hasPromptCacheKey {
 		acc.promptCacheKeyRequestCount++
-		acc.promptCacheKeys[meta.promptCacheKey] = struct{}{}
 	}
-	if meta.cacheable && meta.promptCacheKeyApplicable && !meta.hasPromptCacheKey {
+	missingKey := meta.cacheable && meta.promptCacheKeyApplicable && !meta.hasPromptCacheKey
+	if missingKey {
 		acc.missingPromptCacheKeyRequestCount++
-		acc.recommendations["enable or preserve prompt_cache_key for stable OpenAI-compatible prompts"] = struct{}{}
 	}
 	if meta.anthropicCandidate {
 		acc.anthropicCacheControlCandidates++
+	}
+	if acc.promptCacheKeys == nil {
+		return // summary
+	}
+	if meta.hasPromptCacheKey {
+		acc.promptCacheKeys[meta.promptCacheKey] = struct{}{}
+	}
+	if missingKey {
+		acc.recommendations["enable or preserve prompt_cache_key for stable OpenAI-compatible prompts"] = struct{}{}
+	}
+	if meta.anthropicCandidate {
 		acc.recommendations["enable conservative Anthropic cache_control for long stable prefixes"] = struct{}{}
 	}
 	if meta.stableAnchor != "" {
