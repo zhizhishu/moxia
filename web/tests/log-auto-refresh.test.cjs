@@ -33,11 +33,21 @@ test('auto refresh: flush cadence and polling fallback', () => {
     assert.equal(ar.logAutoRefreshPollMs('live'), 5000);
 });
 
-test('auto refresh: control is a single toggle button, not a dropdown', () => {
-    const src = readFileSync(path.join(__dirname, '..', 'src', 'components', 'modules', 'log', 'AutoRefreshControl.tsx'), 'utf8');
-    assert.doesNotMatch(src, /<select/);
-    assert.match(src, /aria-pressed=\{on\}/);
-    assert.match(src, /onChange\(on \? 'off' : 'live'\)/);
+test('auto refresh: toggle reports its state and switches both ways on click', () => {
+    const { AutoRefreshControl } = load('src/components/modules/log/AutoRefreshControl.tsx', {
+        'next-intl': { useTranslations: () => (key) => key },
+    });
+    const changes = [];
+    for (const mode of ['off', 'live']) {
+        const button = AutoRefreshControl({
+            mode, connected: true, paused: false, errored: false,
+            onChange: (next) => changes.push(next),
+        });
+        assert.equal(button.type, 'button');
+        assert.equal(button.props['aria-pressed'], mode === 'live');
+        button.props.onClick();
+    }
+    assert.deepEqual(changes, ['live', 'off']);
 });
 
 test('auto refresh: pause reasons and their priority', () => {
