@@ -1,21 +1,31 @@
 package relay
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 // collectResponse 收集响应信息
 func (ra *relayAttempt) collectResponse() {
+	ra.collectResponseWithCache(nil)
+}
+
+func (ra *relayAttempt) collectResponseWithCache(cache *chatStreamCacheRead) {
 	internalResponse, err := ra.inAdapter.GetInternalResponse(ra.c.Request.Context())
 	if err != nil || internalResponse == nil {
 		return
 	}
 
+	if cache != nil && ra.outputIncompleteReason == "" && ra.upstreamEnvelope.ModelSwitchedTo == "" {
+		internalResponse = cache.restore(internalResponse)
+	}
 	// 凭据脱敏 (#6): 先把从 adapter 取回的 internal response 的受支持文字还原为原文，再交给
 	// metrics 与存档——这样 metrics 与本次保存的助手历史看到的内容与客户端实际收到的还原
 	// 原文一致，不会把占位符存进 transcript（后续独立会话无该 token 映射会形成还原缺口）。
@@ -32,6 +42,99 @@ func (ra *relayAttempt) collectResponse() {
 	ra.metrics.CommitUpstreamEnvelope(ra.upstreamEnvelope)
 	ra.metrics.CommitUpstreamIdentity(ra.upstreamSystemFingerprint, ra.upstreamServiceTier)
 	ra.recordResponsesSessionFromInbound(internalResponse)
+}
+
+// One upstream stream, not the shared inbound adapter or the frozen client ID.
+// These are cumulative snapshots: only an explicit read can replace a read.
+// Keep the final pointer so an unrelated/stale aggregate can never qualify.
+type chatStreamCacheRead struct {
+	id      string
+	last    *model.Usage
+	read    model.PromptTokensDetails
+	stopped bool
+	invalid bool
+}
+
+func (ra *relayAttempt) observeChatStreamCacheRead(out model.Outbound, frame *model.InternalLLMResponse, payload []byte) {
+	if _, ok := out.(*openaiOutbound.ChatOutbound); !ok || frame.Object == "[DONE]" {
+		return
+	}
+	if ra.inboundType != inbound.InboundTypeOpenAIChat && ra.inboundType != inbound.InboundTypeOpenAIResponse {
+		return
+	}
+	s := &ra.streamCacheRead
+	if s.invalid || frame.Object != "chat.completion.chunk" || frame.Error != nil ||
+		(s.id != "" && frame.ID != "" && frame.ID != s.id) || len(frame.Choices) > 1 {
+		s.invalid = true
+		return
+	}
+	if frame.ID != "" {
+		s.id = frame.ID
+	}
+	if len(frame.Choices) == 1 {
+		choice := frame.Choices[0]
+		if s.stopped || choice.Index != 0 || (choice.FinishReason != nil && *choice.FinishReason != "stop") {
+			s.invalid = true
+			return
+		}
+		s.stopped = choice.FinishReason != nil
+	}
+	u := frame.Usage
+	if u == nil {
+		return
+	}
+	if strings.TrimSpace(frame.ID) == "" || !u.PromptTokensPresent || u.PromptTokens <= 0 ||
+		u.AnthropicUsage || u.SeparateCacheInputTokens || u.CacheCreationInputTokensPresent || u.CacheTokensExceedPrompt() ||
+		u.CompletionTokens < 0 || u.TotalTokens < u.PromptTokens || u.TotalTokens-u.PromptTokens != u.CompletionTokens ||
+		(s.last != nil && (s.last.PromptTokens != u.PromptTokens || s.last.CompletionTokens > u.CompletionTokens)) {
+		s.invalid = true
+		return
+	}
+	s.last = u
+	if !s.read.CachedTokensPresent && !u.PromptTokensDetails.CachedTokensExplicit() {
+		return
+	}
+	// Usage normalizes several aliases. Never bridge those shapes, or a count
+	// inferred from timings/choices, into an OpenAI prompt-inclusive snapshot.
+	var raw struct {
+		Usage map[string]json.RawMessage `json:"usage"`
+	}
+	if json.Unmarshal(payload, &raw) != nil || raw.Usage["prompt_tokens"] == nil || raw.Usage["input_tokens"] != nil ||
+		raw.Usage["output_tokens"] != nil || raw.Usage["cache_read_input_tokens"] != nil || raw.Usage["input_tokens_details"] != nil ||
+		raw.Usage["prompt_cache_hit_tokens"] != nil || raw.Usage["cached_tokens"] != nil {
+		s.invalid = true
+		return
+	}
+	if u.CacheReadInputTokensPresent || u.PromptTokensDetails.CachedTokensExplicit() {
+		// The compatibility patch can fill even a decoded zero from timings.
+		// Only carry a count confirmed by the upstream's actual details block.
+		d := u.PromptTokensDetails
+		if d == nil || !d.CachedTokensPresent || d.CachedTokens < 0 ||
+			json.Unmarshal(raw.Usage["prompt_tokens_details"], &s.read) != nil ||
+			!s.read.CachedTokensPresent || s.read.CachedTokens != d.CachedTokens {
+			s.invalid = true
+		}
+	}
+}
+
+// The wire has already been delivered. Copy only the missing field into the
+// single response used by both usageCacheStats and buildBillingSnapshot.
+func (s *chatStreamCacheRead) restore(resp *model.InternalLLMResponse) *model.InternalLLMResponse {
+	u := resp.Usage
+	if s.invalid || !s.stopped || !s.read.CachedTokensPresent || u == nil || u != s.last || resp.Error != nil ||
+		u.CacheReadInputTokensPresent || u.PromptTokensDetails.CachedTokensExplicit() {
+		return resp
+	}
+	var details model.PromptTokensDetails
+	if u.PromptTokensDetails != nil {
+		details = *u.PromptTokensDetails
+	}
+	details.CachedTokens, details.CachedTokensPresent = s.read.CachedTokens, true
+	usage := *u
+	usage.PromptTokensDetails, usage.CacheReadInputTokensPresent = &details, true
+	result := *resp
+	result.Usage = &usage
+	return &result
 }
 
 // captureUpstreamDeclaredModel 记录上游自报的模型名(审计用)。
@@ -185,6 +288,7 @@ func (ra *relayAttempt) resetResponseObservationForNewResponse() {
 	ra.discardUnpublishedEnvelope()
 	ra.upstreamEnvelope = dbmodel.RelayLogUpstreamEnvelope{HeaderFamilies: ra.upstreamEnvelope.HeaderFamilies}
 	ra.streamFirstDeclaredModel = ""
+	ra.streamCacheRead = chatStreamCacheRead{}
 	// Identity is per response, same as the declared model. A goto retry on this
 	// attempt must not keep the previous response's fingerprint or service tier.
 	// Request-level metrics are untouched until the winning collectResponse.

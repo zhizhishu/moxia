@@ -195,6 +195,8 @@ type Usage struct {
 	// not report the breakdown.
 	CacheCreation5mInputTokens int64 `json:"-"`
 	CacheCreation1hInputTokens int64 `json:"-"`
+	// Separate observation only: never fold OpenAI lifetimes into Anthropic or billed counts.
+	OpenAICacheWrite *OpenAICacheWrite `json:"-"`
 	// Some OpenAI-compatible proxies expose Anthropic-style cache fields where
 	// input_tokens excludes cache read/write tokens.
 	SeparateCacheInputTokens bool `json:"-"`
@@ -233,6 +235,7 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*u = Usage(aux.usageAlias)
+	u.OpenAICacheWrite = ParseOpenAICacheWrite(data)
 	u.CompletionTokensReported = (aux.CompletionTokens != nil && *aux.CompletionTokens == 0) ||
 		(aux.OutputTokens != nil && *aux.OutputTokens == 0)
 	if aux.CompletionTokens != nil {

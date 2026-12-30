@@ -380,13 +380,13 @@ type relayAttempt struct {
 	upstreamEnvelope dbmodel.RelayLogUpstreamEnvelope
 
 	// streamFirstDeclaredModel 是**这一条流**里第一个非空的自报模型名。
-	//
 	// 为什么不去借 upstreamDeclaredModel 比对：那个字段是 attempt 级的首个非空，
 	// 而同一个 attempt 里 goto 重试换适配器会合法地换名字，跨流比较会造出假的
 	// 「流中途换模型」。所以每个响应入口都先清空它（见 handleStreamResponse /
 	// handleStreamResponseAsNonStream / handleNonStreamResponseAsStream / handleResponse
 	// 开头），只在同一条流内部比。
 	streamFirstDeclaredModel string
+	streamCacheRead          chatStreamCacheRead
 
 	// upstreamResponded records that THIS attempt got an HTTP response back from
 	// the upstream. Receiving a response does NOT mean the request was executed:

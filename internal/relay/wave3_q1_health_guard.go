@@ -106,7 +106,7 @@ func (ra *relayAttempt) commitSuccessfulResponseObservation() {
 	}
 	if ra.upstreamCompletionEligibleForCommit() {
 		ra.commitCodexTurnState()
-		ra.collectResponse()
+		ra.collectResponseWithCache(&ra.streamCacheRead)
 		return
 	}
 	ra.collectResponseMetricsOnly()

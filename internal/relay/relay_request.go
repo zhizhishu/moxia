@@ -223,6 +223,8 @@ type attemptBase struct {
 	responsesInputRaw     json.RawMessage
 	responsesInstructions *string
 	serviceTier           *string
+	promptCacheKey        *string
+	clientMetadata        json.RawMessage
 	reasoningEffort       string
 	reasoningBudget       *int64
 	thinking              json.RawMessage
@@ -253,6 +255,8 @@ func captureAttemptBase(internalRequest *model.InternalLLMRequest) attemptBase {
 	base := attemptBase{
 		messages:                   append([]model.Message(nil), internalRequest.Messages...),
 		serviceTier:                internalRequest.ServiceTier,
+		promptCacheKey:             internalRequest.PromptCacheKey,
+		clientMetadata:             cloneRawJSONMessage(internalRequest.ClientMetadata),
 		reasoningEffort:            internalRequest.ReasoningEffort,
 		reasoningBudget:            internalRequest.ReasoningBudget,
 		thinking:                   cloneRawJSONMessage(internalRequest.Thinking),
@@ -294,6 +298,10 @@ func (b *attemptBase) restore(internalRequest *model.InternalLLMRequest, request
 	internalRequest.ResponsesInputRaw = cloneRawJSONMessage(b.responsesInputRaw)
 	internalRequest.ResponsesInstructions = b.responsesInstructions
 	internalRequest.ServiceTier = b.serviceTier
+	// Derive from this channel's profile, never the last hop's auto key or
+	// its synthesized Codex window (also a session-key fallback).
+	internalRequest.PromptCacheKey = b.promptCacheKey
+	internalRequest.ClientMetadata = cloneRawJSONMessage(b.clientMetadata)
 	internalRequest.ReasoningEffort = b.reasoningEffort
 	internalRequest.ReasoningBudget = b.reasoningBudget
 	internalRequest.Thinking = cloneRawJSONMessage(b.thinking)
