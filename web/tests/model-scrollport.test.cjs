@@ -2,11 +2,12 @@
 // The model page stopped clipping its grid with rounded-t-3xl: the outer wrapper
 // keeps overflow-hidden but drops the top radius, the price bar becomes shrink-0,
 // and the grid scroller takes scrollClassName="rounded-none" instead. The
-// VirtualizedGrid default radius and scroll behavior must stay unchanged for
-// callers that do not pass scrollClassName.
+// VirtualizedGrid exposes the same scrollport and end-of-list behavior with
+// and without a caller's style override.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { load } = require('./load-typescript.cjs');
+const { createRuntime } = require('./hlwy-harness.cjs');
 
 function find(node, pred, out = []) {
     if (Array.isArray(node)) { node.forEach((c) => find(c, pred, out)); return out; }
@@ -33,51 +34,58 @@ const reactHarness = (effects) => {
     };
 };
 
-for (const itemCount of [1, 81]) {
-test(`VirtualizedGrid default scroller keeps rounded-t-3xl (${itemCount} items)`, () => {
-    const effects = [];
-    const { VirtualizedGrid } = load('src/components/common/VirtualizedGrid.tsx', {
-        react: reactHarness(effects),
-        '@tanstack/react-virtual': {
-            useVirtualizer: () => ({ getVirtualItems: () => [], getTotalSize: () => 0, measureElement: () => {} }),
-        },
-        '@/lib/utils': { cn: (...a) => a.filter(Boolean).join(' ') },
-    });
-    const tree = VirtualizedGrid({
-        items: Array.from({ length: itemCount }, (_, i) => ({ id: String(i) })),
-        columns: { default: 1 },
-        estimateItemHeight: 100,
-        getItemKey: (item) => item.id,
-        renderItem: () => null,
-    });
-    const scroller = find(tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('overflow-y-auto'))[0];
-    assert.ok(scroller, 'scroller div exists');
-    assert.ok(scroller.props.className.includes('rounded-t-3xl'), 'default keeps the top radius');
-    assert.ok(!scroller.props.className.includes('rounded-none'), 'default never rounds off');
-});
-
-test(`VirtualizedGrid swaps the scroller radius for scrollClassName (${itemCount} items)`, () => {
-    const effects = [];
-    const { VirtualizedGrid } = load('src/components/common/VirtualizedGrid.tsx', {
-        react: reactHarness(effects),
-        '@tanstack/react-virtual': {
-            useVirtualizer: () => ({ getVirtualItems: () => [], getTotalSize: () => 0, measureElement: () => {} }),
-        },
-        '@/lib/utils': { cn: (...a) => a.filter(Boolean).join(' ') },
-    });
-    const tree = VirtualizedGrid({
-        items: Array.from({ length: itemCount }, (_, i) => ({ id: String(i) })),
-        columns: { default: 1 },
-        estimateItemHeight: 100,
-        getItemKey: (item) => item.id,
-        renderItem: () => null,
-        scrollClassName: 'rounded-none',
-    });
-    const scroller = find(tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('overflow-y-auto'))[0];
-    assert.ok(scroller.props.className.includes('rounded-none'));
-    assert.ok(!scroller.props.className.includes('rounded-t-3xl'), 'model path has no leftover top radius');
-});
-
+for (const itemCount of [8, 81]) {
+    for (const scrollClassName of [undefined, 'caller-scroll-style']) {
+        test(`VirtualizedGrid exposes one scrollport and reports reaching the end once (${itemCount} items, ${scrollClassName ?? 'default'})`, () => {
+            const runtime = createRuntime();
+            let options;
+            let firstVisible = 0;
+            let reached = 0;
+            const { VirtualizedGrid } = load('src/components/common/VirtualizedGrid.tsx', {
+                react: runtime.react,
+                '@tanstack/react-virtual': {
+                    useVirtualizer: (config) => {
+                        options = config;
+                        return {
+                            getVirtualItems: () => [{ index: firstVisible, key: firstVisible, start: firstVisible * 100 }],
+                            getTotalSize: () => config.count * 100,
+                            measureElement: () => {},
+                        };
+                    },
+                },
+            });
+            const scrollerRef = { current: null };
+            const props = {
+                items: Array.from({ length: itemCount }, (_, id) => ({ id })),
+                columns: { default: 1 }, estimateItemHeight: 100,
+                getItemKey: (item) => item.id, renderItem: (item) => String(item.id),
+                scrollerRef, scrollClassName, reachEndEnabled: true, onReachEnd: () => reached++,
+            };
+            const render = () => runtime.render(VirtualizedGrid, props);
+            const port = find(render(), (n) => typeof n.props?.ref === 'function')[0];
+            const element = { clientWidth: 400, clientHeight: 200, scrollHeight: itemCount * 100, scrollTop: 0 };
+            port.props.ref(element);
+            assert.equal(scrollerRef.current, element);
+            assert.equal(options.getScrollElement(), element);
+            if (scrollClassName) assert.ok(port.props.className.split(/\s+/).includes(scrollClassName));
+            const scroll = (atEnd) => {
+                element.scrollTop = atEnd ? element.scrollHeight - element.clientHeight : 0;
+                firstVisible = atEnd ? itemCount - 1 : 0;
+                if (itemCount === 8) port.props.onScroll();
+                else { render(); runtime.runEffects(); }
+            };
+            scroll(false);
+            assert.equal(reached, 0);
+            scroll(true);
+            scroll(true);
+            assert.equal(reached, 1, 'no repeated loads while resting at the bottom');
+            scroll(false);
+            scroll(true);
+            assert.equal(reached, 2, 'leaving the bottom re-arms the next load');
+            port.props.ref(null);
+            assert.equal(scrollerRef.current, null);
+        });
+    }
 }
 
 test('model page: outer keeps overflow-hidden but drops rounded-t-3xl; price bar shrink-0; list flex-1 min-h-0; scroller rounded-none', () => {
