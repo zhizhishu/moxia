@@ -21,15 +21,15 @@ export function CreativeRoundToolbar({ rounds, roundId, select, progress: p, ena
     const statuses = ['done', 'invalid', 'failed', 'timeout', 'canceled', 'running', 'retry_wait', 'paused', 'pending'] as const;
     return <section className="space-y-2 px-1">
         <div className="flex flex-wrap items-center gap-2">
-            <h3 tabIndex={-1} id="creative-round-title" className="min-w-0 flex-1 text-base font-semibold max-sm:basis-full">
+            <h3 tabIndex={-1} id="creative-round-title" className="min-w-0 flex-1 text-base font-semibold max-sm:grow">
                 {round ? label(round) : failure ? t('readError') : t('history')}</h3>
             {rounds.length > 0 && <SearchableSelect value={roundId} onValueChange={select}
                 options={rounds.map(r => ({value:r.round_id, label:label(r) + (r.pinned ? ' · ★' + r.pinned : ''), keywords:r.prompt}))}
                 placeholder={t('history')} searchPlaceholder={t('searchTopic')} emptyText={t('noMatch')}
                 className="h-11 w-56 text-xs max-sm:min-w-0 max-sm:flex-1" />}
             <Button size="sm" variant="ghost" onClick={read} className="min-h-11">{t('refresh')}</Button>
-            <Button size="sm" variant="ghost" disabled={!enabled || busy || !rounds.length}
-                className="min-h-11 text-muted-foreground hover:text-destructive" onClick={clear}>{t('clear')}</Button>
+            {rounds.length > 0 && <Button size="sm" variant="ghost" disabled={!enabled || busy}
+                className="min-h-11 text-muted-foreground hover:text-destructive" onClick={clear}>{t('clear')}</Button>}
         </div>
         {round?.prompt && <details className="min-w-0 text-xs text-muted-foreground">
             <summary className="flex min-h-11 cursor-pointer items-center"><span className="truncate">{t('topic')}: {round.prompt}</span></summary>

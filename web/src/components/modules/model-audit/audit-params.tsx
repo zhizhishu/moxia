@@ -265,8 +265,8 @@ export function renderAuditParams(state: AuditPageContext) {
             </section>
             <section className="border-t border-border pt-4">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <label className="flex min-h-11 min-w-0 items-center gap-2 md:min-h-0" title="检测本来就在服务器上排队跑，关掉页面也不会停。不勾的话，提交后直接跳到「任务」看着它跑。">
-                        <input type="checkbox" checked={background} onChange={(event) => setBackground(event.target.checked)} />
+                    <label className="flex min-h-11 min-w-0 text-[13px] items-center gap-2 md:min-h-0" title="检测本来就在服务器上排队跑，关掉页面也不会停。不勾的话，提交后直接跳到「任务」看着它跑。">
+                        <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={background} onChange={(event) => setBackground(event.target.checked)} />
                         <span className="min-w-0">放到后台跑，关掉页面也继续</span>
                     </label>
                     <button type="button" className="inline-flex min-h-11 shrink-0 items-center text-xs text-muted-foreground hover:text-foreground md:min-h-6" onClick={() => setTab('tasks')}>

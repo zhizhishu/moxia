@@ -54,15 +54,31 @@ func RunAgent(ctx context.Context, channelID int, modelName, system string, turn
 	return runAgent(ctx, channelID, modelName, system, turns, tools, call, relayAssistantRequest)
 }
 
+// RunAgentStream uses the same budget, target, tool validation and usage
+// accumulator as RunAgent. Only a settled, complete turn can reach call.
+func RunAgentStream(ctx context.Context, channelID int, modelName, system string, turns []Turn, tools []AgentTool, call func(context.Context, string, json.RawMessage) (string, bool, error), delta func(string) error) (Completion, error) {
+	return runAgentMode(ctx, channelID, modelName, system, turns, tools, call, streamAssistantSender(true, delta), true)
+}
+
 func runAgent(ctx context.Context, channelID int, modelName, system string, turns []Turn, tools []AgentTool, call agentCallback, send agentSender) (Completion, error) {
+	return runAgentMode(ctx, channelID, modelName, system, turns, tools, call, send, false)
+}
+
+func runAgentMode(ctx context.Context, channelID int, modelName, system string, turns []Turn, tools []AgentTool, call agentCallback, send agentSender, stream bool) (Completion, error) {
 	return withAssistantTarget(ctx, channelID, modelName, system, turns, func(ctx context.Context, channel dbmodel.Channel, modelName, system string, turns []Turn) (Completion, error) {
 		if send == nil || call == nil || len(tools) == 0 || len(tools) > maxAgentTools {
 			return Completion{}, errToolCallRejected
+		}
+		if stream {
+			if err := prepareAssistantStream(&channel); err != nil {
+				return Completion{}, err
+			}
 		}
 		if strings.TrimSpace(system) != "" {
 			system += "\n\n"
 		}
 		request := newAssistantChatRequest(modelName, system+agentToolInstruction, turns)
+		request.Stream = stream
 		request.ParallelToolCalls = new(bool)
 		allowed := make(map[string]bool, len(tools))
 		for _, tool := range tools {

@@ -44,6 +44,10 @@ type StatsChannel struct {
 type StatsAPIKey struct {
 	APIKeyID int `json:"api_key_id" gorm:"primaryKey"`
 	StatsMetrics
+	// Only the batch receipt transaction may write these columns. In particular,
+	// saving an older relay metrics snapshot must not restore a released hold.
+	BatchReserved float64 `json:"-" gorm:"->;type:double precision;not null;default:0"`
+	BatchCost     float64 `json:"-" gorm:"->;type:double precision;not null;default:0"`
 }
 
 type StatsAPIKeyUsageMetrics struct {
@@ -68,7 +72,7 @@ func NewStatsAPIKeyUsage(stats StatsAPIKey) StatsAPIKeyUsage {
 			InputToken:     stats.InputToken,
 			OutputToken:    stats.OutputToken,
 			InputCost:      stats.InputCost,
-			OutputCost:     stats.OutputCost,
+			OutputCost:     stats.OutputCost + stats.BatchCost,
 			WaitTime:       stats.WaitTime,
 			RequestSuccess: stats.RequestSuccess,
 			RequestFailed:  stats.RequestFailed,

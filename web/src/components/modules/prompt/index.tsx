@@ -200,7 +200,6 @@ function AdminPromptWorkspace() {
                     selectedKey={selectedKey}
                     setSelectedKey={setSelectedKey}
                     onPreview={() => switchTab('preview')}
-                    onRedteam={() => switchTab('redteam')}
                 />
             </div>
             <div className={cn('min-h-0 flex-1 space-y-4 overflow-hidden overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)} hidden={tab !== 'preview'}>
@@ -222,7 +221,6 @@ function AdminRulesView({
     selectedKey,
     setSelectedKey,
     onPreview,
-    onRedteam,
 }: {
     rules: PromptRule[];
     rulesLoading: boolean;
@@ -232,7 +230,6 @@ function AdminRulesView({
     selectedKey: string | null;
     setSelectedKey: Dispatch<SetStateAction<string | null>>;
     onPreview: () => void;
-    onRedteam: () => void;
 }) {
     const { data: plans = [] } = useAccessPlanList();
     const { data: channelItems = [] } = useChannelList();
@@ -435,8 +432,6 @@ function AdminRulesView({
                     onToggle={toggleRule}
                     onMove={moveRule}
                     reorderPending={reorder.isPending}
-                    onPreview={onPreview}
-                    onRedteam={onRedteam}
                     planNames={planNames}
                     channelNames={channelNames}
                 />

@@ -144,7 +144,10 @@ test('pelican: cards render in a sandboxed frame, failures show why, and deletes
     assert.deepEqual(statusLines.map(n => squash(n)), ['超时（600 秒没出完）']);
     assert.doesNotMatch(body, /未报告实际请求总数/);
     assert.doesNotMatch(body, /。\s*·/u);
-    assert.match(body, /收藏的保留 · 每张卡预留.*补试增加 · 今日剩余/u);
+    assert.match(body, /出图模型今日剩余 200 \/ 200 次/u);
+    assert.match(body, /每张卡预留 1 份共享额度.*补试增加/u);
+    assert.match(body, /保留 7 天.*收藏的保留/u);
+    assert.doesNotMatch(body, /一起出图 · 0 张卡/u);
     assert.match(body, /18 秒 · 1,920 token/);
 
     findElement(tree, (n) => n.type === 'button' && squash(n).endsWith('收藏')).props.onClick();

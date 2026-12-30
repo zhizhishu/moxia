@@ -20,14 +20,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// 图片批处理的 HTTP 层。
-//
-// 【这一层只做三件事】解析入参、调 batchimage.Service、把结果写成 HTTP。
-// 所有判断（谁能看、能不能提交、钱怎么算）都在下面那一层，这里不重复。
-//
-// 【为什么错误映射单独一个函数】10 条路由的错误语义必须一致：同一个 ErrNotFound
-// 在 10 个地方各写一次 if，迟早有一条写成 403，而 403 会告诉探测者"这个批号是
-// 真的，只是不是你的"。
+// 图片批处理 HTTP 层只做入参解析、调用服务和响应映射。所有路由统一将
+// ErrNotFound 映射为 404，避免泄露其他用户的批号。
 
 // BatchImageService 是 handler 依赖的编排层能力（抽成接口便于测试替换）。
 //
@@ -149,7 +143,13 @@ func writeBatchImageError(c *gin.Context, err error) {
 	}
 	// 归属缺失这类"查不到"必须是 404 而不是 403：403 等于确认这个批号存在。
 	switch {
-	case errors.Is(err, op.ErrUserQuotaExceeded):
+	case errors.Is(err, op.ErrBatchKeyUnavailable):
+		resp.OpenAIError(c, http.StatusUnauthorized, "authentication_error", "invalid_api_key", "API key unavailable")
+		return
+	case errors.Is(err, op.ErrAPIKeyMaxCost):
+		resp.OpenAIError(c, http.StatusPaymentRequired, "insufficient_quota", "api_key_max_cost", op.ErrAPIKeyMaxCost.Error())
+		return
+	case errors.Is(err, op.ErrUserQuotaExceeded), errors.Is(err, op.ErrBatchImageInsufficientFunds):
 		resp.OpenAIError(c, http.StatusPaymentRequired, "insufficient_quota", "user_quota", err.Error())
 		return
 	case errors.Is(err, op.ErrUserQuotaModel):

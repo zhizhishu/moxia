@@ -231,7 +231,7 @@ async function request<T>(
     body?: BodyInit,
     params?: Record<string, string | number | boolean>,
     // 可选：调用方传入 AbortSignal 以取消这单次请求（不传时行为完全不变）。
-    options?: { signal?: AbortSignal; logoutOn401?: boolean }
+    options?: { signal?: AbortSignal; logoutOn401?: boolean; readSuccess?: (response: Response) => Promise<T> }
 ): Promise<T> {
     if (pendingLogout && method === 'POST' && (path === '/api/v1/user/login' || path === '/api/v1/user/register')) {
         await pendingLogout;
@@ -260,6 +260,7 @@ async function request<T>(
         signal: options?.signal,
     });
 
+    if (response.ok && options?.readSuccess) return options.readSuccess(response);
     return handleResponse<T>(response, identity, options?.logoutOn401);
 }
 
@@ -282,7 +283,7 @@ export const apiClient = {
     /**
      * POST 请求
      */
-    post: <T>(path: string, data?: unknown, params?: Record<string, string | number | boolean>, options?: { signal?: AbortSignal }): Promise<T> =>
+    post: <T>(path: string, data?: unknown, params?: Record<string, string | number | boolean>, options?: { signal?: AbortSignal; readSuccess?: (response: Response) => Promise<T> }): Promise<T> =>
         request<T>('POST', path, data ? JSON.stringify(data) : undefined, params, options),
 
     /**

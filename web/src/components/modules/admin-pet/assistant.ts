@@ -1,4 +1,5 @@
 import { apiClient } from '@/api/client';
+import { consumeChat, type OnProgress } from './chat-stream';
 
 export type PetTarget = { channel_id: number; channel_name: string; model: string; protocol: string };
 export type PetEvidence = { title: string; lines: string[]; sample?: string };
@@ -110,12 +111,15 @@ export const petAPI = {
     },
     forgetMemory: (id: number) => apiClient.delete<{ deleted: true }>(PET_BASE + '/memories/' + id),
     chat: (target: PetTarget, scope: PetContext, messages: PetTurn[], signal: AbortSignal, memoryIDs: readonly number[] = [],
-        extra?: { earlier?: string[]; on_demand?: boolean; memory_versions?: Record<string, string> }) => {
+        extra?: { earlier?: string[]; on_demand?: boolean; memory_versions?: Record<string, string> }, progress?: OnProgress) => {
+        // Choose the wire protocol before dispatch. A stream error must never trigger a second paid request.
+        const live = target.protocol === 'anthropic-messages' ? undefined : progress;
         const ids = [...new Set(memoryIDs)].filter(id => Number.isSafeInteger(id) && id > 0).slice(0, 3);
         return apiClient.post<PetReply>(PET_BASE + '/chat', {
             ...scope, channel_id: target.channel_id, model: target.model, messages,
+            ...(live ? { stream: true } : {}),
             ...extra,
             ...((memoryScope(scope.scope) || extra?.memory_versions) && ids.length ? { memory_ids: ids } : {}),
-        }, undefined, { signal });
+        }, undefined, live ? { signal, readSuccess: response => consumeChat(response, signal, live) } : { signal });
     },
 };

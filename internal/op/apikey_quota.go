@@ -13,9 +13,8 @@ import (
 // 在任何一笔落账之前全都能过闸，最后花的钱可以远超上限。访客 Key 归属管理员、不扣余额，
 // 上限是它唯一的闸，所以这个漏洞对它影响最大；普通 Key 设了上限也是同一个口径。
 //
-// 做法：每把 Key 一个内存态在途额度。准入时在锁内一次完成
-// 「已花 + 在途 >= 上限 → 拒绝；否则占一笔」，请求结束（或异步任务终态）时归还。
-// 进程重启后没有在途请求，清零即正确（与 userQuotaInflight 同一语义）。
+// 短请求的在途额度只存在内存里。批图跨进程存活，随钱包收据事务写入 StatsAPIKey，
+// 重启由原有统计缓存加载。两者共用上限；释放短请求绝不能动到批图的冻结额。
 // 没设上限（MaxCost <= 0）的 Key 不占、不拦。
 
 // ErrAPIKeyMaxCost：Key 的花费上限用完了（含在途）。
@@ -29,7 +28,14 @@ var (
 // APIKeySpent 是这把 Key 已经落账的累计花费（与中间件、实时语音同一个判据）。
 func APIKeySpent(apiKeyID int) float64 {
 	s := StatsAPIKeyGet(apiKeyID)
-	return s.StatsMetrics.InputCost + s.StatsMetrics.OutputCost
+	return s.InputCost + s.OutputCost + s.BatchCost
+}
+
+// The caller holds apiKeyQuotaMu. Batch admission supplies the locked DB
+// counters, not a possibly stale copy of the batch projection.
+func apiKeyAvailable(key model.APIKey, stats model.StatsAPIKey) float64 {
+	spent := stats.InputCost + stats.OutputCost + stats.BatchCost
+	return key.MaxCost - spent - stats.BatchReserved - apiKeyQuotaInflight[key.ID]
 }
 
 // APIKeyReserve 为一次请求（或一条异步任务）在 Key 的上限里占一笔。
@@ -41,10 +47,14 @@ func APIKeyReserve(key model.APIKey, amount float64) (float64, error) {
 	if key.ID <= 0 || key.MaxCost <= 0 {
 		return 0, nil
 	}
+	// Same lock order as funded admission. No global Key lock during DB I/O.
+	mu := lockUser(key.UserID)
+	mu.Lock()
+	defer mu.Unlock()
 	apiKeyQuotaMu.Lock()
 	defer apiKeyQuotaMu.Unlock()
 	inflight := apiKeyQuotaInflight[key.ID]
-	available := key.MaxCost - APIKeySpent(key.ID) - inflight
+	available := apiKeyAvailable(key, StatsAPIKeyGet(key.ID))
 	if available <= userQuotaInflightEpsilon {
 		return 0, ErrAPIKeyMaxCost
 	}
@@ -77,5 +87,5 @@ func APIKeyReleaseReserve(apiKeyID int, reservation float64) {
 func APIKeyInflight(apiKeyID int) float64 {
 	apiKeyQuotaMu.Lock()
 	defer apiKeyQuotaMu.Unlock()
-	return apiKeyQuotaInflight[apiKeyID]
+	return apiKeyQuotaInflight[apiKeyID] + StatsAPIKeyGet(apiKeyID).BatchReserved
 }

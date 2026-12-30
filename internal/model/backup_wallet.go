@@ -50,6 +50,7 @@ type BackupBatchImageJob struct {
 	RefundOwedAmount  float64           `json:"refund_owed_amount"`
 	ChargeReceipt     *string           `json:"charge_receipt"`
 	SettlementReceipt *string           `json:"settlement_receipt"`
+	KeyReserved       *float64          `json:"key_reserved,omitempty"`
 	UnitPriceSnapshot float64           `json:"unit_price_snapshot"`
 	ChargedAmount     float64           `json:"charged_amount"`
 	OutputExpiresAt   int64             `json:"output_expires_at"`
@@ -147,11 +148,19 @@ type BackupUserQuotaReceipt struct {
 	SettledAt      int64   `json:"settled_at"`
 }
 
+// These are part of wallet recovery even when optional analytics are omitted.
+type BackupBatchKey struct {
+	APIKeyID int     `json:"api_key_id"`
+	Reserved float64 `json:"reserved"`
+	Cost     float64 `json:"cost"`
+}
+
 type WalletBackup struct {
-	Jobs     []BackupBatchImageJob    `json:"jobs"`
-	Items    []BackupBatchImageItem   `json:"items"`
-	Ledger   []BackupUserBalanceLog   `json:"ledger"`
-	Policies []BackupUserQuotaPolicy  `json:"policies"`
-	Windows  []BackupUserQuotaWindow  `json:"windows"`
-	Receipts []BackupUserQuotaReceipt `json:"receipts"`
+	BatchKeys []BackupBatchKey         `json:"batch_keys,omitempty"`
+	Jobs      []BackupBatchImageJob    `json:"jobs"`
+	Items     []BackupBatchImageItem   `json:"items"`
+	Ledger    []BackupUserBalanceLog   `json:"ledger"`
+	Policies  []BackupUserQuotaPolicy  `json:"policies"`
+	Windows   []BackupUserQuotaWindow  `json:"windows"`
+	Receipts  []BackupUserQuotaReceipt `json:"receipts"`
 }

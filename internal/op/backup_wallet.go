@@ -80,6 +80,9 @@ func exportWalletTables(tx *gorm.DB, dump *model.DBDump) error {
 	}); err != nil {
 		return err
 	}
+	if err := exportBatchKeyBalances(tx, dump, w); err != nil {
+		return err
+	}
 	dump.Wallet = w
 	return nil
 }
@@ -161,6 +164,9 @@ func importWalletTables(tx *gorm.DB, dump *model.DBDump, res *model.DBImportResu
 	if err := restoreWalletRows(tx, res, "user_quota_receipts", w.Receipts,
 		func(v model.BackupUserQuotaReceipt) model.UserQuotaReceipt { return model.UserQuotaReceipt(v) },
 		func(v model.UserQuotaReceipt) map[string]any { return map[string]any{"source_key": v.SourceKey} }); err != nil {
+		return err
+	}
+	if err := restoreBatchKeyBalances(tx, dump); err != nil {
 		return err
 	}
 	return syncWalletBackupSequences(tx, res)

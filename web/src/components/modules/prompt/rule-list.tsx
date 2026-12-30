@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronRight, Eye, Loader2, Plus, Search, Siren, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronRight, Loader2, Plus, Search, X } from 'lucide-react';
 import type { PromptRule } from '@/api/endpoints/prompt-rule';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -285,8 +285,6 @@ export function RuleList({
     onToggle,
     onMove,
     reorderPending,
-    onPreview,
-    onRedteam,
     planNames,
     channelNames,
 }: {
@@ -301,9 +299,6 @@ export function RuleList({
     onToggle: (rule: PromptRule, enabled: boolean) => void;
     onMove: (rule: PromptRule, direction: 'up' | 'down') => void;
     reorderPending: boolean;
-    /** 顶行的两个 outline 小按钮：切到合并预览 / 破甲实验（两个面板常驻挂载，切走不丢状态）。 */
-    onPreview: () => void;
-    onRedteam: () => void;
     planNames: Map<number, string>;
     channelNames: Map<number, string>;
 }) {
@@ -327,17 +322,16 @@ export function RuleList({
 
     return (
         <section aria-label="规则列表" className="min-w-0 max-w-full overflow-hidden rounded-3xl border border-border bg-card">
-            <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-4 sm:px-5">
-                <SegTabs value={status} onChange={setStatus} counts={counts} />
-                <div className="min-w-0 flex-1" />
-                <label className="relative min-w-0 max-sm:w-full sm:w-56">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 pt-4 pb-2 sm:px-5 sm:pb-4">
+                <div className="min-w-0 max-sm:w-full"><SegTabs value={status} onChange={setStatus} counts={counts} /></div>
+                <label className="relative min-w-0 flex-1 sm:ml-auto sm:max-w-72">
                     <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                     <input
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
                         placeholder="搜名字或内容"
                         aria-label="搜索规则"
-                        className="h-9 w-full rounded-xl border border-input bg-background pl-9 pr-9 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-11"
+                        className="h-9 w-full rounded-xl border border-input bg-background pl-9 pr-9 text-base sm:text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-11"
                     />
                     {query ? (
                         <button
@@ -351,14 +345,6 @@ export function RuleList({
                         </button>
                     ) : null}
                 </label>
-                <Button type="button" size="sm" variant="outline" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onPreview}>
-                    <Eye className="size-4" />
-                    合并预览
-                </Button>
-                <Button type="button" size="sm" variant="outline" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onRedteam}>
-                    <Siren className="size-4" />
-                    安全测试
-                </Button>
                 <Button type="button" size="sm" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onNew}>
                     <Plus className="size-4" />
                     新建规则
@@ -373,17 +359,7 @@ export function RuleList({
                     </div>
                 ) : visible.length === 0 ? (
                     <div className="px-4 py-12 text-center text-sm text-muted-foreground">
-                        {rules.length === 0 ? (
-                            <span className="inline-flex flex-col items-center gap-3">
-                                <span>暂无规则</span>
-                                <Button type="button" size="sm" className="rounded-xl" onClick={onNew}>
-                                    <Plus className="size-4" />
-                                    新建规则
-                                </Button>
-                            </span>
-                        ) : (
-                            '没有符合条件的规则'
-                        )}
+                        {rules.length === 0 ? '暂无规则，点上方「新建规则」开始。' : '没有符合条件的规则'}
                     </div>
                 ) : (
                     <ul aria-label="规则卡片列表" data-slot="reveal-rows" className="min-w-0 space-y-2 p-4">
@@ -432,17 +408,7 @@ export function RuleList({
                         ) : visible.length === 0 ? (
                             <tr>
                                 <td colSpan={6} className="px-4 py-12 text-center text-sm text-muted-foreground sm:px-5">
-                                    {rules.length === 0 ? (
-                                        <span className="inline-flex flex-col items-center gap-3">
-                                            <span>暂无规则</span>
-                                            <Button type="button" size="sm" className="rounded-xl" onClick={onNew}>
-                                                <Plus className="size-4" />
-                                                新建规则
-                                            </Button>
-                                        </span>
-                                    ) : (
-                                        '没有符合条件的规则'
-                                    )}
+                                {rules.length === 0 ? '暂无规则，点上方「新建规则」开始。' : '没有符合条件的规则'}
                                 </td>
                             </tr>
                         ) : (

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ChatProgress } from './chat-stream';
 import { defaultScope, memoryScope, petAPI, petPreference, targetKey,
     type PetContext, type PetDraft, type PetEvidence, type PetMemory, type PetTarget, type Pin } from './assistant';
 import { addPair, attached, detachMemory, forModel, freshThread, loadPins, mentioned, ordinaryOnly, pageObject, pinKey, savePins } from './session';
@@ -21,6 +22,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     const [thread, setThread] = useState(freshThread);
     const [input, setInput] = useState('');
     const [pending, setPending] = useState('');
+    const [progress, setProgress] = useState<ChatProgress>();
     const [failure, setFailure] = useState('');
     const [sourceError, setSourceError] = useState(false);
     const [targetError, setTargetError] = useState(false);
@@ -34,6 +36,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     const stop = useCallback(() => {
         sending.current?.abort();
         sending.current = null;
+        setProgress(undefined);
         setPending('');
     }, []);
     const discard = useCallback(() => {
@@ -72,8 +75,10 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     }, [changeMemory, selection, userID]);
     const pickContext = useCallback((next: PetContext) => {
         selected.current = next;
+        // Switching the page or selected object revokes its references, not the
+        // administrator's unsent text. Don't carry a sent request to a new target.
+        if (sending.current) setInput('');
         discard();
-        setInput('');
         setMemories(previous => previous.filter(m => m.scope === 'personal'));
         setThread(previous => ordinaryOnly(previous, true));
         setContext(next);
@@ -81,7 +86,9 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     const pickModel = (key: string) => {
         if (selection === key) return;
         const keep = context.record_id && !selection;
+        const unsent = !selection && !sending.current ? input : '';
         clear();
+        if (unsent) setInput(unsent);
         selected.current = undefined;
         if (keep) setContext({ ...context, include_sample: false });
         setSelection(key);
@@ -184,6 +191,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
             setEvidence(undefined);
             setContext({ ...effective, include_sample: false });
         }
+        setProgress(undefined);
         setPending(text);
         setFailure('');
         setReceipt('');
@@ -207,6 +215,8 @@ export function usePetChat(userID: number, route: string, open: boolean) {
                 ...(!temporary && site ? { on_demand: true } : {}),
                 ...(used.length && Object.keys(versions).length === used.length ? { memory_versions: versions } : {}),
                 ...(earlier.length ? { earlier } : {}),
+            }, next => {
+                if (!request.signal.aborted && sending.current === request) setProgress(next);
             });
             if (request.signal.aborted) return;
             if (!result.reply?.trim()) throw new Error('empty');
@@ -234,7 +244,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
                     : '没有收到完整回复。可在小墨设置里关闭站内工具后再试。');
             }
         } finally {
-            if (sending.current === request) { sending.current = null; setPending(''); }
+            if (sending.current === request) { sending.current = null; setPending(''); setProgress(undefined); }
         }
     };
     function applied(message: string, reverse?: PetDraft) {
@@ -245,7 +255,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     }
     return { input, setInput, targets, selection, target, pickModel, context, pickContext, recordID: context.record_id,
         messages: thread.visible, thread, clear, dismiss, newChat, temporary, site, toggleSite, pins, pin, draft, setDraft,
-        receipt, undo, restore, applied, memories, pickMemories, evidence, sourceError, targetError, failure, pending, stop, send,
+        receipt, undo, restore, applied, memories, pickMemories, evidence, sourceError, targetError, failure, pending, progress, stop, send,
         refresh: () => setRevision(n => n + 1) };
 }
 

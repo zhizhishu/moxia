@@ -43,7 +43,7 @@ export function ModelAudit() {
             <RecentAudits onOpenAll={() => setTab('tasks')} onOpenJob={openRecentReport} />
             <PassiveProbeCard onOpenFindings={openFindings} />
         <section className="rounded-3xl border border-border bg-card p-4 sm:p-5">
-                <h3 className="text-sm font-semibold">定时体检</h3>
+                <h3 className="mb-1 text-sm font-semibold">定时体检</h3>
                 <BackgroundAuditPanel />
             </section>
         </>
@@ -60,12 +60,12 @@ export function ModelAudit() {
             aria-pressed={tab === id}
             className={cn(
                 'relative flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-xl px-2 py-1 text-sm transition-colors md:min-h-9 md:px-3',
-                tab === id ? 'text-primary-foreground md:bg-primary' : 'text-muted-foreground hover:text-foreground',
+                tab === id ? 'font-semibold text-foreground md:bg-card md:shadow-xs' : 'text-muted-foreground hover:text-foreground',
             )}
         >
             <span className="shrink-0 whitespace-nowrap">{label}</span>
-            {badge && (
-                <span className={cn('min-w-0 truncate rounded-full px-1.5 py-px text-[10px] font-medium', tab === id ? 'bg-white/20' : 'bg-primary/15 text-primary')}>
+            {badge && badge !== '0' && (
+                <span className={cn('min-w-0 truncate rounded-full px-1.5 py-px text-[10px] font-medium', tab === id ? 'bg-primary/15 text-primary' : 'bg-foreground/5 text-muted-foreground')}>
                     {badge}
                 </span>
             )}
@@ -74,7 +74,7 @@ export function ModelAudit() {
 
     return (
         <PageWrapper className="h-full min-h-0 min-w-0 max-w-full space-y-3 overflow-x-clip overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(var(--mobile-nav-height)+1rem)] md:space-y-4 md:pb-4">
-            <div className="flex min-w-0 flex-col gap-2 px-1 md:flex-row md:items-center md:justify-end">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1">
                 {/* 手机：等宽三格 + 单一 pill 滑到当前页签；桌面收成紧凑横排，pill 隐藏、选中格自己铺色。 */}
                 <div
                     role="group"
@@ -88,18 +88,20 @@ export function ModelAudit() {
                             aria-hidden="true"
                             data-seg-pill=""
                             className="md:hidden"
-                            style={{ width: 'calc((100% - 16px) / 3)', transform: `translateX(calc(${tabIndex} * (100% + 4px)))`, background: 'var(--primary)' }}
+                            style={{ width: 'calc((100% - 16px) / 3)', transform: `translateX(calc(${tabIndex} * (100% + 4px)))`, background: 'var(--card)' }}
                         />
                     ) : null}
                     {tabButton('test', '检测')}
                     {tabButton('tasks', '任务', String(taskCounts?.total ?? '…'))}
                     {tabButton('pelican', '鹈鹕测试', String(roundCount ?? '…'))}
                 </div>
+                {(!taskCounts || taskCounts.total > 0 || roundCount === null || roundCount > 0) && (
+                    <p className="flex min-w-0 flex-col gap-1 px-1 text-xs leading-5 tabular-nums text-muted-foreground lg:text-right" role="status">
+                        {(!taskCounts || taskCounts.total > 0) && <span>{taskCounts ? t('wave1.taskScope', taskCounts) : t('wave1.taskUnknown')}</span>}
+                        {(roundCount === null || roundCount > 0) && <span>{roundCount === null ? t('wave1.roundUnknown') : t('wave1.roundScope', { count: roundCount })}</span>}
+                    </p>
+                )}
             </div>
-            <p className="flex flex-wrap justify-end gap-x-2 px-1 text-xs tabular-nums text-muted-foreground">
-                <span>{taskCounts ? t('wave1.taskScope', taskCounts) : t('wave1.taskUnknown')}</span>
-                <span>{roundCount === null ? t('wave1.roundUnknown') : t('wave1.roundScope', { count: roundCount })}</span>
-            </p>
             {tab === 'tasks' && <TasksView onOpenReport={openStoredReport} focusJobId={focusJobId} />}
             {tab === 'pelican' && <PelicanTest channels={channels} />}
 

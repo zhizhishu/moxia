@@ -63,7 +63,7 @@ export function CreativeRoundComposer({ channels, hasHistory, budget, capable, o
     const preset = PRESETS.find((item) => item.kind === kind) ?? PRESETS[0];
     const prompt = kind === 'custom' ? customPrompt : preset.prompt;
     const count = validTargets.length;
-    const createLabel = t('createCards', { count });
+    const createLabel = count ? t('createCards', { count }) : t('startRound');
     const remaining = budget ? budget.remaining : null;
     const overBudget = remaining !== null && count > remaining;
     const disabledReason =
@@ -112,9 +112,10 @@ export function CreativeRoundComposer({ channels, hasHistory, budget, capable, o
                     <ChevronDown className={cn('size-4 shrink-0 transition-transform motion-reduce:transition-none', expanded && 'rotate-180')} />
                 </button>
             )}
-            <section className={cn('min-w-0 rounded-3xl bg-card p-4 md:p-6', hasHistory && !expanded && 'max-md:hidden')}>
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-                    <div className="min-w-0 flex-1 space-y-2">
+            <section className={cn('min-w-0 rounded-3xl border border-border bg-card p-4 md:p-5', hasHistory && !expanded && 'max-md:hidden')}>
+                <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,36%)] lg:gap-7">
+                    <div className="min-w-0 space-y-3">
+                        <h3 className="text-sm font-semibold">{t('taskPrompt')}</h3>
                         <div
                             role="group"
                             aria-label={t('topic')}
@@ -138,16 +139,6 @@ export function CreativeRoundComposer({ channels, hasHistory, budget, capable, o
                                 </button>
                             ))}
                         </div>
-                        <fieldset className="flex flex-wrap gap-2">
-                            <legend className="mb-1 text-xs text-muted-foreground">{t('effort')}</legend>
-                            {CREATIVE_EFFORT_OPTIONS.map(({ value }) => (
-                                <button key={value} type="button" aria-pressed={reasoningEffort === value}
-                                    onClick={() => setReasoningEffort(value)}
-                                    className={cn('rounded-full border px-3 py-1 text-xs', reasoningEffort === value ? 'border-primary bg-primary/10 font-semibold text-primary' : 'border-border text-muted-foreground hover:bg-muted')}>
-                                    {t(value)}
-                                </button>
-                            ))}
-                        </fieldset>
                         {kind === 'custom' ? (
                             <div>
                                 <textarea
@@ -161,10 +152,25 @@ export function CreativeRoundComposer({ channels, hasHistory, budget, capable, o
                                 <p className="text-right text-[11px] text-muted-foreground">{customPrompt.length} / {PROMPT_LIMIT}</p>
                             </div>
                         ) : (
-                            <p data-slot="code-region" className="py-2 font-mono text-sm leading-5 [overflow-wrap:anywhere]">{prompt}</p>
+                            <p className="min-w-0 select-text text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]" dir="auto">{prompt}</p>
                         )}
+                        <fieldset className="grid min-w-0 grid-cols-3 gap-1.5 sm:grid-cols-6">
+                            <legend className="mb-1.5 text-xs font-medium text-muted-foreground">{t('effort')}</legend>
+                            {CREATIVE_EFFORT_OPTIONS.map(({ value }) => (
+                                <button key={value} type="button" aria-pressed={reasoningEffort === value}
+                                    onClick={() => setReasoningEffort(value)}
+                                    className={cn('min-h-11 min-w-0 rounded-xl border px-1 py-1 text-xs leading-4 transition-colors md:min-h-9',
+                                        reasoningEffort === value ? 'border-primary/50 bg-primary/10 font-semibold text-foreground' : 'border-border text-muted-foreground hover:bg-muted')}>
+                                    {t(value)}
+                                </button>
+                            ))}
+                        </fieldset>
                     </div>
-                    <div className="flex w-full flex-col gap-2 lg:w-72 lg:shrink-0">
+                    <div className="min-w-0 space-y-3">
+                        <div className="flex flex-wrap items-baseline justify-between gap-1">
+                            <h3 className="text-sm font-semibold">{t('outputModels')}</h3>
+                            {budget && <span className="text-xs tabular-nums text-muted-foreground">{t('budget', { remaining: budget.remaining, limit: budget.limit })}</span>}
+                        </div>
                         <MultiPicker
                             value={validTargets}
                             onChange={setTargets}
@@ -179,7 +185,7 @@ export function CreativeRoundComposer({ channels, hasHistory, budget, capable, o
                         />
                         <Button
                             type="button"
-                            className="h-11 w-full rounded-xl text-base font-semibold"
+                            className="h-12 w-full rounded-xl text-base font-semibold disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                             disabled={!!disabledReason || createRound.isPending}
                             onClick={start}
                             title={disabledReason || undefined}
@@ -193,12 +199,12 @@ export function CreativeRoundComposer({ channels, hasHistory, budget, capable, o
                         {disabledReason && count > 0 && <p className="text-xs text-amber-700 dark:text-amber-400">{disabledReason}</p>}
                     </div>
                 </div>
-                <p className="mt-3 text-xs text-muted-foreground">
-                    {[t('retention'), t('reserveNote'), budget ? t('budget', { remaining: budget.remaining, limit: budget.limit }) : '']
-                        .map(part => part.replace(/[。.]+$/u, '').trim()).filter(Boolean).join(' · ')}
-                </p>
-                {capable && <details className="mt-2 text-sm">
-                    <summary className="min-h-11 cursor-pointer">{t('advanced')}</summary>
+                <div className="mt-4 flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-border pt-3 text-xs leading-5 text-muted-foreground">
+                    <span>{t('reserveNote')}</span>
+                    <span>{t('retention')}</span>
+                </div>
+                {capable && <details className="mt-1 text-sm">
+                    <summary className="cursor-pointer py-2 text-muted-foreground max-md:min-h-11">{t('advanced')}</summary>
                     <label className="flex min-h-11 items-center gap-2">
                         <Switch checked={autoRetryInvalid} onCheckedChange={setAutoRetryInvalid} aria-label={t('invalidOnce')} />
                         {t('invalidOnce')}

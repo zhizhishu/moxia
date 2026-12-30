@@ -132,7 +132,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
             enabled={enabled} remaining={remaining} issue={issue} read={read} clear={clearPrompt} busy={busy}
             sync={progress.dataUpdatedAt} failure={failed} />
         {receipt?.round === selected && <p role="status">{receipt.message}</p>}
-        {!selected && !failed && <p>{t('noArt')}</p>}
+        {!selected && !failed && <p className="px-1 text-sm leading-6 text-muted-foreground">{t('noArt')} · {t('firstRound')}</p>}
         {selected && !view && !failed && <p>{t('loading')}</p>}
         {view && !items.length && !failed && <p>{t('emptyRound')}</p>}
         <div className="grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:lg:col-span-4">

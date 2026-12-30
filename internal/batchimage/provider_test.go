@@ -1160,7 +1160,7 @@ func TestLoadItemsRebuildsSubmittableJSONL(t *testing.T) {
 	}
 	job, err := service.Submit(ctx, SubmitInput{
 		OwnerUserID:  ownerID,
-		OwnerTokenID: 1,
+		OwnerTokenID: seedBatchBillingKey(t, ownerID, 0),
 		Model:        "batch-image-test-model",
 		Items: []SubmitItem{{
 			CustomID:    "first",
