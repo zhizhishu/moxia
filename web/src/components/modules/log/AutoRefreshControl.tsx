@@ -23,56 +23,49 @@ export function AutoRefreshControl({
     connected,
     errored,
     paused,
-    pauseReason = null,
-    onFirstPage = true,
 }: {
     mode: LogAutoRefresh;
     onChange: (mode: LogAutoRefresh) => void;
     connected: boolean;
     errored: boolean;
     paused: boolean;
-    pauseReason?: LogAutoRefreshPauseReason | null;
-    onFirstPage?: boolean;
 }) {
     const t = useTranslations('log.autoRefresh');
     const on = mode === 'live';
-    const interrupted = on && (!onFirstPage || paused || !connected);
-    const failed = onFirstPage && !paused && !connected && errored;
-    const reason = !onFirstPage ? t('onlyFirstPage') : paused
-        ? [t('paused'), pauseReason && t(PAUSE_LABEL_KEY[pauseReason])].filter(Boolean).join(' · ')
-        : t('reconnecting');
     return (
         <button
             type="button"
             aria-pressed={on}
-            aria-label={interrupted ? `${t('live')} · ${reason}` : t('live')}
             title={t('hint')}
             onClick={() => onChange(on ? 'off' : 'live')}
             className={cn(
-                'inline-flex h-8 w-20 shrink-0 items-center justify-center gap-2 rounded-lg border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-12 @min-[66rem]/logbar:w-28',
-                !on ? 'border-border bg-background text-muted-foreground hover:text-foreground dark:bg-card'
-                    : failed ? 'border-destructive/40 bg-destructive/5 text-destructive'
-                    : interrupted ? 'border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-300'
-                    : 'border-emerald-500/40 bg-emerald-500/[0.08] text-emerald-700 hover:bg-emerald-500/[0.14] dark:text-emerald-300'
+                'inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-12 max-md:px-3',
+                on
+                    ? 'border-emerald-500/40 bg-emerald-500/[0.08] text-emerald-700 hover:bg-emerald-500/[0.14] dark:text-emerald-300'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground dark:bg-card'
             )}
         >
-            {interrupted ? (
-                <span className="flex min-w-0 items-center text-left [&>span]:max-w-full [&>span]:shrink [&>span]:truncate">
-                    <AutoRefreshStatus mode={mode} onFirstPage={onFirstPage} connected={connected} pauseReason={pauseReason} frozen={paused} />
-                </span>
-            ) : on ? (
+            {on ? (
                 <span className="relative flex size-2 shrink-0" aria-hidden>
-                    <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+                    {connected && !paused && (
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    )}
+                    <span
+                        className={cn(
+                            'relative inline-flex size-2 rounded-full',
+                            paused ? 'bg-amber-500' : connected ? 'bg-emerald-500' : errored ? 'bg-destructive' : 'bg-amber-500'
+                        )}
+                    />
                 </span>
             ) : (
                 <Radio className="size-3.5 shrink-0" aria-hidden />
             )}
-            {!interrupted && <span className="truncate">{t('live')}</span>}
+            <span>{t('live')}</span>
         </button>
     );
 }
 
-/** 暂停、断流时直接在实时开关内说明状态，未读只在 PendingLogsPill 显示。 */
+/** 工具栏里的一行状态：在刷 / 已暂停（原因）/ 缓冲了 N 条新日志 + 「显示」。 */
 export function AutoRefreshStatus({
     mode,
     onFirstPage,
@@ -90,7 +83,7 @@ export function AutoRefreshStatus({
     const t = useTranslations('log.autoRefresh');
     if (mode === 'off') return null;
     if (!onFirstPage) {
-        return <span className="text-xs text-muted-foreground" title={t('onlyFirstPage')}>{t('onlyFirstPage')}</span>;
+        return <span className="text-xs text-muted-foreground">{t('onlyFirstPage')}</span>;
     }
     // The running/paused labels differ greatly in width. A fluid inline
     // status pushes the count/pagination toolbar onto another flex row when
@@ -103,14 +96,14 @@ export function AutoRefreshStatus({
     if (pauseReason || frozen) {
         const label = `${t('paused')}${pauseReason ? ` · ${t(PAUSE_LABEL_KEY[pauseReason])}` : ''}`;
         return (
-            <span className={`${stableSlot} gap-1 text-amber-700 dark:text-amber-300`} title={label}>
+            <span className={`${stableSlot} gap-2 text-amber-700 dark:text-amber-300`} title={label}>
                 <PauseCircle className="size-3.5 shrink-0" aria-hidden />
                 <span className="min-w-0 truncate">{label}</span>
             </span>
         );
     }
     return (
-        <span title={connected ? t('runningLive') : t('reconnecting')} className={`${stableSlot} justify-center`}>
+        <span className={`${stableSlot} text-emerald-700 dark:text-emerald-300`}>
             <span className="min-w-0 truncate">{connected ? t('runningLive') : t('reconnecting')}</span>
         </span>
     );

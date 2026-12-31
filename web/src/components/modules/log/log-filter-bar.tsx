@@ -1,6 +1,9 @@
 'use client';
 
-// 手机弹层展示全集；桌面的主轴与按需面板共享同一份受控状态和权限判断。
+// 日志页筛选条：端点 / 厂商 / 模型三个可搜索下拉 +（管理员）上游回显选择。
+// 从 log-request-page.tsx 抽出来（UI13）：手机筛选弹层里是 2 列网格，桌面 md:contents
+// 直接落进筛选行那一排 flex，所以控件本身的宽度契约（手机满格 / 桌面 8.5rem）统一由
+// 这里负责，页面只决定摆在哪。状态仍然全在 useLogPageState/useLogPageControls。
 
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
@@ -43,12 +46,10 @@ export type LogFilterBarState = {
 };
 
 // 手机弹层 2 列（每个控件满格）；44px 触控底线显式写在每个 trigger 上，不靠控件内部默认值。
+// 桌面 md:contents 后每个控件固定 8.5rem，不挤压搜索框的最小宽度。
 const triggerClass = 'min-h-11 w-full min-w-0 rounded-xl bg-background md:min-h-9 md:gap-1 md:px-2';
 
-export function LogFilterBar({ state, group = 'all' }: {
-    state: LogFilterBarState;
-    group?: 'all' | 'primary' | 'more';
-}) {
+export function LogFilterBar({ state }: { state: LogFilterBarState }) {
     const {
         t,
         isAdmin,
@@ -93,8 +94,8 @@ export function LogFilterBar({ state, group = 'all' }: {
         [t]
     );
 
-    const primary = (
-        <>
+    return (
+        <div className="grid min-w-0 grid-cols-2 gap-2 md:contents">
             {isAdmin && <>
                 <LogHistoryIDPicker label={t('list.filters.userHistory')} hint={t('list.filters.nameOrID')}
                     choices={state.users.map(({ id, username }) => ({ id, name: username }))}
@@ -104,32 +105,6 @@ export function LogFilterBar({ state, group = 'all' }: {
                     choices={state.apiKeysForSelectedUser} value={state.selectedAPIKeyID} className={triggerClass}
                     onChange={(id) => { state.setSelectedAPIKeyID(id); setCurrentPage(1); }} />
             </>}
-            <SearchableSelect
-                ariaLabel={t('list.filters.model')}
-                value={selectedModel}
-                onValueChange={handleSelectModel}
-                options={availableModelOptions}
-                placeholder={t('list.filters.allModels')}
-                searchPlaceholder={t('list.filters.searchModel')}
-                contentClassName="md:min-w-56"
-                emptyText={t('list.filters.noMatchingModels')}
-                searchQuery={modelSearchQuery}
-                onSearchQueryChange={setModelSearchQuery}
-                onOpenChange={setModelPickerOpen}
-                // 候选由 state 侧按 facets 远程搜索，组件不再二次本地过滤。
-                remoteSearch
-                loading={modelFacetsLoading}
-                footerHint={modelFacetsFooterHint}
-                allowCustomValue
-                customValueLabel={(query) => t('list.filters.useCustomModel', { model: query })}
-                className={triggerClass}
-            />
-        </>
-    );
-    if (group === 'primary') return primary;
-    return (
-        <div className="grid min-w-0 grid-cols-2 gap-2">
-            {group === 'all' && primary}
             <SearchableSelect
                 ariaLabel={t('list.filters.endpoint')}
                 value={selectedEndpoint}
@@ -148,6 +123,26 @@ export function LogFilterBar({ state, group = 'all' }: {
                 placeholder={t('list.filters.allProviders')}
                 searchPlaceholder={t('list.filters.searchProvider')}
                 contentClassName="md:min-w-56"
+                className={triggerClass}
+            />
+            <SearchableSelect
+                ariaLabel={t('list.filters.model')}
+                value={selectedModel}
+                onValueChange={handleSelectModel}
+                options={availableModelOptions}
+                placeholder={t('list.filters.allModels')}
+                searchPlaceholder={t('list.filters.searchModel')}
+                contentClassName="md:min-w-56"
+                emptyText={t('list.filters.noMatchingModels')}
+                searchQuery={modelSearchQuery}
+                onSearchQueryChange={setModelSearchQuery}
+                onOpenChange={setModelPickerOpen}
+                // 候选由 state 侧按 facets 远程搜索，组件不再二次本地过滤。
+                remoteSearch
+                loading={modelFacetsLoading}
+                footerHint={modelFacetsFooterHint}
+                allowCustomValue
+                customValueLabel={(query) => t('list.filters.useCustomModel', { model: query })}
                 className={triggerClass}
             />
             <Select value={requestSource ?? 'all'} onValueChange={(next) => {
@@ -172,7 +167,7 @@ export function LogFilterBar({ state, group = 'all' }: {
                 >
                     <SelectTrigger
                         aria-label={t('list.filters.echo')}
-                        className={triggerClass}
+                        className={triggerClass + ' max-md:col-span-2'}
                     >
                         <SelectValue />
                     </SelectTrigger>

@@ -4,7 +4,7 @@
 //   matchesChannelPlanFilter / countChannelsByPlanFilter  与卡片徽章同源（resolveChannelBoundPlans）；
 //                                                         停用的档也算，已删 / 还没拉到的档视同 all
 //   页面  方案计数以协议子集为基数、协议计数以选中方案子集为基数，列表与 RPM 取交集；
-//         搜索选择器只占两个入口，窄屏与渠道列表一起滚动；选项点击、计数、选中态来自真实组件。
+//         方案行在协议行上方、同一张卡片、两行共用 PillTabButton，窄屏与渠道列表一起滚动
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -128,11 +128,7 @@ test('countChannelsByPlanFilter: 空入参 / 缺失清单给零值，且与 matc
 // ---- 页面运行时：真模块加载渠道页，替身只挡在外的依赖上 ----
 const jsx = (type, props) => ({ type, props });
 const JSX_RUNTIME = { jsx, jsxs: jsx, Fragment: 'Fragment' };
-const { SearchableSelect: PICKER } = load('src/components/ui/searchable-select.tsx', {
-    react: { useMemo: f => f(), useEffect() {}, useState: v => [v, () => {}], useRef: () => ({ current: null }), useId: () => 'picker' },
-    'react/jsx-runtime': JSX_RUNTIME, '@/lib/utils': { cn: (...args) => args.filter(Boolean).join(' ') },
-    '@/components/ui/popover': { Popover: 'Popover', PopoverContent: 'PopoverContent', PopoverTrigger: 'PopoverTrigger' },
-});
+const PILL = 'PillTabButton';
 const FAMILIES = [
     { id: 'anthropic', shortLabel: 'Anthropic' },
     { id: 'openai_chat', shortLabel: 'OpenAI Chat' },
@@ -150,29 +146,26 @@ function collect(node, predicate, out = []) {
     return out;
 }
 
-const rowOf = (tree, label) => collect(tree, n => n.type === PICKER && n.props.ariaLabel === label)[0];
-const rowPills = (tree, label, searchQuery = '') => {
-    const picker = rowOf(tree, label);
-    assert.ok(picker, label);
-    const menu = PICKER({ ...picker.props, searchQuery });
-    assert.equal(collect(menu, n => n.type === 'input' && n.props.role === 'combobox').length, 1);
-    return collect(menu, n => n.props.role === 'option').map(({ props }) => ({ props: {
-        ...props, label: props.children[0].props.children, active: props['aria-selected'],
-        count: collect(props.children, n => n.type === 'span' && typeof n.props.children === 'number')[0]?.props.children,
-    } }));
+const rowOf = (tree, labelText) => collect(tree, (node) => Array.isArray(node.props?.children)
+    && node.props.children.some((child) => child?.type === 'span' && child?.props?.children === labelText))[0];
+const rowPills = (tree, labelText) => {
+    const row = rowOf(tree, labelText);
+    assert.ok(row, `没找到写着「${labelText}」的那一行筛选条`);
+    return collect(row, (node) => node.type === PILL);
 };
 const gridIds = (tree) => {
     const grid = collect(tree, (node) => node.type === 'VirtualizedGrid')[0];
     return grid ? grid.props.items.map((item) => item.raw.id) : null;
 };
 const titleOf = (tree) => collect(tree, (node) => node.type === 'p')[0]?.props.children;
-const buttonWithText = (tree, text) => collect(tree, n => n.type === 'button' && n.props['aria-label'] === text)[0];
+const buttonWithText = (tree, text) => collect(tree, (node) => node.type === 'button' && node.props?.children === text)[0];
 
 function mountChannelPage({ channels, plans, searchTerm = '', mobile = false }) {
     const slots = [];
     let cursor = 0;
     const state = { channels, plans, searchTerm, channelFilter: 'all' };
     const spy = { setChannelFilter: 0, rpm: [] };
+    // 只给组件真用到的两个 hook：state 直接写回槽位（不模拟 React 批处理），memo 每次重算。
     const react = {
         useState(initial) {
             const index = cursor++;
@@ -204,7 +197,7 @@ function mountChannelPage({ channels, plans, searchTerm = '', mobile = false }) 
             }),
         },
         '@/components/common/VirtualizedGrid': { VirtualizedGrid: 'VirtualizedGrid' },
-        '@/components/ui/searchable-select': { SearchableSelect: PICKER },
+        '@/components/common/PillTabButton': { PillTabButton: PILL },
         './channel-utils': {
             CHANNEL_ENDPOINT_FAMILIES: FAMILIES,
             filterChannel: (channel, term) => String(channel.name ?? '').toLowerCase().includes(term),
@@ -286,25 +279,28 @@ test('手机方案与协议筛选共享列表的滚动容器，桌面保留原�
         const filters = mobile ? grid.props.header : tree;
         assert.ok(rowOf(filters, 'navbar.access-plan'));
         assert.ok(rowOf(filters, 'channel.list.endpointFilter'));
-        if (mobile) assert.equal(collect(tree, n => n.type === PICKER).length, 0, '不能多留一份固定筛选');
+        if (mobile) assert.equal(collect(tree, n => n.type === PILL).length, 0, '不能多留一份固定筛选');
     }
 });
 
-test('页面运行时：只有两个可搜索入口，方案在前，搜索支持 ID 和协议族名', () => {
+test('页面运行时：方案行在协议行上方、同一张圆角卡片，两行都复用 PillTabButton', () => {
+    // 方案清单故意倒序传进去：顺序必须由 sortAccessPlansForDisplay 现场算，不是「本来就排好了」
     const page = mountChannelPage({ channels: CHANNELS, plans: [...PLANS].reverse() });
     const tree = page.render();
-    const card = collect(tree, n => n.props['data-channel-filters'])[0];
-    assert.match(card.props.className, /flex .*min-w-0.*rounded-2xl/);
-    assert.equal(collect(card, n => n.type === 'button').length, 0, '默认不摊开任何选项');
-    const picks = collect(card, n => n.type === PICKER);
-    assert.deepEqual(picks.map(n => n.props.ariaLabel), ['navbar.access-plan', 'channel.list.endpointFilter']);
-    for (const picker of picks) assert.match(picker.props.className, /min-h-11 w-full/);
-    for (const row of collect(card, n => n.type === 'div')) {
-        assert.match(row.props.className, /min-w-0/);
-        assert.doesNotMatch(row.props.className, /overflow-y-auto|max-h-/, '筛选不得抢手机主滚动');
+    const card = collect(tree, (node) => typeof node.props?.className === 'string'
+        && node.props.className.includes('rounded-lg border border-border bg-card'))[0];
+    assert.ok(card, '筛选条还在一张圆角卡片里');
+    const planRow = rowOf(tree, 'navbar.access-plan');
+    const protocolRow = rowOf(tree, 'channel.list.endpointFilter');
+    assert.deepEqual(collect(card, (node) => node === planRow || node === protocolRow), [planRow, protocolRow], '方案行在上、协议行在下');
+    assert.ok(protocolRow.props.className.endsWith('border-t border-border/60 pt-1'), '两行之间靠 border-t 分缝');
+    for (const row of [planRow, protocolRow]) {
+        assert.match(row.props.className, /flex-wrap/, '窄屏换行而不是横向溢出');
+        assert.match(row.props.className, /min-w-0/, '行本身可收缩');
     }
-    assert.deepEqual(rowPills(tree, 'navbar.access-plan', '#2').map(n => n.props.label), ['Team']);
-    assert.deepEqual(rowPills(tree, 'channel.list.endpointFilter', 'openai_chat').map(n => n.props.label), ['OpenAI Chat']);
+    assert.ok(planRow.props.className.includes('sm:[&>button]:max-w-[12rem]'));
+    assert.doesNotMatch(planRow.props.className, /overflow-y-auto|max-h-/, '方案行不能再抢手机列表的滑动');
+    assert.ok(!protocolRow.props.className.includes('max-h-'), '协议行不跟着限高');
     // 全部 → 每档（含 0 的 Guest / 停用的 Team，按 sort 升序）→ 未绑定
     const planButtons = page.planPills(tree);
     assert.deepEqual(planButtons.map((node) => node.props.label), [
@@ -315,10 +311,6 @@ test('页面运行时：只有两个可搜索入口，方案在前，搜索支�
     assert.deepEqual(protocolButtons.map((node) => node.props.label), ['channel.list.all', 'Anthropic', 'OpenAI Chat']);
     assert.deepEqual(protocolButtons.map((node) => node.props.count), [6, 3, 3]);
     assert.deepEqual(page.spy.rpm.at(-1), [1, 2, 3, 4, 5, 6], 'RPM 只拉当前列表里的渠道');
-    const many = page.setPlans([...PLANS, ...Array.from({ length: 80 }, (_, i) => plan(100 + i))]);
-    assert.equal(collect(many, n => n.type === PICKER).length, 2);
-    assert.equal(collect(many, n => n.type === 'button').length, 0);
-    assert.deepEqual(rowPills(many, 'navbar.access-plan', '#179').map(n => n.props.label), ['Plan 179']);
 });
 
 test('页面运行时：方案计数以协议子集为基数、协议计数以选中方案子集为基数，列表/RPM 取交集', () => {
@@ -414,12 +406,7 @@ test('页面运行时：无结果时一键清掉方案+协议，搜索与启停�
     let tree = page.activate(page.planPill(page.render(), 'Pro'));
     tree = page.activate(page.protocolPill(tree, 'OpenAI Chat'));
     assert.deepEqual(gridIds(tree), [2]);
-    assert.ok(buttonWithText(tree, 'keys.toolbar.reset'), '有结果时也能在上栏重置');
-    const other = mountChannelPage({ channels: CHANNELS, plans: PLANS });
-    const unbound = other.activate(other.planPill(other.render(), 'channel.card.unboundPlan'));
-    assert.deepEqual(gridIds(unbound), [3]);
-    assert.equal(rowOf(unbound, 'navbar.access-plan').props.value, 'unbound');
-    assert.deepEqual(gridIds(other.activate(buttonWithText(unbound, 'keys.toolbar.reset'))), [1, 2, 3, 4, 5, 6]);
+    assert.equal(buttonWithText(tree, 'keys.toolbar.reset'), undefined, '有结果时不给重置按钮');
 
     // 用户接着改搜索词，命中一个跟这两行筛选都无关的渠道
     tree = page.typeSearch('relay-c');

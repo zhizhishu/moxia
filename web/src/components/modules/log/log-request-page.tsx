@@ -1,9 +1,9 @@
 'use client';
 
 import { formatBytes } from '@/lib/log-export';
-import { AutoRefreshControl, PendingLogsPill } from './AutoRefreshControl';
+import { AutoRefreshControl, AutoRefreshStatus, PendingLogsPill } from './AutoRefreshControl';
 import { LogCard } from './Item';
-import { AlertTriangle, Calendar as CalendarIcon, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, EyeOff, Loader2, RefreshCw, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { AlertTriangle, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Download, Eye, EyeOff, Loader2, RefreshCw, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { Calendar } from '@/components/ui/calendar';
@@ -22,7 +22,7 @@ import type { useLogPageState } from './use-log-page-state';
 import type { useLogPageControls } from './use-log-page-controls';
 type LogPageState = ReturnType<typeof useLogPageState> & ReturnType<typeof useLogPageControls>;
 
-/** 请求日志页：手机保留分类与搜索/筛选/实时两行，其余控件进弹层；桌面按可用宽度收纳日期和状态。
+/** 请求日志页：手机保留分类与搜索/筛选/实时两行，其余控件进弹层；桌面保持密排筛选卡。
  * 手机分页由 use-log-page-controls 的 footer 放在虚拟列表内、dock 占位之前。 */
 export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: React.ReactNode) {
     const { t, isAdmin, listScrollerRef, detailSnapshot, detailDialogOpen, listShellRef, autoRefresh, startDate, endDate, severityFilter, setSeverityFilter, searchKeyword, setSearchKeyword, mobileFiltersOpen, setMobileFiltersOpen, isLiveMode, currentPage, setCurrentPage, pageJumpInput, setPageJumpInput, sensitiveVisible, setSensitiveVisible, exportLogs, exportBytes, exportAbortRef, setSetting, persistenceOff, handleEnablePersistence, countsError, countsPending, activeTotal, totalPages, canGoPrevPage, canGoNextPage, hasPagination, logs, isLoading, isFetching, isQueryError, isConnected, streamError, pendingLogCount, pendingOverflow, isLiveFrozen, isResumingLive, applyDateRangeShortcut, handleResetFilters, hasActiveFilter, activePills, activeDateShortcut, calendarSelected, todayDate, calendarEarliest, handleCalendarSelect, badgeCount, filteredLogs, canLoadMore, handleReachEnd, handleRefresh, handleExport, navigateDetail, detailCanPrev, detailCanNext, onDetailOpenChange, renderLogCard, getLogRowClassName, showPendingLogs, getLogRowKey, footer } = state;
@@ -75,34 +75,37 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
         </label>
     );
 
+    // 端点 / 厂商 / 模型 /（管理员）回显：控件本体在 LogFilterBar（UI13 抽出）。
+    // 同一个元素两处摆放——手机筛选弹层（2 列网格）与桌面筛选卡（md:contents 落进筛选行）。
     const filterSelects = <LogFilterBar state={state} />;
-    const moreCount = activePills.filter(({ key }) => ['ep', 'prov', 'source', 'mismatch'].includes(key)).length;
-    const liveControl = (
-        <AutoRefreshControl mode={autoRefresh.mode} connected={isConnected} errored={!!streamError}
-            paused={autoRefresh.pauseReason !== null || !!isLiveFrozen} pauseReason={autoRefresh.pauseReason}
-            onFirstPage={currentPage === 1} onChange={(next) => { autoRefresh.setMode(next); setCurrentPage(1); }} />
-    );
-    const shortcuts = (
-        <div className="grid min-w-0 flex-1 grid-cols-2 items-center gap-1 rounded-lg bg-muted/60 p-1 md:flex md:flex-none">
-            {dateRangeShortcuts.map((shortcut) => {
-                const active = activeDateShortcut === shortcut.id;
-                return (
-                    <button key={shortcut.id} type="button" aria-pressed={active}
-                        onClick={() => applyDateRangeShortcut(shortcut.id)}
-                        className={cn(
-                            'inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-xs font-medium transition-colors md:min-h-7 md:whitespace-nowrap',
-                            active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
-                        )}>
-                        {t(`list.dateRanges.${shortcut.id}`)}
-                    </button>
-                );
-            })}
-        </div>
-    );
+
+    // 日期快捷 + 日历 | 状态计数。
+    // 同一个元素两处用：桌面筛选行（状态文字常显）与手机筛选弹层（状态文字也显）。
+    // 两者都需要可读名：只靠图标的按钮一律带 aria-label（含计数）。
     const renderDateSeverityBlock = ({ showSeverityLabels }: { showSeverityLabels: boolean }) => (
         <div className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
             <div className="flex min-w-0 items-center gap-2 md:shrink-0">
-                <div className={showSeverityLabels ? 'flex min-w-0 flex-1' : 'hidden @min-[65rem]/logbar:flex'}>{shortcuts}</div>
+                <div className="flex min-w-0 flex-1 items-center gap-1 rounded-lg bg-muted/60 p-1 md:flex-none">
+                    {dateRangeShortcuts.map((shortcut) => {
+                        const active = activeDateShortcut === shortcut.id;
+                        return (
+                            <button
+                                key={shortcut.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => applyDateRangeShortcut(shortcut.id)}
+                                className={cn(
+                                    'inline-flex h-11 flex-1 items-center justify-center rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-8 md:flex-none md:px-3',
+                                    active
+                                        ? 'bg-background text-foreground shadow-sm'
+                                        : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
+                                )}
+                            >
+                                {t(`list.dateRanges.${shortcut.id}`)}
+                            </button>
+                        );
+                    })}
+                </div>
                 <Popover>
                     <PopoverTrigger asChild>
                         <Button
@@ -111,18 +114,15 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                             title={startDate && endDate ? `${startDate} ~ ${endDate}` : t('list.dateRangeTitle', { days: DATE_RANGE_MAX_DAYS })}
                             aria-label={t('list.dateRangeAria')}
                             className={cn(
-                                'h-11 w-11 shrink-0 rounded-lg md:h-8 md:w-auto md:px-2',
+                                'h-11 w-11 shrink-0 rounded-lg md:h-8 md:w-8',
                                 !activeDateShortcut && startDate ? 'border-foreground/25 bg-foreground/[0.06]' : ''
                             )}
                         >
                             <CalendarIcon className="size-4 md:size-3.5" />
-                            {activeDateShortcut && <span className="hidden text-xs @min-[36rem]/logbar:inline @min-[65rem]/logbar:hidden">{t(`list.dateRanges.${activeDateShortcut}`)}</span>}
                         </Button>
                     </PopoverTrigger>
-                    <PopoverContent align="start" className="max-h-[var(--radix-popover-content-available-height)] w-auto max-w-[calc(100vw-0.5rem)] overflow-auto p-0">
-                        {!showSeverityLabels && <div className="flex justify-center px-2 pt-2">{shortcuts}</div>}
+                    <PopoverContent align="start" className="w-auto p-0">
                         <Calendar
-                            className="max-md:[--cell-size:2.75rem] max-md:px-0"
                             mode="range" numberOfMonths={1} selected={calendarSelected}
                             onSelect={handleCalendarSelect} defaultMonth={calendarSelected?.from ?? todayDate}
                             disabled={(date) => date > todayDate || date < calendarEarliest}
@@ -131,26 +131,8 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     </PopoverContent>
                 </Popover>
             </div>
-            {showSeverityLabels ? renderSeverity(true) : <>
-                <div className="hidden @min-[55rem]/logbar:flex">{renderSeverity(false)}</div>
-                <div className="@min-[55rem]/logbar:hidden">
-                    <Popover>
-                        <PopoverTrigger asChild>
-                            <Button variant="outline" size="sm" className="gap-2 rounded-lg text-xs">
-                                {t(`list.filters.${severityFilter}`)}
-                                <span className="tabular-nums @min-[36rem]/logbar:hidden">{activeTotal === undefined ? '—' : activeTotal.toLocaleString()}</span>
-                                <ChevronDown className="size-3.5 text-muted-foreground" />
-                            </Button>
-                        </PopoverTrigger>
-                        <PopoverContent align="start" className="w-72 p-2">{renderSeverity(true)}</PopoverContent>
-                    </Popover>
-                </div>
-            </>}
-        </div>
-    );
-    function renderSeverity(expanded: boolean) {
-        return <div className={cn('min-w-0 items-center gap-1 rounded-lg bg-muted/60 p-1',
-                expanded ? 'grid grid-cols-2' : 'flex max-w-full flex-wrap')}>
+            <div className={cn('min-w-0 items-center gap-1 rounded-lg bg-muted/60 p-1',
+                showSeverityLabels ? 'grid grid-cols-2' : 'flex max-w-full flex-wrap')}>
                 {severityFilters.filter((filter) => isAdmin || filter.id !== 'warn').map((filter) => {
                     const Icon = filter.icon;
                     const active = severityFilter === filter.id;
@@ -167,14 +149,16 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                                 setCurrentPage(1);
                             }}
                             className={cn(
-                                'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-7 md:flex-none md:gap-1 md:px-2',
+                                'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-8 md:flex-none md:px-2',
                                 active
                                     ? 'bg-background text-foreground shadow-sm'
                                     : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
                             )}
                         >
-                            <Icon className={cn('size-4 shrink-0 md:size-3.5', !expanded && 'hidden @min-[71rem]/logbar:block', filter.className)} />
-                            <span>{t(`list.filters.${filter.id}`)}</span>
+                            <Icon className={cn('size-4 shrink-0 md:size-3.5', filter.className)} />
+                            {/* 手机顶部两行内不摆状态文字（宽度不够），但 aria-label 保住可读名；
+                                手机筛选弹层里换成 showSeverityLabels=true，文字直接显示。 */}
+                            <span className={showSeverityLabels ? 'inline' : 'hidden md:inline'}>{t(`list.filters.${filter.id}`)}</span>
                             <Badge
                                 variant="secondary"
                                 className="h-5 min-w-5 justify-center px-1 text-[10px] tabular-nums"
@@ -185,27 +169,40 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                         </button>
                     );
                 })}
-            </div>;
-    }
-
-    // 更新只替换固定图标位，不把分页或控制组挤到下一行。
-    const countStatusBlock = (
-        <div className="flex min-w-0 items-center gap-1 whitespace-nowrap tabular-nums">
-            {activeTotal !== undefined
-                ? <span className="text-xs text-muted-foreground @max-[36rem]/logbar:hidden">共 {activeTotal.toLocaleString()} 条</span>
-                : <span className="text-xs text-muted-foreground">{countsError ? '总数读取失败' : countsPending ? '统计中…' : '总数暂不可用'}</span>}
-            <span role="status" aria-live="polite" className="size-3.5 text-muted-foreground">
-                {(isLoading || isFetching) && <Loader2 className="size-3.5 animate-spin" />}
-                <span className="sr-only">{isLoading ? '加载中…' : isFetching ? '更新中…' : ''}</span>
-            </span>
+            </div>
         </div>
     );
 
-    const activePillsBlock = hasActiveFilter ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-2" aria-label={t('list.activeFilters')}>
-            <Button variant="ghost" size="sm" onClick={handleResetFilters} className="h-11 rounded-lg px-2 text-xs md:h-8">
-                <RotateCcw className="size-4 md:size-3" />{t('list.reset')}
-            </Button>
+    // 总数 / 加载态 / 实时状态 / 重置：桌面在筛选卡最后一行，手机在筛选弹层里。
+    const countStatusBlock = (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">
+            {activeTotal !== undefined
+                ? <span className="text-xs text-muted-foreground">共 {activeTotal.toLocaleString()} 条{severityFilter !== 'all' ? `（${t(`list.filters.${severityFilter}`)}）` : ''}</span>
+                : <span className="text-xs text-muted-foreground">{countsError ? '总数读取失败' : countsPending ? '统计中…' : '总数暂不可用'}</span>}
+            <span role="status" aria-live="polite" className="min-w-0 text-xs text-muted-foreground">
+                {isLoading ? '加载中…' : isFetching ? '更新中…' : ''}
+            </span>
+            <AutoRefreshStatus
+                mode={autoRefresh.mode} onFirstPage={currentPage === 1} connected={isConnected}
+                pauseReason={autoRefresh.pauseReason} frozen={isLiveFrozen}
+            />
+            {hasActiveFilter && (
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleResetFilters}
+                    className="h-8 rounded-lg px-2 text-xs"
+                >
+                    <RotateCcw className="size-4 md:size-3" />
+                    <span>{t('list.reset')}</span>
+                </Button>
+            )}
+        </div>
+    );
+
+    const activePillsBlock = activePills.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+            <span className="text-xs text-muted-foreground">{t('list.activeFilters')}</span>
             {activePills.map((pill) => (
                 <FilterPill key={pill.key} label={pill.label} clearLabel={t('list.clearFilterAria')} onClear={pill.onClear} />
             ))}
@@ -227,8 +224,19 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
             >
                 <ChevronLeft className="size-3" />
             </Button>
-            <label className="flex items-center gap-1 whitespace-nowrap tabular-nums">
-                <span className="sr-only">{`第 ${currentPage} 页，跳至`}</span>
+            <span className="tabular-nums">{totalPages !== undefined ? `第 ${currentPage} / ${totalPages} 页` : `第 ${currentPage} 页`}</span>
+            <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setCurrentPage((p) => totalPages !== undefined ? Math.min(totalPages, p + 1) : p + 1)}
+                disabled={!canGoNextPage || isLoading}
+                className="h-6 w-6 rounded-md"
+                aria-label="下一页"
+            >
+                <ChevronRight className="size-3" />
+            </Button>
+            <label className="flex items-center gap-1">
+                <span>跳至</span>
                 <input
                     type="number" min={1} max={totalPages}
                     disabled={totalPages === undefined} value={pageJumpInput}
@@ -243,21 +251,16 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     }}
                     onBlur={() => setPageJumpInput('')}
                     placeholder={String(currentPage)}
-                    className="h-7 w-12 rounded-md border border-input bg-background px-1 text-center text-xs text-foreground placeholder:text-foreground [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    className="h-6 w-10 rounded-md border border-input bg-background px-2 text-center text-xs text-foreground [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 />
-                {totalPages !== undefined && <span>/ {totalPages}</span>}
+                <span>页</span>
             </label>
-            <Button variant="ghost" size="icon" aria-label="下一页" className="h-6 w-6 rounded-md"
-                onClick={() => setCurrentPage((p) => totalPages !== undefined ? Math.min(totalPages, p + 1) : p + 1)}
-                disabled={!canGoNextPage || isLoading}>
-                <ChevronRight className="size-3" />
-            </Button>
         </div>
     ) : null;
 
     // 眼睛 / 下载 / 实时：桌面在筛选卡右侧，手机是筛选弹层里的两个整行按钮 + 顶部 48px 行的实时开关。
     const desktopActions = (
-        <div className="flex shrink-0 flex-nowrap items-center gap-1">
+        <div className="ml-auto flex shrink-0 flex-nowrap items-center gap-2 @min-[45rem]/logbar:col-start-3">
             <Button
                 variant="ghost"
                 size="icon"
@@ -278,12 +281,22 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
             >
                 {exportLogs.isPending ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
                 {exportLogs.isPending && (
-                    <span className="pointer-events-none absolute bottom-full right-0 whitespace-nowrap rounded bg-popover px-1 text-[10px] tabular-nums text-muted-foreground shadow-sm">
+                    // 角标显示已导出体积。放在按钮右下角，不挤压导航栏布局。
+                    <span className="pointer-events-none absolute -bottom-4 right-0 whitespace-nowrap text-[10px] tabular-nums text-muted-foreground">
                         {formatBytes(exportBytes ?? 0)}
                     </span>
                 )}
             </Button>
-            {liveControl}
+            <AutoRefreshControl
+                mode={autoRefresh.mode}
+                onChange={(next) => {
+                    autoRefresh.setMode(next);
+                    setCurrentPage(1);
+                }}
+                connected={isConnected}
+                errored={!!streamError}
+                paused={autoRefresh.pauseReason !== null}
+            />
         </div>
     );
 
@@ -310,7 +323,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     </Button>
                 </div>
             )}
-            {/* 手机：单行 48px（搜索 + 筛选 + 实时）。两种布局放同一个父块里——
+            {/* 手机：单行 48px（搜索 + 筛选 + 实时）；桌面：原筛选卡。两者放同一个父块里——
                 PageWrapper 给每个直属子项包 motion.div 并加 gap，拆成两个时隐藏那侧仍占一份 gap。 */}
             <div className="flex min-w-0 flex-none flex-col gap-2">
             <div className="flex min-w-0 items-center gap-2 md:hidden">
@@ -332,36 +345,37 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     <SlidersHorizontal className="size-4" />
                     {!mobileFiltersOpen && hasActiveFilter && <span className="absolute right-2 top-2 size-2 rounded-full bg-primary" />}
                 </button>
-                {liveControl}
+                <AutoRefreshControl
+                    mode={autoRefresh.mode}
+                    onChange={(next) => {
+                        autoRefresh.setMode(next);
+                        setCurrentPage(1);
+                    }}
+                    connected={isConnected}
+                    errored={!!streamError}
+                    paused={autoRefresh.pauseReason !== null}
+                />
             </div>
-            {/* 侧栏以外的实际宽度决定日期/状态组密度，低频筛选不占常驻行。 */}
-            <div className="@container/logbar hidden min-w-0 flex-none flex-col gap-3 rounded-2xl border border-border bg-card px-4 py-3 md:flex">
-                <div data-log-filters className={cn('grid min-w-0 items-center gap-2', isAdmin
-                    ? 'grid-cols-[minmax(0,1.8fr)_repeat(3,minmax(0,1fr))_auto] @min-[50rem]/logbar:grid-cols-[minmax(0,2.5fr)_1fr_1fr_1.35fr_auto]'
-                    : 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto]')}>
-                    {searchField}
-                    <LogFilterBar state={state} group="primary" />
-                    <Popover>
-                        <PopoverTrigger asChild>
-                            <Button variant={moreCount ? 'secondary' : 'outline'} title={filtersSheetTitle}
-                                className="h-9 gap-2 rounded-xl px-3">
-                                <SlidersHorizontal className="size-4" />
-                                <span className="sr-only @min-[40rem]/logbar:not-sr-only">{filtersSheetTitle}</span>
-                                {moreCount > 0 && <span className="text-xs tabular-nums text-primary">{moreCount}</span>}
-                            </Button>
-                        </PopoverTrigger>
-                        <PopoverContent align="end" className="w-[26rem] max-w-[calc(100vw-2rem)] rounded-2xl p-4">
-                            <LogFilterBar state={state} group="more" />
-                        </PopoverContent>
-                    </Popover>
-                </div>
-                <div data-log-controls className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-                    {renderDateSeverityBlock({ showSeverityLabels: false })}
-                    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 @min-[55rem]/logbar:gap-4">
-                        {countStatusBlock}
-                        {desktopPagination}
-                        {desktopActions}
+            {/* 桌面（md=768px 起，跟 shell 侧边栏同断点）筛选卡；<768 一律走上面那行 48px + 筛选弹层（否则侧边栏一出现搜索框就被五列固定宽度挤成 0）。 */}
+            <div className="@container/logbar hidden min-w-0 flex-none flex-col gap-2 rounded-2xl border border-border bg-card p-4 shadow-sm md:flex">
+                {/* 按侧栏以外的实际空间排版：管理员 1+7 项，中屏各 4 项；普通用户只有 1+4 项。 */}
+                <div data-log-filters className={cn('grid min-w-0 items-center gap-2',
+                    isAdmin
+                        ? 'grid-cols-[1.45fr_1fr_1.25fr_1fr] @min-[60rem]/logbar:grid-cols-[minmax(14rem,2.5fr)_1fr_1.25fr_repeat(5,minmax(0,1fr))]'
+                        : 'grid-cols-4 @min-[40rem]/logbar:grid-cols-[2fr_repeat(4,minmax(0,1fr))]',
+                )}>
+                    <div className={cn('flex min-w-0', !isAdmin && 'col-span-full @min-[40rem]/logbar:col-span-1')}>
+                        {searchField}
                     </div>
+                    {filterSelects}
+                </div>
+                {/* 日期和状态按组换行，避免两组互相挤压。 */}
+                {renderDateSeverityBlock({ showSeverityLabels: false })}
+                {/* 宽屏中间分页；窄屏按内容换行。 */}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 @min-[45rem]/logbar:grid @min-[45rem]/logbar:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+                    {countStatusBlock}
+                    {desktopPagination}
+                    {desktopActions}
                 </div>
                 {activePillsBlock}
             </div>
