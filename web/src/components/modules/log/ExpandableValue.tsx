@@ -66,11 +66,9 @@ export function ExpandableValue({
                     // 必须告诉它这不算「外面」——否则点抽屉里的内容会连详情一起关掉。
                     // 属性名与 LogImageChip 灯箱同一套约定。
                     data-morphing-dialog-ignore-outside=""
-                    // 底部抽屉：贴底、只圆上方两角、限高可滚、底部让出安全区。
+                    // 按 D-UI-05 居中弹窗：左右各留 16px，高度跟随内容，限高可滚。
                     className={cn(
-                        'max-md:top-auto max-md:bottom-0 max-md:max-h-[85dvh] max-md:max-w-full',
-                        'max-md:translate-y-0 max-md:rounded-b-none max-md:rounded-t-2xl',
-                        'max-md:pb-[max(1rem,env(safe-area-inset-bottom))]',
+                        'max-md:max-h-[85dvh] max-md:w-[calc(100vw-2rem)] max-md:max-w-[calc(100vw-2rem)] max-md:rounded-2xl',
                         '[&_[data-slot=dialog-close]]:size-11'
                     )}
                 >

@@ -355,7 +355,8 @@ test('live tab + panel: exactly one native scroll owner, one filter definition f
     assert.equal(findAll(grid[0], (node) => node.props?.['data-live-count'] === true).length, 0, '计数不在栅格里（是同一行的兄弟）');
     assert.equal(findAll(tree, (node) => node.props?.['data-live-count'] === true).length, 2, '手机与 md 各一处计数');
     const content = findAll(sheet, (node) => node.type === 'DialogContent', true)[0];
-    assert.ok(['max-md:bottom-0', 'max-md:rounded-t-2xl', 'max-md:translate-y-0'].every((token) => hasToken(classNameOf(content), token)), '手机弹层保留底部抽屉配方');
+    assert.ok(hasToken(classNameOf(content), 'max-md:rounded-2xl') && hasToken(classNameOf(content), 'max-md:w-[calc(100vw-2rem)]'), '手机弹层按 D-UI-05 居中弹窗');
+    assert.ok(!['max-md:bottom-0', 'max-md:rounded-t-2xl', 'max-md:translate-y-0'].some((token) => hasToken(classNameOf(content), token)), '手机弹层不再贴底上拉');
 });
 
 test('live tab interactions: drawer opens, badge 4→3→0, filter values follow', () => {

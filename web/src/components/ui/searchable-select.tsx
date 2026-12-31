@@ -184,7 +184,7 @@ export function SearchableSelect({
                     {option.badge !== undefined && (
                         <span className="rounded-full bg-muted px-2 py-1 tabular-nums text-[11px] text-muted-foreground">{option.badge}</span>
                     )}
-                    {isSelected && <CheckIcon className="size-4 text-primary" aria-hidden="true" />}
+                    {isSelected && <CheckIcon className={cn('size-4', index === activeIndex ? 'text-accent-foreground' : 'text-primary')} aria-hidden="true" />}
                     {isSelected && selectedLabel && <span className="sr-only">{selectedLabel}</span>}
                 </span>
             </button>

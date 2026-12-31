@@ -404,13 +404,11 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                         canNavigatePrev={detailCanPrev} canNavigateNext={detailCanNext}
                     />
                 )}
-                {/* 手机筛选弹层：门户到 body，放在列表壳里只为不撑出 PageWrapper 间距；只收条件/导出/敏感开关/生效筛选/总数。 */}
+                {/* 手机筛选弹层：门户到 body，放在列表壳里只为不撑出 PageWrapper 间距；按 D-UI-05 居中弹窗，左右各留 16px，高度跟随内容。 */}
                 <Dialog open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
                     <DialogContent
                         className={cn(
-                            'max-md:top-auto max-md:bottom-0 max-md:flex max-md:max-h-[calc(100dvh-2rem)] max-md:w-full max-md:max-w-full max-md:flex-col max-md:overflow-hidden',
-                            'max-md:translate-y-0 max-md:rounded-b-none max-md:rounded-t-2xl',
-                            'max-md:pb-[max(1rem,env(safe-area-inset-bottom))]',
+                            'max-md:flex max-md:max-h-[calc(100dvh-2rem)] max-md:w-[calc(100vw-2rem)] max-md:max-w-[calc(100vw-2rem)] max-md:flex-col max-md:overflow-hidden max-md:rounded-2xl',
                             '[&_[data-slot=dialog-close]]:size-11'
                         )}
                     >

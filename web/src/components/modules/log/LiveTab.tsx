@@ -422,13 +422,11 @@ export function LiveTab() {
                     />
                 </div>
             </div>
-            {/* 手机筛选弹层：与请求日志同一个底部抽屉配方（贴底、上圆角、安全区底距、关闭按钮 44px）。 */}
+            {/* 手机筛选弹层：按 D-UI-05 居中弹窗，左右各留 16px，高度跟随内容，关闭按钮 44px。 */}
             <Dialog open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
                 <DialogContent
                     className={cn(
-                        'max-md:top-auto max-md:bottom-0 max-md:max-h-[85dvh] max-md:max-w-full',
-                        'max-md:translate-y-0 max-md:rounded-b-none max-md:rounded-t-2xl',
-                        'max-md:pb-[max(1rem,env(safe-area-inset-bottom))]',
+                        'max-md:max-h-[85dvh] max-md:w-[calc(100vw-2rem)] max-md:max-w-[calc(100vw-2rem)] max-md:rounded-2xl',
                         '[&_[data-slot=dialog-close]]:size-11'
                     )}
                 >

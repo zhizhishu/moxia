@@ -385,6 +385,8 @@ test('Log page: 48px tabs and single mobile search/filter/live row; advanced act
     assert.match(dialog, /renderDateSeverityBlock\(\{ showSeverityLabels: true \}\)/, 'phone sheet reuses the same date+severity block with its labels visible');
     assert.match(dialog, /setSensitiveVisible/);
     assert.match(dialog, /toggleExport/);
+    assert.match(dialog, /max-md:rounded-2xl/, 'phone filter dialog uses centered rounded panel per D-UI-05');
+    assert.doesNotMatch(dialog, /max-md:bottom-0|max-md:rounded-t-2xl/, 'phone filter dialog no longer uses bottom pull-up drawer');
     const controls = src('src/components/modules/log/use-log-page-controls.tsx');
     assert.match(controls, /data-log-pagination/);
     assert.match(page, /footer=\{footer\}/, 'pagination uses the virtual list footer, not an outside toolbar');
