@@ -354,6 +354,7 @@ func TestUpstreamBodyImageEndToEnd(t *testing.T) {
 			if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, v); err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() { _ = op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 0) })
 
 			img := fakeImage(t, 5000)
 			enc := b64(img)

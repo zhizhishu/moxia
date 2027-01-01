@@ -145,9 +145,7 @@ func TestU2GuardProductionAndRaceWireAndAccounting(t *testing.T) {
 	if err := op.SettingSetString(dbmodel.SettingKeyRelayLogKeepEnabled, "true"); err != nil {
 		t.Fatal(err)
 	}
-	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
-		t.Fatal(err)
-	}
+	enableOutboundBodyLogForTest(t)
 
 	const (
 		route       = "u2-guard/wire"

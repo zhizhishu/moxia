@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
@@ -19,9 +18,7 @@ import (
 func TestChatImageBridgeSnapshotsUpstreamBodyWhenEnabled(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
-	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
-		t.Fatalf("enable body log: %v", err)
-	}
+	enableOutboundBodyLogForTest(t)
 
 	const secret = "sk-live-bridge-secret"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

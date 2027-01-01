@@ -82,9 +82,7 @@ func TestLogImageContentColumnsEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	t.Cleanup(logimage.SetDir(dir))
 	t.Cleanup(logimage.WaitIdle)
-	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
-		t.Fatal(err)
-	}
+	enableOutboundBodyLogForTest(t)
 
 	inImg := fakeImage(t, 6000)
 	outImg := fakeImage(t, 7000)
@@ -165,6 +163,7 @@ func TestLogImageCaptureKeepsOutboundBytesIdentical(t *testing.T) {
 		if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
 			t.Fatal(err)
 		}
+		defer func() { _ = op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 0) }()
 		prev := logImageCaptureEnabled
 		logImageCaptureEnabled = func() bool { return capture }
 		defer func() { logImageCaptureEnabled = prev }()

@@ -249,6 +249,7 @@ func TestUpstreamRequestBodySnapshotIsStoredVerbatim(t *testing.T) {
 
 // 开关关闭时不采集：默认行为逐字节不变。
 func TestUpstreamRequestBodyLogDisabledByDefault(t *testing.T) {
+	setupRelayErrorDB(t)
 	if upstreamRequestBodyLogEnabled() {
 		t.Fatal("默认必须是关闭，否则每条请求都会多存一份 body")
 	}

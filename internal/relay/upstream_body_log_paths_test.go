@@ -71,6 +71,7 @@ func setupBodyLogPathDB(t *testing.T, enabled bool) context.Context {
 	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, v); err != nil {
 		t.Fatalf("set body log: %v", err)
 	}
+	t.Cleanup(func() { _ = op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 0) })
 	return ctx
 }
 
