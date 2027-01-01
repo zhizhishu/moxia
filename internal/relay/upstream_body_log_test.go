@@ -111,7 +111,7 @@ func (a outboundPrepTestAdapter) TransformRequest(ctx context.Context, req *tran
 type outboundPrepBrokenBody struct{ err error }
 
 func (b outboundPrepBrokenBody) Read(p []byte) (int, error) { return copy(p, "{"), b.err }
-func (outboundPrepBrokenBody) Close() error                { return nil }
+func (outboundPrepBrokenBody) Close() error                 { return nil }
 
 func TestOutboundPreparationFailuresNeverSend(t *testing.T) {
 	setupRelayErrorDB(t)
