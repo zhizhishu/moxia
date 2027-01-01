@@ -8,7 +8,7 @@
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { cn } from '@/lib/utils';
 import { LogHistoryIDPicker } from './log-history-id-picker';
 import { endpointFilters, providerFilters } from './log-page-model';
 
@@ -29,6 +29,8 @@ export type LogFilterBarState = {
     selectedEndpoint: string;
     selectedProvider: string;
     selectedModel: string;
+    retriedOnly: boolean;
+    setRetriedOnly: (value: boolean) => void;
     mismatchFilter: 'all' | 'mismatch' | 'match';
     setMismatchFilter: (value: 'all' | 'mismatch' | 'match') => void;
     setCurrentPage: (page: number) => void;
@@ -49,6 +51,12 @@ export type LogFilterBarState = {
 // 桌面 md:contents 后每个控件固定 8.5rem，不挤压搜索框的最小宽度。
 const triggerClass = 'h-11 min-h-11 w-full min-w-0 rounded-lg border-input bg-background px-3 shadow-none md:h-9 md:min-h-9 md:gap-1 md:px-3 dark:bg-background';
 
+const echoFilterModes = [
+    { value: 'all', labelKey: 'list.filters.echoAll' },
+    { value: 'mismatch', labelKey: 'list.filters.mismatch' },
+    { value: 'match', labelKey: 'list.filters.match' },
+] as const;
+
 export type LogFilterBarGroup = 'all' | 'primary' | 'advanced';
 
 export function LogFilterBar({ state, group = 'all' }: { state: LogFilterBarState; group?: LogFilterBarGroup }) {
@@ -59,6 +67,8 @@ export function LogFilterBar({ state, group = 'all' }: { state: LogFilterBarStat
         selectedEndpoint,
         selectedProvider,
         selectedModel,
+        retriedOnly,
+        setRetriedOnly,
         mismatchFilter,
         setMismatchFilter,
         setCurrentPage,
@@ -98,6 +108,38 @@ export function LogFilterBar({ state, group = 'all' }: { state: LogFilterBarStat
 
     const showPrimary = group === 'all' || group === 'primary';
     const showAdvanced = group === 'all' || group === 'advanced';
+    const defaultEcho = echoFilterModes[0].value;
+    const quickCapsules = [
+        {
+            key: 'mcp',
+            label: t('list.filters.sourceMcp'),
+            active: requestSource === 'mcp',
+            onToggle: () => {
+                setRequestSource(requestSource === 'mcp' ? undefined : 'mcp');
+                setCurrentPage(1);
+            },
+        },
+        ...(isAdmin ? [
+            {
+                key: 'retried',
+                label: t('list.filters.retriedOnly'),
+                active: retriedOnly,
+                onToggle: () => {
+                    setRetriedOnly(!retriedOnly);
+                    setCurrentPage(1);
+                },
+            },
+            ...echoFilterModes.slice(1).map((mode) => ({
+                key: `echo-${mode.value}`,
+                label: t(mode.labelKey),
+                active: mismatchFilter === mode.value,
+                onToggle: () => {
+                    setMismatchFilter(mismatchFilter === mode.value ? defaultEcho : mode.value);
+                    setCurrentPage(1);
+                },
+            })),
+        ] : []),
+    ];
 
     return (
         <div className="grid min-w-0 grid-cols-2 gap-2 md:contents">
@@ -129,7 +171,7 @@ export function LogFilterBar({ state, group = 'all' }: { state: LogFilterBarStat
                     footerHint={modelFacetsFooterHint}
                     allowCustomValue
                     customValueLabel={(query) => t('list.filters.useCustomModel', { model: query })}
-                    className={triggerClass}
+                    className={cn(triggerClass, 'max-md:col-span-2')}
                 />
             )}
             {showAdvanced && <>
@@ -153,39 +195,39 @@ export function LogFilterBar({ state, group = 'all' }: { state: LogFilterBarStat
                     contentClassName="md:min-w-56"
                     className={triggerClass}
                 />
-                <Select value={requestSource ?? 'all'} onValueChange={(next) => {
-                    setRequestSource(next === 'mcp' ? 'mcp' : undefined);
-                    setCurrentPage(1);
-                }}>
-                    <SelectTrigger aria-label={t('list.filters.source')} className={triggerClass}>
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="all">{t('list.filters.allSources')}</SelectItem>
-                        <SelectItem value="mcp">{t('list.filters.sourceMcp')}</SelectItem>
-                    </SelectContent>
-                </Select>
-                {isAdmin && (
-                    <Select
-                        value={mismatchFilter}
-                        onValueChange={(next) => {
-                            setMismatchFilter(next as 'all' | 'mismatch' | 'match');
-                            setCurrentPage(1);
-                        }}
-                    >
-                        <SelectTrigger
-                            aria-label={t('list.filters.echo')}
-                            className={triggerClass + ' max-md:col-span-2'}
+                <div
+                    data-log-quick-capsules
+                    className={cn(
+                        'col-span-2 grid min-w-0 gap-2 max-md:pt-1',
+                        isAdmin ? 'grid-cols-2 md:col-span-2 md:grid-cols-4' : 'grid-cols-1 md:col-span-1'
+                    )}
+                >
+                    {quickCapsules.map((capsule) => (
+                        <button
+                            key={capsule.key}
+                            type="button"
+                            data-compact="true"
+                            data-log-capsule={capsule.key}
+                            aria-pressed={capsule.active}
+                            onClick={capsule.onToggle}
+                            className={cn(
+                                'inline-flex h-9 min-h-0 w-full min-w-0 items-center justify-center gap-1.5 rounded-full border px-2 text-xs whitespace-nowrap transition-colors',
+                                capsule.active
+                                    ? 'border-primary/45 bg-primary/10 font-medium text-primary hover:bg-primary/15'
+                                    : 'border-border/80 bg-muted/45 text-muted-foreground hover:border-border hover:bg-muted/80 hover:text-foreground'
+                            )}
                         >
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="all">{t('list.filters.echoAll')}</SelectItem>
-                            <SelectItem value="mismatch">{t('list.filters.mismatch')}</SelectItem>
-                            <SelectItem value="match">{t('list.filters.match')}</SelectItem>
-                        </SelectContent>
-                    </Select>
-                )}
+                            <span
+                                aria-hidden
+                                className={cn(
+                                    'size-1.5 shrink-0 rounded-full transition-colors',
+                                    capsule.active ? 'bg-primary' : 'bg-muted-foreground/45'
+                                )}
+                            />
+                            <span className="truncate">{capsule.label}</span>
+                        </button>
+                    ))}
+                </div>
             </>}
         </div>
     );

@@ -15,7 +15,7 @@ import { providerFilters, dateRangeShortcuts, DATE_RANGE_MAX_DAYS, localDateInpu
 
 import type { useLogPageState } from './use-log-page-state';
 export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
-    const { t, isAdmin, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, setEntryPreset, requestSource, setRequestSource, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, setModelPickerOpen, setModelSearchQuery, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef, canGoPrevPage, canGoNextPage, hasPagination } = state;
+    const { t, isAdmin, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, setEntryPreset, requestSource, setRequestSource, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, setModelPickerOpen, setModelSearchQuery, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, retriedOnly, setRetriedOnly, retriedParam, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef, canGoPrevPage, canGoNextPage, hasPagination } = state;
     const handleSelectEndpoint = (value: string) => {
         setSelectedEndpoint(value);
         setCurrentPage(1);
@@ -51,12 +51,13 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         setModelSearchQuery('');
         setModelPickerOpen(false);
         setSeverityFilter('all');
+        setRetriedOnly(false);
         setMismatchFilter('all');
         setSearchKeyword('');
         setStartDate(defaultRange.startDate);
         setEndDate(defaultRange.endDate);
         setCurrentPage(1);
-    }, [defaultRange, setEntryPreset, setRequestSource]);
+    }, [defaultRange, setEntryPreset, setRequestSource, setRetriedOnly]);
     const isDefaultRange = startDate === defaultRange.startDate && endDate === defaultRange.endDate;
     // 有任何非默认筛选在生效（决定是否显示「重置」+ 空状态提示是否算「被筛掉」）。
     const hasActiveFilter =
@@ -67,6 +68,7 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         !!selectedUserID ||
         !!effectiveSelectedAPIKeyID ||
         severityFilter !== 'all' ||
+        retriedParam ||
         mismatchFilter !== 'all' ||
         !!searchKeyword.trim() ||
         !isDefaultRange;
@@ -74,6 +76,7 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         (selectedEndpoint ? 1 : 0) +
         (selectedProvider ? 1 : 0) +
         (requestSource ? 1 : 0) +
+        (retriedParam ? 1 : 0) +
         (isAdmin && mismatchFilter !== 'all' ? 1 : 0);
 
     // 「生效筛选」药丸：把当前每一维筛选摊开成一个可一键删除的小标签，让人清楚现在到底在看什么。
@@ -91,6 +94,7 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
     if (selectedProvider) activePills.push({ key: 'prov', label: t('list.chips.provider', { value: providerFilters.find((p) => p.value === selectedProvider)?.label ?? selectedProvider }), onClear: () => { setSelectedProvider(''); setCurrentPage(1); } });
     if (selectedModel) activePills.push({ key: 'mod', label: t('list.chips.model', { model: selectedModel }), onClear: () => { setSelectedModel(''); setCurrentPage(1); } });
     if (severityFilter !== 'all') activePills.push({ key: 'sev', label: t('list.chips.status', { value: t(`list.filters.${severityFilter}`) }), onClear: () => { setSeverityFilter('all'); setCurrentPage(1); } });
+    if (retriedParam) activePills.push({ key: 'retried', label: t('list.filters.retriedOnly'), onClear: () => { setRetriedOnly(false); setCurrentPage(1); } });
     if (mismatchFilter !== 'all') activePills.push({ key: 'mismatch', label: t(`list.filters.${mismatchFilter}`), onClear: () => { setMismatchFilter('all'); setCurrentPage(1); } });
     if (selectedUserID) activePills.push({ key: 'user', label: t('list.chips.user', { name: users.find((u) => u.id === selectedUserID)?.username ?? String(selectedUserID) }), onClear: () => { setSelectedUserID(undefined); setCurrentPage(1); } });
     if (effectiveSelectedAPIKeyID) activePills.push({ key: 'key', label: t('list.chips.key', { name: selectedAPIKey?.name ?? String(effectiveSelectedAPIKeyID) }), onClear: () => { setSelectedAPIKeyID(undefined); setCurrentPage(1); } });
@@ -153,7 +157,7 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         endpoint: selectedEndpoint || undefined,
         provider: selectedProvider || undefined,
         model: selectedModel || undefined,
-        retried: false,
+        retried: retriedParam,
         hideModelTest: false,
         upstreamModelMismatch: mismatchParam,
         // 列表真空时才需要「不限日期一共有多少」。只取一次：这条查询没有时间范围，
@@ -190,7 +194,7 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
                 model: selectedModel || undefined,
                 search: deferredSearch || undefined,
                 severity: severityFilter === 'all' ? undefined : severityFilter,
-                retried: false,
+                retried: retriedParam,
                 hide_model_test: false,
                 upstream_model_mismatch: mismatchParam,
             },
@@ -207,7 +211,7 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
                 },
     }
         );
-    }, [deferredSearch, effectiveSelectedAPIKeyID, endTime, exportLogs, mismatchParam, requestSource, selectedEndpoint, selectedModel, selectedProvider, selectedUserID, severityFilter, startTime]);
+    }, [deferredSearch, effectiveSelectedAPIKeyID, endTime, exportLogs, mismatchParam, requestSource, retriedParam, selectedEndpoint, selectedModel, selectedProvider, selectedUserID, severityFilter, startTime]);
 
     // 详情弹窗的「左右键连着翻」：翻到页边界时自动拉下一页，把分页缝掉。
     const {

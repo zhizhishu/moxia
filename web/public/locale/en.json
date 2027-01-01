@@ -1406,6 +1406,7 @@
         "source": "Source",
         "allSources": "All sources",
         "sourceMcp": "From MCP",
+        "retriedOnly": "Retried",
         "userHistory": "All users",
         "keyHistory": "All API keys",
         "nameOrID": "Name or historical ID",

@@ -106,6 +106,7 @@ export function useLogPageState() {
     const [endDate, setEndDate] = useState(entryPreset?.endDate ?? defaultRange.endDate);
     // 严重程度是服务端过滤，翻页/总数都对得上。
     const [severityFilter, setSeverityFilter] = useState<LogSeverityFilter>('all');
+    const [retriedOnly, setRetriedOnly] = useState(false);
     const [mismatchFilter, setMismatchFilter] = useState<'all' | 'mismatch' | 'match'>('all');
     const [searchKeyword, setSearchKeyword] = useState(entryPreset?.search ?? '');
     const [directRequest, setDirectRequest] = useState<string>();
@@ -159,6 +160,7 @@ export function useLogPageState() {
     const effectiveSelectedAPIKeyID = selectedAPIKeyID;
     // 从仪表盘带着统计时区的起止进来、日期没改过：按那个精确范围查，不按浏览器时区切天。
     const { startTime, endTime } = entryTimeRange(entryPreset, startDate, endDate) ?? resolveLogTimeRange(startDate, endDate);
+    const retriedParam = isAdmin && retriedOnly;
     const mismatchParam = isAdmin && mismatchFilter !== 'all' ? mismatchFilter === 'mismatch' : undefined;
 
     // 全量严重程度计数（成功/警告/错误 + 总数）。与列表查询共享过滤参数，不含
@@ -172,7 +174,7 @@ export function useLogPageState() {
         model: selectedModel || undefined,
         startTime,
         endTime,
-        retried: false,
+        retried: retriedParam,
         hideModelTest: false,
         search: deferredSearch || undefined,
         upstreamModelMismatch: mismatchParam,
@@ -218,7 +220,7 @@ export function useLogPageState() {
         model: selectedModel || undefined,
         startTime,
         endTime,
-        retried: false,
+        retried: retriedParam,
         hideModelTest: false,
         search: deferredSearch || undefined,
         upstreamModelMismatch: mismatchParam,
@@ -254,7 +256,7 @@ export function useLogPageState() {
         severity: severityFilter === 'all' ? undefined : severityFilter,
         startTime,
         endTime,
-        retried: false,
+        retried: retriedParam,
         hideModelTest: false,
         search: deferredSearch || undefined,
         upstreamModelMismatch: mismatchParam,
@@ -389,5 +391,5 @@ export function useLogPageState() {
         return parts.length > 0 ? parts.join(' · ') : undefined;
     }, [availableModelOptions, modelFacets.hasMore, modelFacets.isError, modelFacets.isFetching, modelFacets.source, modelPickerOpen, t]);
 
-    return { t, isAdmin, directRequest, setDirectRequest, todayLabel, defaultRange, listScrollerRef, detailSnapshot, setDetailSnapshot, detailDialogOpen, setDetailDialogOpen, listShellRef, autoRefresh, autoRefreshFlushMs, autoRefreshPollMs, freshLogIDs, setFreshLogIDs, handleLiveInserted, logPanel, setLogPanel, entryPreset, setEntryPreset, requestSource, setRequestSource, selectedUserID, setSelectedUserID, selectedAPIKeyID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, mobileFiltersOpen, setMobileFiltersOpen, desktopMoreOpen, setDesktopMoreOpen, debouncedSearch, deferredSearch, isLiveMode, currentPage, setCurrentPage, pageJumpInput, setPageJumpInput, sensitiveVisible, setSensitiveVisible, users, apiKeys, exportLogs, exportBytes, setExportBytes, exportAbortRef, requestStates, requestStateConnected, settings, setSetting, persistenceOff, handleEnablePersistence, apiKeysForSelectedUser, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, countsPending, refreshCounts, LOG_PAGE_SIZE, activeTotal, totalPages, canGoPrevPage, canGoNextPage, hasPagination, logs, hasMore, isLoading, isLoadingMore, isRefreshing, isFetching, isQueryError, isConnected, streamError, loadMore, pendingLogCount, pendingOverflow, isLiveFrozen, isResumingLive, freezeLiveInsert, resumeLiveInsert, logsRef, availableModelOptions, modelPickerOpen, setModelPickerOpen, modelSearchQuery, setModelSearchQuery, modelFacetsLoading, modelFacetsFooterHint };
+    return { t, isAdmin, directRequest, setDirectRequest, todayLabel, defaultRange, listScrollerRef, detailSnapshot, setDetailSnapshot, detailDialogOpen, setDetailDialogOpen, listShellRef, autoRefresh, autoRefreshFlushMs, autoRefreshPollMs, freshLogIDs, setFreshLogIDs, handleLiveInserted, logPanel, setLogPanel, entryPreset, setEntryPreset, requestSource, setRequestSource, selectedUserID, setSelectedUserID, selectedAPIKeyID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, retriedOnly, setRetriedOnly, retriedParam, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, mobileFiltersOpen, setMobileFiltersOpen, desktopMoreOpen, setDesktopMoreOpen, debouncedSearch, deferredSearch, isLiveMode, currentPage, setCurrentPage, pageJumpInput, setPageJumpInput, sensitiveVisible, setSensitiveVisible, users, apiKeys, exportLogs, exportBytes, setExportBytes, exportAbortRef, requestStates, requestStateConnected, settings, setSetting, persistenceOff, handleEnablePersistence, apiKeysForSelectedUser, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, countsPending, refreshCounts, LOG_PAGE_SIZE, activeTotal, totalPages, canGoPrevPage, canGoNextPage, hasPagination, logs, hasMore, isLoading, isLoadingMore, isRefreshing, isFetching, isQueryError, isConnected, streamError, loadMore, pendingLogCount, pendingOverflow, isLiveFrozen, isResumingLive, freezeLiveInsert, resumeLiveInsert, logsRef, availableModelOptions, modelPickerOpen, setModelPickerOpen, modelSearchQuery, setModelSearchQuery, modelFacetsLoading, modelFacetsFooterHint };
 }

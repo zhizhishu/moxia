@@ -1406,6 +1406,7 @@
         "source": "來源",
         "allSources": "全部來源",
         "sourceMcp": "來自 MCP",
+        "retriedOnly": "僅重試",
         "userHistory": "全部使用者",
         "keyHistory": "全部 API Key",
         "nameOrID": "名稱或歷史 ID",
