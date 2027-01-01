@@ -15,7 +15,7 @@ import { providerFilters, dateRangeShortcuts, DATE_RANGE_MAX_DAYS, localDateInpu
 
 import type { useLogPageState } from './use-log-page-state';
 export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
-    const { t, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, setEntryPreset, requestSource, setRequestSource, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, setModelPickerOpen, setModelSearchQuery, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef, canGoPrevPage, canGoNextPage, hasPagination } = state;
+    const { t, isAdmin, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, setEntryPreset, requestSource, setRequestSource, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, setModelPickerOpen, setModelSearchQuery, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef, canGoPrevPage, canGoNextPage, hasPagination } = state;
     const handleSelectEndpoint = (value: string) => {
         setSelectedEndpoint(value);
         setCurrentPage(1);
@@ -70,6 +70,11 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         mismatchFilter !== 'all' ||
         !!searchKeyword.trim() ||
         !isDefaultRange;
+    const advancedFilterCount =
+        (selectedEndpoint ? 1 : 0) +
+        (selectedProvider ? 1 : 0) +
+        (requestSource ? 1 : 0) +
+        (isAdmin && mismatchFilter !== 'all' ? 1 : 0);
 
     // 「生效筛选」药丸：把当前每一维筛选摊开成一个可一键删除的小标签，让人清楚现在到底在看什么。
     // 文案一律走 log.list.chips.*（三个语言包同键、占位符一致），这里只决定放哪些维度。
@@ -358,5 +363,5 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         return mobilePagination;
     }, [allTimeCounts?.total, allTimeCountsError, canGoNextPage, canGoPrevPage, currentPage, filteredLogs.length, hasActiveFilter, hasMore, handleResetFilters, hasPagination, isLoading, isLoadingMore, isQueryError, loadMore, t, totalPages]);
 
-    return { handleSelectEndpoint, handleSelectProvider, handleSelectModel, applyDateRangeShortcut, handleResetFilters, isDefaultRange, hasActiveFilter, activePills, activeDateShortcut, calendarSelected, todayDate, calendarEarliest, handleCalendarSelect, badgeCount, filteredLogs, historyLogIDs, listIsEmpty, allTimeCounts, allTimeCountsError, refreshAllTimeCounts, canLoadMore, handleReachEnd, handleRefresh, handleExport, detailActiveId, openDetail, closeDetail, navigateDetail, detailCanPrev, detailCanNext, focusLogRow, onDetailOpenChange, renderLogCard, getLogRowClassName, showPendingLogs, getLogRowKey, footer };
+    return { handleSelectEndpoint, handleSelectProvider, handleSelectModel, applyDateRangeShortcut, handleResetFilters, isDefaultRange, hasActiveFilter, advancedFilterCount, activePills, activeDateShortcut, calendarSelected, todayDate, calendarEarliest, handleCalendarSelect, badgeCount, filteredLogs, historyLogIDs, listIsEmpty, allTimeCounts, allTimeCountsError, refreshAllTimeCounts, canLoadMore, handleReachEnd, handleRefresh, handleExport, detailActiveId, openDetail, closeDetail, navigateDetail, detailCanPrev, detailCanNext, focusLogRow, onDetailOpenChange, renderLogCard, getLogRowClassName, showPendingLogs, getLogRowKey, footer };
 }

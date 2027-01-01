@@ -1359,8 +1359,8 @@
       "loadMoreForFilter": "Load older logs",
       "refresh": "Refresh",
       "streamError": "Live disconnected",
-      "searchPlaceholder": "Search log ID, key, or error…",
-      "searchPlaceholderUser": "Search log ID, key, model, or path…",
+      "searchPlaceholder": "Search ID, key, or error…",
+      "searchPlaceholderUser": "Search ID, key, or model…",
       "searchTitle": "Search users, keys, models, channels, endpoints, paths, or errors. Numbers also match log and channel IDs.",
       "searchTitleUser": "Search by log ID, key name, requested model, endpoint, path, or session key.",
       "clearSearch": "Clear search",
@@ -1448,7 +1448,12 @@
         "modelsMemorySource": "Recent in-memory logs only",
         "modelsLiveRecent": "Newly seen live",
         "modelsErrorHint": "Model list failed to load; type a model name to filter"
-      }
+      },
+      "confirmFilters": "Done",
+      "moreFilters": "More filters",
+      "lessFilters": "Fewer filters",
+      "sectionTimeStatus": "Time & status",
+      "sectionDimensions": "Filter criteria"
     },
     "card": {
       "autoRescue": "Auto-rescued",

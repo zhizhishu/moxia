@@ -22,6 +22,7 @@ import { logger } from '@/lib/logger';
 import { Button } from '@/components/ui/button';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { BOOT_EVENT_NAME, installGlobalChunkRecovery } from '@/lib/client-recovery';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 const AdminPet = dynamic(() => import('./modules/admin-pet').then(m => m.AdminPet), { ssr: false });
 
@@ -35,6 +36,7 @@ export function AppContainer() {
     const t = useTranslations('navbar');
     const loginT = useTranslations('login.button');
     const queryClient = useQueryClient();
+    const isMobile = useIsMobile();
     const [showLogin, setShowLogin] = useState(false);
 
     // Logo 动画完成状态
@@ -374,6 +376,8 @@ export function AppContainer() {
         ? ((allowed as readonly string[]).includes(activeItem) ? activeItem : 'home')
         : 'home';
     const activeRouteTitle = t(activeRoute);
+    // 手机端渠道页将顶栏（Logo + 标题 + 搜索/筛选/新建工具栏）并入渠道列表自身的单一滚动容器，下滑时与方案/协议筛选一起滚走。
+    const hideShellHeader = isMobile && isAuthenticated && activeRoute === 'channel';
 
     // 主界面
     return (
@@ -383,41 +387,43 @@ export function AppContainer() {
         >
             {isAuthenticated && <NavBar activeItem={activeItem} setActiveItem={setActiveItem} />}
             {isAuthenticated && <CommandPalette />}
+            {isAuthenticated && isAdmin && !isAPIKeyAuth && user?.role === 'admin' && user.id > 0 && (
+                <AdminPet key={user.id} userID={user.id} route={activeRoute} />
+            )}
             <main className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-                <header className="flex h-14 flex-none items-center gap-2 px-1 sm:px-2 md:my-6 md:h-auto">
-                    {/* 手机上 logo 用原生 32px 实例，桌面另挂一个 48px 实例：两个尺寸都交给 Logo 自己的
-                        size 决定，不再用外层容器缩放 / 裁切（不致于把 viewBox 裁坏）。两个实例都不传 animate，
-                        不会额外触发绘制动画。 */}
-                    <div className="shrink-0 md:hidden">
-                        <Logo size={32} />
-                    </div>
-                    <div className="hidden shrink-0 md:block">
-                        <Logo size={48} />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                        <div key={activeRoute} className="app-route-fade flex min-w-0 items-center">
-                            <span className="truncate text-xl font-bold md:mt-1 md:text-3xl">{activeRouteTitle}</span>
+                {!hideShellHeader && (
+                    <header className="flex h-14 flex-none items-center gap-2 px-1 sm:px-2 md:my-6 md:h-auto">
+                        {/* 手机上 logo 用原生 32px 实例，桌面另挂一个 48px 实例：两个尺寸都交给 Logo 自己的
+                            size 决定，不再用外层容器缩放 / 裁切（不致于把 viewBox 裁坏）。两个实例都不传 animate，
+                            不会额外触发绘制动画。 */}
+                        <div className="shrink-0 md:hidden">
+                            <Logo size={32} />
                         </div>
-                    </div>
-                    <div className="ml-auto flex h-11 shrink-0 items-center gap-1">
-                        {isAuthenticated ? (
-                            <>
-                                {/* 手机上不占顶栏：全局搜索入口收进底栏「更多」抽屉顶部。 */}
-                                <div className="hidden md:flex">
-                                    <CommandSearchButton />
-                                </div>
-                                <Toolbar />
-                                {isAdmin && !isAPIKeyAuth && user?.role === 'admin' && user.id > 0 && (
-                                    <AdminPet key={user.id} userID={user.id} route={activeRoute} />
-                                )}
-                            </>
-                        ) : (
-                            <Button variant="outline" size="sm" className="rounded-xl" onClick={() => setShowLogin(true)}>
-                                {loginT('submit')}
-                            </Button>
-                        )}
-                    </div>
-                </header>
+                        <div className="hidden shrink-0 md:block">
+                            <Logo size={48} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                            <div key={activeRoute} className="app-route-fade flex min-w-0 items-center">
+                                <span className="truncate text-xl font-bold md:mt-1 md:text-3xl">{activeRouteTitle}</span>
+                            </div>
+                        </div>
+                        <div className="ml-auto flex h-11 shrink-0 items-center gap-1">
+                            {isAuthenticated ? (
+                                <>
+                                    {/* 手机上不占顶栏：全局搜索入口收进底栏「更多」抽屉顶部。 */}
+                                    <div className="hidden md:flex">
+                                        <CommandSearchButton />
+                                    </div>
+                                    <Toolbar />
+                                </>
+                            ) : (
+                                <Button variant="outline" size="sm" className="rounded-xl" onClick={() => setShowLogin(true)}>
+                                    {loginT('submit')}
+                                </Button>
+                            )}
+                        </div>
+                    </header>
+                )}
                 <div key={activeRoute} className="app-route-fade h-full min-h-0 flex-1">
                     <ErrorBoundary resetKey={activeRoute} routeId={activeRoute}>
                         <Suspense fallback={<div className="flex h-full min-h-64 items-center justify-center text-sm text-muted-foreground">加载中...</div>}>

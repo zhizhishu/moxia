@@ -6,7 +6,8 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useChannelList, useChannelRPMs, channelRPMOf } from '@/api/endpoints/channel';
 import { useAccessPlanList } from '@/api/endpoints/access-plan';
 import { Card } from './Card';
-import { useSearchStore, useToolbarViewOptionsStore } from '@/components/modules/toolbar';
+import Logo from '@/components/modules/logo';
+import { Toolbar, useSearchStore, useToolbarViewOptionsStore } from '@/components/modules/toolbar';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
 import { PillTabButton } from '@/components/common/PillTabButton';
 import {
@@ -157,6 +158,19 @@ export function Channel() {
     const { data: rpmData } = useChannelRPMs(channelIds);
 
     const mobile = useIsMobile();
+    const mobileTopBar = (
+        <div data-channel-mobile-header className="flex h-14 items-center gap-2">
+            <div className="shrink-0">
+                <Logo size={32} />
+            </div>
+            <div className="min-w-0 flex-1">
+                <span className="block truncate text-xl font-bold">{tPlan('channel')}</span>
+            </div>
+            <div className="ml-auto flex h-11 shrink-0 items-center gap-1">
+                <Toolbar />
+            </div>
+        </div>
+    );
     const filters = (
         <div className="flex w-full min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2 py-1 shadow-xs max-md:rounded-2xl max-md:py-2">
             {showPlanFilter && (
@@ -215,6 +229,7 @@ export function Channel() {
     if (filteredChannels.length === 0) {
         return (
             <div ref={mobile ? followDock : undefined} className="h-full min-w-0 space-y-3 overflow-y-auto overscroll-y-contain max-md:px-1 max-md:pb-[calc(var(--mobile-nav-height)+1rem+var(--channel-dock-lift,0px))]">
+                {mobile && mobileTopBar}
                 {filters}
                 <div className="rounded-3xl border border-dashed border-border bg-card p-10 text-center">
                     <p className="text-sm font-semibold text-foreground">
@@ -243,7 +258,7 @@ export function Channel() {
             {!mobile && <div className="min-w-0 shrink-0">{filters}</div>}
             <div className="min-h-0 w-full min-w-0 flex-1">
                 <VirtualizedGrid
-                    header={mobile ? <div className="pb-3">{filters}</div> : null}
+                    header={mobile ? <div className="flex flex-col gap-2 pb-3">{mobileTopBar}{filters}</div> : null}
                     scrollClassName={mobile ? 'rounded-none' : undefined}
                     items={filteredChannels}
                     layout={layout}

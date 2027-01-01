@@ -47,9 +47,11 @@ export type LogFilterBarState = {
 
 // 手机弹层 2 列（每个控件满格）；44px 触控底线显式写在每个 trigger 上，不靠控件内部默认值。
 // 桌面 md:contents 后每个控件固定 8.5rem，不挤压搜索框的最小宽度。
-const triggerClass = 'min-h-11 w-full min-w-0 rounded-xl bg-background md:min-h-9 md:gap-1 md:px-2';
+const triggerClass = 'min-h-11 w-full min-w-0 rounded-lg bg-background md:min-h-9 md:gap-1 md:px-2';
 
-export function LogFilterBar({ state }: { state: LogFilterBarState }) {
+export type LogFilterBarGroup = 'all' | 'primary' | 'advanced';
+
+export function LogFilterBar({ state, group = 'all' }: { state: LogFilterBarState; group?: LogFilterBarGroup }) {
     const {
         t,
         isAdmin,
@@ -94,9 +96,12 @@ export function LogFilterBar({ state }: { state: LogFilterBarState }) {
         [t]
     );
 
+    const showPrimary = group === 'all' || group === 'primary';
+    const showAdvanced = group === 'all' || group === 'advanced';
+
     return (
         <div className="grid min-w-0 grid-cols-2 gap-2 md:contents">
-            {isAdmin && <>
+            {showPrimary && isAdmin && <>
                 <LogHistoryIDPicker label={t('list.filters.userHistory')} hint={t('list.filters.nameOrID')}
                     choices={state.users.map(({ id, username }) => ({ id, name: username }))}
                     value={state.selectedUserID} className={triggerClass}
@@ -105,79 +110,83 @@ export function LogFilterBar({ state }: { state: LogFilterBarState }) {
                     choices={state.apiKeysForSelectedUser} value={state.selectedAPIKeyID} className={triggerClass}
                     onChange={(id) => { state.setSelectedAPIKeyID(id); setCurrentPage(1); }} />
             </>}
-            <SearchableSelect
-                ariaLabel={t('list.filters.endpoint')}
-                value={selectedEndpoint}
-                onValueChange={handleSelectEndpoint}
-                options={endpointOptions}
-                placeholder={t('list.filters.allEndpoints')}
-                searchPlaceholder={t('list.filters.searchEndpoint')}
-                contentClassName="md:min-w-56"
-                className={triggerClass}
-            />
-            <SearchableSelect
-                ariaLabel={t('list.filters.provider')}
-                value={selectedProvider}
-                onValueChange={handleSelectProvider}
-                options={providerOptions}
-                placeholder={t('list.filters.allProviders')}
-                searchPlaceholder={t('list.filters.searchProvider')}
-                contentClassName="md:min-w-56"
-                className={triggerClass}
-            />
-            <SearchableSelect
-                ariaLabel={t('list.filters.model')}
-                value={selectedModel}
-                onValueChange={handleSelectModel}
-                options={availableModelOptions}
-                placeholder={t('list.filters.allModels')}
-                searchPlaceholder={t('list.filters.searchModel')}
-                contentClassName="md:min-w-56"
-                emptyText={t('list.filters.noMatchingModels')}
-                searchQuery={modelSearchQuery}
-                onSearchQueryChange={setModelSearchQuery}
-                onOpenChange={setModelPickerOpen}
-                // 候选由 state 侧按 facets 远程搜索，组件不再二次本地过滤。
-                remoteSearch
-                loading={modelFacetsLoading}
-                footerHint={modelFacetsFooterHint}
-                allowCustomValue
-                customValueLabel={(query) => t('list.filters.useCustomModel', { model: query })}
-                className={triggerClass}
-            />
-            <Select value={requestSource ?? 'all'} onValueChange={(next) => {
-                setRequestSource(next === 'mcp' ? 'mcp' : undefined);
-                setCurrentPage(1);
-            }}>
-                <SelectTrigger aria-label={t('list.filters.source')} className={triggerClass}>
-                    <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                    <SelectItem value="all">{t('list.filters.allSources')}</SelectItem>
-                    <SelectItem value="mcp">{t('list.filters.sourceMcp')}</SelectItem>
-                </SelectContent>
-            </Select>
-            {isAdmin && (
-                <Select
-                    value={mismatchFilter}
-                    onValueChange={(next) => {
-                        setMismatchFilter(next as 'all' | 'mismatch' | 'match');
-                        setCurrentPage(1);
-                    }}
-                >
-                    <SelectTrigger
-                        aria-label={t('list.filters.echo')}
-                        className={triggerClass + ' max-md:col-span-2'}
-                    >
+            {showPrimary && (
+                <SearchableSelect
+                    ariaLabel={t('list.filters.model')}
+                    value={selectedModel}
+                    onValueChange={handleSelectModel}
+                    options={availableModelOptions}
+                    placeholder={t('list.filters.allModels')}
+                    searchPlaceholder={t('list.filters.searchModel')}
+                    contentClassName="md:min-w-56"
+                    emptyText={t('list.filters.noMatchingModels')}
+                    searchQuery={modelSearchQuery}
+                    onSearchQueryChange={setModelSearchQuery}
+                    onOpenChange={setModelPickerOpen}
+                    // 候选由 state 侧按 facets 远程搜索，组件不再二次本地过滤。
+                    remoteSearch
+                    loading={modelFacetsLoading}
+                    footerHint={modelFacetsFooterHint}
+                    allowCustomValue
+                    customValueLabel={(query) => t('list.filters.useCustomModel', { model: query })}
+                    className={triggerClass}
+                />
+            )}
+            {showAdvanced && <>
+                <SearchableSelect
+                    ariaLabel={t('list.filters.endpoint')}
+                    value={selectedEndpoint}
+                    onValueChange={handleSelectEndpoint}
+                    options={endpointOptions}
+                    placeholder={t('list.filters.allEndpoints')}
+                    searchPlaceholder={t('list.filters.searchEndpoint')}
+                    contentClassName="md:min-w-56"
+                    className={triggerClass}
+                />
+                <SearchableSelect
+                    ariaLabel={t('list.filters.provider')}
+                    value={selectedProvider}
+                    onValueChange={handleSelectProvider}
+                    options={providerOptions}
+                    placeholder={t('list.filters.allProviders')}
+                    searchPlaceholder={t('list.filters.searchProvider')}
+                    contentClassName="md:min-w-56"
+                    className={triggerClass}
+                />
+                <Select value={requestSource ?? 'all'} onValueChange={(next) => {
+                    setRequestSource(next === 'mcp' ? 'mcp' : undefined);
+                    setCurrentPage(1);
+                }}>
+                    <SelectTrigger aria-label={t('list.filters.source')} className={triggerClass}>
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                        <SelectItem value="all">{t('list.filters.echoAll')}</SelectItem>
-                        <SelectItem value="mismatch">{t('list.filters.mismatch')}</SelectItem>
-                        <SelectItem value="match">{t('list.filters.match')}</SelectItem>
+                        <SelectItem value="all">{t('list.filters.allSources')}</SelectItem>
+                        <SelectItem value="mcp">{t('list.filters.sourceMcp')}</SelectItem>
                     </SelectContent>
                 </Select>
-            )}
+                {isAdmin && (
+                    <Select
+                        value={mismatchFilter}
+                        onValueChange={(next) => {
+                            setMismatchFilter(next as 'all' | 'mismatch' | 'match');
+                            setCurrentPage(1);
+                        }}
+                    >
+                        <SelectTrigger
+                            aria-label={t('list.filters.echo')}
+                            className={triggerClass + ' max-md:col-span-2'}
+                        >
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="all">{t('list.filters.echoAll')}</SelectItem>
+                            <SelectItem value="mismatch">{t('list.filters.mismatch')}</SelectItem>
+                            <SelectItem value="match">{t('list.filters.match')}</SelectItem>
+                        </SelectContent>
+                    </Select>
+                )}
+            </>}
         </div>
     );
 }

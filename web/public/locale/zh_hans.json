@@ -1359,8 +1359,8 @@
       "loadMoreForFilter": "加载更早日志",
       "refresh": "刷新",
       "streamError": "实时已断开",
-      "searchPlaceholder": "搜索日志 ID、Key 或错误信息…",
-      "searchPlaceholderUser": "搜索日志 ID、Key、模型或路径…",
+      "searchPlaceholder": "搜索 ID、Key 或报错…",
+      "searchPlaceholderUser": "搜索 ID、Key 或模型…",
       "searchTitle": "搜用户、Key、模型、渠道、接口、路径或错误。纯数字也会匹配日志和渠道 ID。",
       "searchTitleUser": "搜日志 ID、Key 名、请求模型、端点、路径或会话 Key。",
       "clearSearch": "清空搜索",
@@ -1448,7 +1448,12 @@
         "modelsMemorySource": "仅包含近期内存日志",
         "modelsLiveRecent": "实时新出现",
         "modelsErrorHint": "模型列表加载失败，可直接输入模型名筛选"
-      }
+      },
+      "confirmFilters": "确定",
+      "moreFilters": "更多筛选",
+      "lessFilters": "收起筛选",
+      "sectionTimeStatus": "时间与状态",
+      "sectionDimensions": "筛选维度"
     },
     "card": {
       "autoRescue": "自动救援",

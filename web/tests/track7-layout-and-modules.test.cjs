@@ -183,7 +183,9 @@ function renderChannelPage() {
         },
         '@/api/endpoints/access-plan': { useAccessPlanList: () => ({ data: [] }) },
         './Card': { Card: 'Card' },
+        '@/components/modules/logo': { __esModule: true, default: 'Logo' },
         '@/components/modules/toolbar': {
+            Toolbar: 'Toolbar',
             useSearchStore: (selector) => selector({ getSearchTerm: () => '' }),
             useToolbarViewOptionsStore: (selector) => selector({
                 getLayout: () => 'grid', getSortField: () => 'id', getSortOrder: () => 'asc', channelFilter: 'all',

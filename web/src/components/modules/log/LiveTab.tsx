@@ -433,17 +433,27 @@ export function LiveTab() {
                     <DialogHeader>
                         <DialogTitle className="text-sm">{tLog('list.filtersTitle')}</DialogTitle>
                     </DialogHeader>
-                    <div className="flex min-w-0 flex-col gap-2 overflow-y-auto overscroll-contain">
+                    <div className="flex min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain">
                         <div className="flex min-w-0 flex-col gap-2">{filterFields}</div>
-                        <Button
-                            variant="outline"
-                            onClick={clearFilters}
-                            disabled={activeFilterCount === 0}
-                            className="h-12 gap-2 rounded-lg text-xs"
-                        >
-                            <RotateCcw className="size-4" />
-                            <span>{tLog('list.reset')}</span>
-                        </Button>
+                        <div className="flex items-center gap-2 border-t border-border pt-3">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={clearFilters}
+                                disabled={activeFilterCount === 0}
+                                className="h-11 shrink-0 gap-1 rounded-lg px-4 text-sm font-medium"
+                            >
+                                <RotateCcw className="size-3.5" />
+                                <span>{tLog('list.reset')}</span>
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={() => setMobileFiltersOpen(false)}
+                                className="h-11 flex-1 rounded-lg text-sm font-medium"
+                            >
+                                {tLog('list.confirmFilters')}
+                            </Button>
+                        </div>
                     </div>
                 </DialogContent>
             </Dialog>

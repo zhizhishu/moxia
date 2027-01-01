@@ -97,6 +97,7 @@ export function VirtualizedGrid<T>({
     const containerRef = useRef<HTMLDivElement | null>(null);
     const reachEndTriggeredRef = useRef(false);
     const hasHeader = header != null;
+    const shouldVirtualize = items.length > NON_VIRTUAL_MAX;
     const headerRef = useRef<HTMLDivElement | null>(null);
     const [headerHeight, setHeaderHeight] = useState(0);
     const margin = hasHeader ? headerHeight : 0;
@@ -134,7 +135,7 @@ export function VirtualizedGrid<T>({
         return () => {
             observer.disconnect();
         };
-    }, [hasHeader]);
+    }, [hasHeader, shouldVirtualize]);
 
     const columnCount = useMemo(() => {
         if (layout === 'list') return 1;
@@ -196,7 +197,6 @@ export function VirtualizedGrid<T>({
     }, [onReachEnd, reachEndEnabled, itemRowCount, reachEndOffset, virtualRows]);
 
     // 小列表走平铺渲染（见 NON_VIRTUAL_MAX 注释）：彻底避开虚拟化的测量-缓存腐坏，绝不重叠。
-    const shouldVirtualize = items.length > NON_VIRTUAL_MAX;
 
     // 平铺模式下用滚动位置近似触发「到底加载更多」，行为对齐虚拟模式的 onReachEnd。
     const handlePlainScroll = useCallback(() => {

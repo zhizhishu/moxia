@@ -1359,8 +1359,8 @@
       "loadMoreForFilter": "載入更早日誌",
       "refresh": "重新整理",
       "streamError": "即時已斷線",
-      "searchPlaceholder": "搜尋記錄 ID、Key 或錯誤訊息…",
-      "searchPlaceholderUser": "搜尋記錄 ID、Key、模型或路徑…",
+      "searchPlaceholder": "搜尋 ID、Key 或報錯…",
+      "searchPlaceholderUser": "搜尋 ID、Key 或模型…",
       "searchTitle": "搜尋使用者、Key、模型、渠道、介面、路徑或錯誤。純數字也會比對記錄和渠道 ID。",
       "searchTitleUser": "搜尋日誌 ID、Key 名稱、請求模型、端點、路徑或工作階段 Key。",
       "clearSearch": "清除搜尋",
@@ -1448,7 +1448,12 @@
         "modelsMemorySource": "僅包含近期記憶體日誌",
         "modelsLiveRecent": "即時新出現",
         "modelsErrorHint": "模型列表載入失敗，可直接輸入模型名稱篩選"
-      }
+      },
+      "confirmFilters": "確定",
+      "moreFilters": "更多篩選",
+      "lessFilters": "收起篩選",
+      "sectionTimeStatus": "時間與狀態",
+      "sectionDimensions": "篩選維度"
     },
     "card": {
       "autoRescue": "自動救援",

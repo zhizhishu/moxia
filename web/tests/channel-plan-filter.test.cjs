@@ -186,7 +186,9 @@ function mountChannelPage({ channels, plans, searchTerm = '', mobile = false }) 
         },
         '@/api/endpoints/access-plan': { useAccessPlanList: () => ({ data: state.plans }) },
         './Card': { Card: 'Card' },
+        '@/components/modules/logo': { __esModule: true, default: 'Logo' },
         '@/components/modules/toolbar': {
+            Toolbar: 'Toolbar',
             useSearchStore: (selector) => selector({ getSearchTerm: (page) => (page === 'channel' ? state.searchTerm : '') }),
             useToolbarViewOptionsStore: (selector) => selector({
                 getLayout: () => 'grid',
@@ -279,7 +281,12 @@ test('手机方案与协议筛选共享列表的滚动容器，桌面保留原�
         const filters = mobile ? grid.props.header : tree;
         assert.ok(rowOf(filters, 'navbar.access-plan'));
         assert.ok(rowOf(filters, 'channel.list.endpointFilter'));
-        if (mobile) assert.equal(collect(tree, n => n.type === PILL).length, 0, '不能多留一份固定筛选');
+        const mobileHeader = collect(filters, n => n.props?.['data-channel-mobile-header'] === true);
+        assert.equal(mobileHeader.length, mobile ? 1 : 0, '手机端将渠道顶栏并入列表滚动区头部，桌面端不重复挂载');
+        if (mobile) {
+            assert.equal(collect(mobileHeader[0], n => n.type === 'Toolbar').length, 1);
+            assert.equal(collect(tree, n => n.type === PILL).length, 0, '不能多留一份固定筛选');
+        }
     }
 });
 
