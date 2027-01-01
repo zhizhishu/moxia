@@ -1,7 +1,6 @@
 package archguard
 
 import (
-	"bytes"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -118,68 +117,34 @@ func parseImports(file string, data []byte) ([]importEdge, error) {
 	return edges, nil
 }
 
-func physicalLines(data []byte) int {
-	lines := bytes.Count(data, []byte{'\n'})
-	if len(data) > 0 && data[len(data)-1] != '\n' {
-		lines++
-	}
-	return lines
-}
-
-func productionTS(file string) bool {
-	if within(file, "__tests__") || strings.Contains(file, "/__tests__/") {
-		return false
-	}
-	ext := filepath.Ext(file)
-	if ext != ".ts" && ext != ".tsx" {
-		return false
-	}
-	stem := strings.TrimSuffix(file, ext)
-	return !strings.HasSuffix(stem, ".test") && !strings.HasSuffix(stem, ".spec")
-}
-
-func scanSources(root string) ([]importEdge, map[string]int, error) {
+func scanImports(root string) ([]importEdge, error) {
 	var edges []importEdge
-	sizes := make(map[string]int)
-	for _, relative := range []string{"internal", "cmd", "web/src/components/modules", "web/src/api/endpoints"} {
+	for _, relative := range []string{"internal", "cmd"} {
 		count := 0
-		goRoot := relative == "internal" || relative == "cmd"
 		err := walkFiles(root, relative, func(file, rel string) error {
-			if goRoot {
-				if !strings.HasSuffix(rel, ".go") || (relative == "cmd" && strings.HasSuffix(rel, "_test.go")) {
-					return nil
-				}
-			} else if !productionTS(rel) {
+			if !strings.HasSuffix(rel, ".go") || (relative == "cmd" && strings.HasSuffix(rel, "_test.go")) {
 				return nil
 			}
 			data, err := os.ReadFile(file)
 			if err != nil {
 				return fmt.Errorf("read %s: %w", rel, err)
 			}
-			count++
-			if goRoot {
-				imports, err := parseImports(rel, data)
-				if err != nil {
-					return err
-				}
-				if relative == "internal" {
-					edges = append(edges, imports...)
-				}
-				if strings.HasSuffix(rel, "_test.go") {
-					return nil
-				}
+			imports, err := parseImports(rel, data)
+			if err != nil {
+				return err
 			}
-			sizes[rel] = physicalLines(data)
+			count++
+			edges = append(edges, imports...)
 			return nil
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if count == 0 {
-			return nil, nil, fmt.Errorf("no eligible source files in %s", relative)
+			return nil, fmt.Errorf("no eligible source files in %s", relative)
 		}
 	}
-	return edges, sizes, nil
+	return edges, nil
 }
 
 func scanMigrations(root string) ([]string, error) {

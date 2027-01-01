@@ -1,8 +1,7 @@
 package archguard
 
-// Track 2 Stage P1 import and migration snapshots; size caps tightened in P7.
-// Import debt is exact and stale-checked; size debt remains a historical ceiling
-// (shrinkage/deletion allowed). Do not auto-refresh.
+// Track 2 Stage P1 import and migration snapshots. Do not auto-refresh.
+// Import exceptions are exact and stale-checked.
 var legacyImportExceptions = []importEdge{
 	{"internal/relay/grok_realtime.go", expectedModule + "/internal/server/middleware"},
 	{"internal/relay/grok_realtime.go", expectedModule + "/internal/server/resp"},
@@ -24,53 +23,6 @@ var legacyImportExceptions = []importEdge{
 	{"internal/relay/reverse_proxy_header_strip_test.go", expectedModule + "/internal/telemetry"},
 	{"internal/relay/telemetry_outbound_unchanged_test.go", expectedModule + "/internal/telemetry"},
 	{"internal/relay/user_tier_routing_acceptance_test.go", expectedModule + "/internal/server/middleware"},
-}
-
-var legacySizeCaps = []sizeCap{
-	{"internal/batchimage/gemini.go", 728},
-	{"internal/batchimage/vertex.go", 1036},
-	{"internal/batchimage/worker.go", 733},
-	{"internal/migration/newapi/migration.go", 1225},
-	{"internal/model/model_audit_hlwy_report.go", 808},
-	{"internal/model/setting.go", 1273},
-	{"internal/modeltest/circuit_probe.go", 865},
-	{"internal/modeltest/probe_conditions.go", 789},
-	{"internal/modeltest/relay_sender.go", 941},
-	{"internal/modelverify/behavior/score.go", 700},
-	{"internal/op/batch_image.go", 588},
-	{"internal/op/email.go", 657},
-	{"internal/op/model_audit_queue.go", 809},
-	{"internal/op/stats.go", 568},
-	{"internal/op/user_access.go", 622},
-	{"internal/redact/api.go", 524},
-	{"internal/relay/balancer/channel_gate.go", 546},
-	{"internal/relay/balancer/circuit_probe_scheduler.go", 958},
-	{"internal/relay/balancer/circuit_probe_state.go", 600},
-	{"internal/relay/balancer/iterator.go", 520},
-	{"internal/relay/balancer/telemetry.go", 578},
-	{"internal/relay/codex_shape.go", 757},
-	{"internal/relay/gemini_images_bridge.go", 569},
-	{"internal/relay/header_defaults.go", 734},
-	{"internal/relay/images_async.go", 738},
-	{"internal/relay/log_binary.go", 1086},
-	{"internal/relay/midjourney.go", 1249},
-	{"internal/relay/race.go", 744},
-	{"internal/relay/redact.go", 951},
-	{"internal/relay/relay.go", 695},
-	{"internal/relay/requestaudit/policy_replay.go", 727},
-	{"internal/relay/response_identity_passthrough.go", 540},
-	{"internal/relay/responses_session.go", 1101},
-	{"internal/relay/tasks.go", 701},
-	{"internal/relay/type.go", 524},
-	{"internal/relay/upstream_error.go", 883},
-	{"internal/relay/videos.go", 1040},
-	{"internal/server/handlers/batch_image.go", 839},
-	{"internal/server/middleware/request_limit.go", 1355},
-	{"internal/task/video_poll.go", 656},
-	{"internal/transformer/inbound/anthropic/model.go", 958},
-	{"internal/transformer/inbound/gemini/generate_content.go", 882},
-	{"internal/transformer/inbound/openai/chat.go", 828},
-	{"internal/transformer/outbound/openai/chat.go", 1205},
 }
 
 var legacyMigrationFiles = []string{

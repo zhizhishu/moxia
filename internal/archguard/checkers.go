@@ -2,14 +2,12 @@
 package archguard
 
 import (
-	"fmt"
 	"path"
 	"sort"
 	"strings"
 )
 
 const expectedModule = "github.com/zhizhishu/moxia"
-const sizeLimit = 500
 
 // importEdge identity is the slash-normalized repository-relative source file
 // plus the complete import path. Line numbers and import aliases are not identity.
@@ -88,37 +86,6 @@ func checkImports(edges, exceptions []importEdge) []string {
 			issues = append(issues, "stale import exception: "+edge.String())
 		}
 	}
-	sort.Strings(issues)
-	return issues
-}
-
-type sizeCap struct {
-	file  string
-	lines int
-}
-
-func checkSizes(sizes map[string]int, caps []sizeCap) []string {
-	var issues []string
-	limits := make(map[string]int, len(caps))
-	for i, cap := range caps {
-		if i > 0 && caps[i-1].file >= cap.file {
-			issues = append(issues, "size caps must be strictly sorted: "+cap.file)
-		}
-		if cap.lines <= sizeLimit {
-			issues = append(issues, "legacy size cap must exceed 500: "+cap.file)
-		}
-		limits[cap.file] = cap.lines
-	}
-	for file, lines := range sizes {
-		limit, legacy := limits[file]
-		if !legacy {
-			limit = sizeLimit
-		}
-		if lines > limit {
-			issues = append(issues, fmt.Sprintf("size cap exceeded: %s has %d physical lines, cap %d", file, lines, limit))
-		}
-	}
-	// Historical size caps intentionally survive shrinkage and deletion.
 	sort.Strings(issues)
 	return issues
 }

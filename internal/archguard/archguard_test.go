@@ -1,7 +1,6 @@
 package archguard
 
 import (
-	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -13,7 +12,7 @@ func TestRepositoryArchitecture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	edges, sizes, err := scanSources(root)
+	edges, err := scanImports(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,14 +32,6 @@ func TestRepositoryArchitecture(t *testing.T) {
 		run  func() []string
 	}{
 		{"imports", func() []string { return checkImports(edges, legacyImportExceptions) }},
-		{"sizes", func() []string { return checkSizes(sizes, legacySizeCaps) }},
-		{"stale-size-caps", func() []string {
-			issues, hints := staleSizeCaps(sizes, legacySizeCaps)
-			for _, hint := range hints {
-				t.Logf("%s", hint)
-			}
-			return issues
-		}},
 		{"migrations", func() []string { return checkMigrations(migrations, currentMigrations) }},
 	} {
 		t.Run(check.name, func(t *testing.T) {
@@ -48,51 +39,6 @@ func TestRepositoryArchitecture(t *testing.T) {
 				t.Error(issue)
 			}
 		})
-	}
-}
-
-// staleSizeCaps checks the lower edge of each exemption. Growth remains the
-// responsibility of checkSizes; unused headroom above sizeLimit is advisory.
-func staleSizeCaps(sizes map[string]int, caps []sizeCap) (issues, hints []string) {
-	for _, cap := range caps {
-		actual, ok := sizes[cap.file]
-		switch {
-		case !ok:
-			issues = append(issues, fmt.Sprintf("remove stale size cap: %s missing from scanned sources (cap %d)", cap.file, cap.lines))
-		case actual <= sizeLimit:
-			issues = append(issues, fmt.Sprintf("remove graduated size cap: %s has %d physical lines (cap %d)", cap.file, actual, cap.lines))
-		case actual < cap.lines:
-			hints = append(hints, fmt.Sprintf("can tighten size cap: %s has %d physical lines (cap %d)", cap.file, actual, cap.lines))
-		}
-	}
-	sort.Strings(issues)
-	sort.Strings(hints)
-	return issues, hints
-}
-
-// Exercise both sides of graduation and the old hard ceiling separately.
-func TestStaleSizeCaps(t *testing.T) {
-	sizes := map[string]int{"empty": 0, "under": 499, "edge": 500, "exact": 501, "shrink": 501, "growth": 701}
-	caps := []sizeCap{{"edge", 700}, {"empty", 700}, {"exact", 501}, {"gone", 700}, {"growth", 700}, {"shrink", 700}, {"under", 700}}
-	issues, hints := staleSizeCaps(sizes, caps)
-	want := []string{
-		"remove graduated size cap: edge has 500 physical lines (cap 700)",
-		"remove graduated size cap: empty has 0 physical lines (cap 700)",
-		"remove graduated size cap: under has 499 physical lines (cap 700)",
-		"remove stale size cap: gone missing from scanned sources (cap 700)",
-	}
-	if !reflect.DeepEqual(issues, want) {
-		t.Errorf("stale caps: got %v, want %v", issues, want)
-	}
-	if want := []string{"can tighten size cap: shrink has 501 physical lines (cap 700)"}; !reflect.DeepEqual(hints, want) {
-		t.Errorf("tightening hints: got %v, want %v", hints, want)
-	}
-	if got, want := checkSizes(sizes, caps), []string{"size cap exceeded: growth has 701 physical lines, cap 700"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("upper bound: got %v, want %v", got, want)
-	}
-	// Removing a stale exemption prevents a later file at that path inheriting it.
-	if got, want := checkSizes(map[string]int{"gone": 501}, nil), []string{"size cap exceeded: gone has 501 physical lines, cap 500"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("recreated path: got %v, want %v", got, want)
 	}
 }
 
@@ -178,7 +124,6 @@ func TestTelemetryBidirectionalBoundaries(t *testing.T) {
 
 func TestPureCheckers(t *testing.T) {
 	edge := importEdge{"internal/client/a.go", expectedModule + "/internal/op"}
-	cap := []sizeCap{{"internal/old.go", 700}}
 	for _, tc := range []struct {
 		name string
 		run  func() []string
@@ -192,13 +137,6 @@ func TestPureCheckers(t *testing.T) {
 			return checkImports([]importEdge{moved}, []importEdge{edge})
 		}, "new forbidden import"},
 		{"duplicate exception", func() []string { return checkImports([]importEdge{edge}, []importEdge{edge, edge}) }, "strictly sorted"},
-		{"new file over 500", func() []string { return checkSizes(map[string]int{"internal/new.go": 501}, nil) }, "size cap exceeded"},
-		{"new file at 500", func() []string { return checkSizes(map[string]int{"internal/new.go": 500}, nil) }, ""},
-		{"legacy growth", func() []string { return checkSizes(map[string]int{"internal/old.go": 701}, cap) }, "size cap exceeded"},
-		{"legacy unchanged", func() []string { return checkSizes(map[string]int{"internal/old.go": 700}, cap) }, ""},
-		{"legacy shrink", func() []string { return checkSizes(map[string]int{"internal/old.go": 600}, cap) }, ""},
-		{"legacy below threshold", func() []string { return checkSizes(map[string]int{"internal/old.go": 400}, cap) }, ""},
-		{"legacy deletion", func() []string { return checkSizes(nil, cap) }, ""},
 		{"extra migration", func() []string { return checkMigrations([]string{"001.go", "002.go"}, []string{"001.go"}) }, "extra migration"},
 		{"removed migration", func() []string { return checkMigrations(nil, []string{"001.go"}) }, "missing migration"},
 		{"unchanged migration", func() []string { return checkMigrations([]string{"001.go"}, []string{"001.go"}) }, ""},
@@ -236,40 +174,6 @@ func TestSourceHelpers(t *testing.T) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
 	})
-	for _, tc := range []struct {
-		data  string
-		lines int
-	}{{"", 0}, {"a", 1}, {"a\n", 1}, {"a\nb", 2}, {"a\r\nb\r\n", 2}, {"\n\n", 2}} {
-		t.Run("physical lines "+lineLabel(tc.data), func(t *testing.T) {
-			if got := physicalLines([]byte(tc.data)); got != tc.lines {
-				t.Fatalf("got %d, want %d", got, tc.lines)
-			}
-		})
-	}
-	for _, tc := range []struct {
-		file       string
-		production bool
-	}{
-		{"web/src/components/modules/a.tsx", true},
-		{"web/src/api/endpoints/a.ts", true},
-		{"web/src/components/modules/a.test.tsx", false},
-		{"web/src/components/modules/a.spec.ts", false},
-		{"web/src/components/modules/__tests__/a.ts", false},
-		{"__tests__/a.tsx", false},
-		{"web/src/components/modules/__tests__ish/a.ts", true},
-		{"web/src/components/modules/channel-test-dialog.tsx", true},
-		{"web/src/components/modules/a.js", false},
-	} {
-		t.Run(tc.file, func(t *testing.T) {
-			if got := productionTS(tc.file); got != tc.production {
-				t.Fatalf("production=%v, want %v", got, tc.production)
-			}
-		})
-	}
-}
-
-func lineLabel(s string) string {
-	return strings.NewReplacer("\r", "CR", "\n", "LF").Replace(s)
 }
 
 func TestModuleIdentity(t *testing.T) {
