@@ -1,6 +1,6 @@
 # 开发与测试（Development）
 
-本文说明如何构建、运行测试，以及哪些东西是"生成产物"而不该进版本库。命令以 CI（`.github/workflows/future-build.yml`）为准；正式验证在 Linux 环境（CI 或 Linux 主机/容器）按同一顺序执行。
+本文说明如何构建、运行测试，以及哪些东西是"生成产物"而不该进版本库。命令以 `.github/workflows/` 中的 CI 为准；正式验证在 Linux 环境（CI 或 Linux 主机/容器）执行。
 
 ## 文档导航
 
@@ -27,6 +27,7 @@ Next.js App Router，`output: "export"` 静态导出，产物目录为 `web/out`
 cd web
 pnpm install --frozen-lockfile   # 与 lockfile 严格一致
 pnpm test                        # node --test tests/*.test.cjs
+pnpm run type-check              # tsc --noEmit
 pnpm run build                   # next build → web/out
 ```
 
@@ -43,7 +44,7 @@ NEXT_PUBLIC_API_BASE_URL="http://127.0.0.1:8080" pnpm run dev   # http://localho
 
 ## 构建次序（重要）
 
-前端产物通过 `//go:embed all:out` 编译进二进制，所以**前端必须先出物，且后端命令要在仓库根执行**。
+前端产物通过 `//go:embed all:out` 编译进二进制，所以**发布二进制前必须先准备真实导出，后端命令在仓库根执行**。只做 Go 验证时，可在干净检出里用 `mkdir -p static/out && touch static/out/.keep` 占位；这种二进制没有可用的前端，不能发布。
 
 干净 Linux 检出上的最短完整序列（仅适用于干净检出；把 `/path/to/moxia` 换成自己的检出路径，不要用它覆盖已有的 `data/`）：
 
@@ -87,8 +88,21 @@ go build -o build/moxia .
 | 后端单元/回归 | `internal/**/*_test.go` | `go test -count=1 ./...` |
 | 前端脚本级回归 | `web/tests/*.test.cjs`（`node --test`） | `cd web && pnpm test` |
 | CI 编排 | `.github/workflows/future-build.yml` | push/PR 到 `future` 分支，或手动触发 |
+| 静态检查与 Race | `.github/workflows/race-test.yml` | 除 `future`、`main` 外的分支 push，或手动触发；来自 fork 或 `main`、目标为 `future` 的 PR 由 `future-build` 调用一次 |
 
-CI 的顺序是：装依赖 → 前端回归 → 前端构建 → 产物就位 → Go 测试 → 二进制 → 镜像。镜像任务的条件是非 PR **且** ref 为 `refs/heads/future`，因此 `future` 分支的 push 和满足该 ref 的手动触发都可能发布镜像；PR 不发布。
+`internal/archguard` 检查模块身份、Go 导入边界（含 telemetry 双向约束）和迁移文件清单。Go 和前端回归都不再用源码物理行数作为通过条件。
+
+### 工作分支快检
+
+`static` 检查本次变更的 gofmt、Go 构建、`go vet` 和项目地图；`web-static` 同时用 Node 24 和 pnpm 缓存装依赖、检查类型、跑前端回归。`run_web_static` 标识是否涉及前端、脚本或工作流；前端回归还覆盖部分 Go 契约，因此不等待该输出，删除分支时两路都跳过。
+
+`race` 等待 `static` 通过。按 push 的 `before` 或 PR 的 base 与检出提交比较，重命名同时检查新旧路径。只有变更限于 `web/**`、`docs/**`、`*.md`、`LICENSE`、`NOTICE`、`.gitignore`、`.gitattributes` 才免跑 Race；Go 源码、`go.mod`、`go.sum`、`scripts/**`、`.github/workflows/**` 优先触发。手动触发、首次推送、基准不可用或差异不明时跑全量。`relay` 与 `op` 分别按名称分四片和两片，另有一片覆盖数字等非字母开头的用例和 fuzz 种子。
+
+### `future` 验证与发布
+
+`validate` 用占位前端检查项目地图、执行 `go vet ./...` 和 `go test -count=1 ./...`；`validate-web` 并行执行前端回归、类型检查和一次构建，按提交上传完整 `static/out`。两路通过后，`binary` 和 `image` 分别下载同一次运行的真实导出。`image` 用 `bash scripts/build.sh docker-binaries --prebuilt-frontend` 将它嵌入 Linux amd64、arm64 二进制，不安装 Node/pnpm；缺少导出直接失败。不带该选项的独立构建仍会自行构建前端。
+
+只有 `future` 的非纯文档推送、范围不明的推送或该分支手动触发才发布镜像。PR 与其他分支不发布。按 ref 取消旧运行，先推 SHA 标签，再在每次确认 `future` 的 head 仍是本提交后按 digest 提升共享标签并回读校验。
 
 ## 生成产物、源码与测试夹具
 

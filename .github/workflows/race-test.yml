@@ -2,9 +2,11 @@ name: race-test
 
 on:
   push:
-    branches:
-      - 'mw26/**'
-  pull_request:
+    branches-ignore:
+      - future
+      - main
+  # future-build calls this for PRs with no matching push in this repository.
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -17,9 +19,46 @@ permissions:
 jobs:
   static:
     name: Static checks (gofmt, build, vet, project map)
+    if: github.event.deleted != true
     runs-on: ubuntu-latest
+    outputs:
+      run_go_race: ${{ steps.scope.outputs.run_go_race }}
+      run_web_static: ${{ steps.scope.outputs.run_web_static }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Detect change scope
+        id: scope
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          run_go_race=true
+          run_web_static=true
+          # Only the actual push/PR base can opt out of race, never a guessed parent.
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && "$BASE" =~ ^[0-9a-f]{40}$ && ! "$BASE" =~ ^0+$ ]] &&
+             { git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE"; } &&
+             git diff --no-renames --name-only -z "$BASE" "$GITHUB_SHA" > "$RUNNER_TEMP/changes" &&
+             [[ -s "$RUNNER_TEMP/changes" ]]; then
+            echo "base=$BASE" >> "$GITHUB_OUTPUT"
+            run_go_race=false
+            run_web_static=false
+            # Include deletions and both sides of renames, even for paths containing newlines.
+            while IFS= read -r -d '' file; do
+              case "$file" in
+                web/*|scripts/*|.github/workflows/*) run_web_static=true ;;
+              esac
+              case "$file" in
+                *.go|go.mod|go.sum|*/go.mod|*/go.sum|scripts/*|.github/workflows/*) run_go_race=true ;;
+                web/*|docs/*|*.md|LICENSE|NOTICE|.gitignore|.gitattributes) ;;
+                *) run_go_race=true ;;
+              esac
+            done < "$RUNNER_TEMP/changes"
+          fi
+          echo "run_go_race=$run_go_race" >> "$GITHUB_OUTPUT"
+          echo "run_web_static=$run_web_static" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -28,26 +67,21 @@ jobs:
         run: mkdir -p static/out && touch static/out/.keep
       - name: gofmt
         shell: bash
+        env:
+          BASE: ${{ steps.scope.outputs.base }}
         run: |
           set -euo pipefail
-          # Gate only Go files changed by this push/PR, not historical unformatted files.
-          base=""
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-          elif [ "${{ github.event_name }}" = "push" ]; then
-            base="${{ github.event.before }}"
+          # A first push has no before SHA. Only gofmt may fall back to the last commit.
+          if [[ -z "$BASE" ]]; then
+            BASE=$(git rev-parse --verify HEAD^ 2>/dev/null || git hash-object -t tree /dev/null)
           fi
-          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ]; then
-            git fetch --no-tags --depth=1 origin "$base" || git fetch --no-tags origin "$base"
-            mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$base" HEAD -- '*.go')
-          else
-            mapfile -t files < <(git diff --name-only --diff-filter=ACMR HEAD~1 HEAD -- '*.go' || true)
-          fi
+          git diff --no-renames --name-only --diff-filter=AM -z "$BASE" HEAD -- '*.go' > "$RUNNER_TEMP/go-files"
+          mapfile -d '' -t files < "$RUNNER_TEMP/go-files"
           if [ "${#files[@]}" -eq 0 ]; then
             echo "gofmt: no changed Go files"
             exit 0
           fi
-          dirty="$(gofmt -l "${files[@]}")"
+          dirty="$(gofmt -l -- "${files[@]}")"
           if [ -n "$dirty" ]; then echo "gofmt needed:"; echo "$dirty"; exit 1; fi
       - name: go build
         run: go build ./...
@@ -56,8 +90,32 @@ jobs:
       - name: Project map
         run: python3 -B scripts/gen_project_map.py --check
 
+  # run_web_static reports frontend impact. Don't wait for static: these tests also cover Go contracts.
+  web-static:
+    name: Web type check and tests
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run type-check
+      - run: pnpm test
+
   race:
     name: go test -race ${{ matrix.name }}
+    needs: static
+    if: github.event.deleted != true && needs.static.outputs.run_go_race == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -71,12 +129,26 @@ jobs:
             pkgs: ./internal/relay
             run: '^Test[H-Ph-p]'
             timeout: 40m
-          - name: relay-c
+          - name: relay-c1
             pkgs: ./internal/relay
-            run: '^Test[Q-Zq-z]'
+            run: '^Test[Q-Sq-s]'
             timeout: 40m
-          - name: op
+          - name: relay-c2
+            pkgs: ./internal/relay
+            run: '^Test[T-Zt-z]'
+            timeout: 40m
+          - name: op-a
             pkgs: ./internal/op
+            run: '^Test[A-Ma-m]'
+            timeout: 30m
+          - name: op-b
+            pkgs: ./internal/op
+            run: '^Test[N-Zn-z]'
+            timeout: 30m
+          # Alphabetic shards miss Test047* wallet regressions and fuzz seed corpora.
+          - name: relay-op-other
+            pkgs: ./internal/relay ./internal/op
+            run: '^(Test($|[^A-Za-z])|Fuzz|Example)'
             timeout: 30m
           - name: handlers
             pkgs: ./internal/server/handlers

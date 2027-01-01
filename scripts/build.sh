@@ -97,24 +97,6 @@ prepare_environment() {
     local python_version=$(python3 --version 2>/dev/null)
     log_success "Python version: $python_version"
 
-    # Check Node.js
-    if ! command_exists node; then
-        log_error "Node.js is not installed. Please install Node.js from https://nodejs.org/"
-        return 1
-    fi
-
-    local node_version=$(node --version 2>/dev/null)
-    log_success "Node.js version: $node_version"
-
-    # Check pnpm
-    if ! command_exists pnpm; then
-        log_error "pnpm is not installed. Please install pnpm: npm install -g pnpm"
-        return 1
-    fi
-
-    local pnpm_version=$(pnpm --version 2>/dev/null)
-    log_success "pnpm version: $pnpm_version"
-
     # Check git
     if ! command_exists git; then
         log_error "git is not installed."
@@ -201,6 +183,17 @@ prepare_environment() {
 
 build_frontend() {
     log_step "Building frontend"
+
+    if ! command_exists node; then
+        log_error "Node.js is not installed. Please install Node.js from https://nodejs.org/"
+        return 1
+    fi
+    if ! command_exists pnpm; then
+        log_error "pnpm is not installed. Please install pnpm: npm install -g pnpm"
+        return 1
+    fi
+    log_success "Node.js version: $(node --version)"
+    log_success "pnpm version: $(pnpm --version)"
 
     local web_dir="web"
 
@@ -463,6 +456,7 @@ show_usage() {
     echo "Commands:"
     echo "  release              Build all platforms and create distribution packages"
     echo "  docker-binaries      Build and stage Linux amd64/arm64 binaries for Docker"
+    echo "                       --prebuilt-frontend: reuse the validated static/out export"
     echo "  build <os> <arch>    Build for specific OS and architecture"
     echo "  help                 Show this help message"
     echo ""
@@ -558,9 +552,20 @@ main() {
         log_success "Binary ready: ${OUTPUT_DIR}/bin/${APP_NAME}-${os}-${arch}"
         ;;
     "docker-binaries")
-        # Keep setup calls outside conditionals so set -e also catches failures inside them.
+        if [[ $# -gt 2 || ( $# -eq 2 && "$2" != --prebuilt-frontend ) ]]; then
+            log_error "Usage: $0 docker-binaries [--prebuilt-frontend]"
+            exit 1
+        fi
+        local frontend="${2:-}"
+        if [[ "$frontend" == --prebuilt-frontend && ( ! -s static/out/index.html || ! -d static/out/_next/static ) ]]; then
+            log_error "Missing Next.js export in static/out; refusing to embed a placeholder or rebuild"
+            exit 1
+        fi
+        # Keep setup calls outside conditional tests so set -e catches failures inside them.
         prepare_environment
-        build_frontend
+        if [[ "$frontend" != --prebuilt-frontend ]]; then
+            build_frontend
+        fi
         update_price
         build_standard linux x86_64 || exit 1
         build_standard linux arm64 || exit 1

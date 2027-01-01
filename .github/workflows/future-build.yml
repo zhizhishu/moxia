@@ -16,18 +16,25 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
   FUTURE_REPO: https://github.com/zhizhishu/moxia
 
 jobs:
+  # 同仓工作分支已在 push 时跑 Race；仅补齐来自 fork 或 main 的 PR。
+  race-pr:
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.event.pull_request.head.repo.full_name != github.repository || github.head_ref == 'main')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/race-test.yml
+
   validate:
-    name: Validate future branch
+    name: Validate Go and project map
     runs-on: ubuntu-latest
     outputs:
-      upstream_version: ${{ steps.upstream_version.outputs.version }}
       build_image: ${{ steps.image_scope.outputs.build_image }}
     steps:
       - name: Checkout
@@ -35,23 +42,27 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Prepare embed placeholder
+        run: mkdir -p static/out && touch static/out/.keep
+
       - name: Check project map
         run: python3 -B scripts/gen_project_map.py --check
 
       - name: Detect image build scope
         id: image_scope
         shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" == 'workflow_dispatch' ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
             echo "build_image=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ "${{ github.event_name }}" == 'pull_request' || "${{ github.ref }}" != 'refs/heads/future' ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' || "$GITHUB_REF" != 'refs/heads/future' ]]; then
             echo "build_image=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          BEFORE="${{ github.event.before }}"
           if [[ -z "$BEFORE" || "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
             echo "build_image=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -72,33 +83,35 @@ jobs:
             echo "build_image=$build_image" >> "$GITHUB_OUTPUT"
           }
 
-      - name: Resolve version
-        id: upstream_version
-        shell: bash
-        run: |
-          set -euo pipefail
-          # 版本号由本项目自己的提交决定，**不再查询任何外部仓库**。
-          #
-          # 原实现会去问上游作者的 release 接口拿版本号，把自己的构建命名成别人的
-          # 版本。这既让"我们发布的是哪个版本"说不清楚，也让每次构建都依赖一个
-          # 与我们无关的仓库是否可访问。本项目已独立演进，版本自己定。
-          #
-          # 保留 `upstream_version` 这个 step id 只是为了让后面引用它的地方不用改；
-          # 它现在的含义就是"本项目版本"。
-          version="future-${GITHUB_SHA::7}"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Building version: $version"
-
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
 
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run Go tests
+        run: go test -count=1 ./...
+
+  validate-web:
+    name: Validate and export frontend
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Resolve version
+        id: version
+        run: echo "version=future-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: latest
+          version: 10
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -115,10 +128,14 @@ jobs:
         working-directory: web
         run: pnpm test
 
+      - name: Check frontend types
+        working-directory: web
+        run: pnpm run type-check
+
       - name: Build frontend
         working-directory: web
         run: |
-          NEXT_PUBLIC_APP_VERSION="${{ steps.upstream_version.outputs.version }}" \
+          NEXT_PUBLIC_APP_VERSION="${{ steps.version.outputs.version }}" \
           NEXT_PUBLIC_GITHUB_REPO="${FUTURE_REPO}" \
           pnpm run build
 
@@ -127,17 +144,39 @@ jobs:
           rm -rf static/out
           mv web/out static/out
 
-      - name: Run go vet
-        run: go vet ./...
+      # Publish the exact tree used by //go:embed all:out, including hidden files.
+      - name: Upload validated frontend
+        uses: actions/upload-artifact@v7
+        with:
+          name: moxia-frontend-${{ github.sha }}
+          path: static/out
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
-      - name: Run Go tests
-        run: go test -count=1 ./...
+  # Never publish a downloadable binary containing validate's placeholder.
+  binary:
+    name: Build standalone Linux binary
+    needs: [validate, validate-web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Download validated frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: moxia-frontend-${{ github.sha }}
+          path: static/out
 
       - name: Build binary
         run: |
           mkdir -p build
           go build \
-            -ldflags="-X 'github.com/zhizhishu/moxia/internal/conf.Version=${{ steps.upstream_version.outputs.version }}' -X 'github.com/zhizhishu/moxia/internal/conf.Author=zhizhishu' -X 'github.com/zhizhishu/moxia/internal/conf.Commit=${GITHUB_SHA::7}' -X 'github.com/zhizhishu/moxia/internal/conf.Repo=${FUTURE_REPO}'" \
+            -ldflags="-X 'github.com/zhizhishu/moxia/internal/conf.Version=${{ needs.validate-web.outputs.version }}' -X 'github.com/zhizhishu/moxia/internal/conf.Author=zhizhishu' -X 'github.com/zhizhishu/moxia/internal/conf.Commit=${GITHUB_SHA::7}' -X 'github.com/zhizhishu/moxia/internal/conf.Repo=${FUTURE_REPO}'" \
             -o build/moxia-future .
 
       - name: Upload artifact
@@ -149,7 +188,10 @@ jobs:
 
   image:
     name: Build and push future images
-    needs: validate
+    needs: [validate, validate-web]
+    permissions:
+      contents: read
+      packages: write
     # 只在 future 分支上发布镜像；PR 与非 future 的手动触发都不写注册表
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/future' && needs.validate.outputs.build_image == 'true'
     runs-on: ubuntu-latest
@@ -170,24 +212,18 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+      - name: Download validated frontend
+        uses: actions/download-artifact@v8
         with:
-          version: latest
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
+          name: moxia-frontend-${{ github.sha }}
+          path: static/out
 
       - name: Build release artifacts
         run: |
-          GIT_VERSION="${{ needs.validate.outputs.upstream_version }}" \
+          GIT_VERSION="${{ needs.validate-web.outputs.version }}" \
           GIT_AUTHOR="zhizhishu" \
           GIT_REPO="${FUTURE_REPO}" \
-          bash scripts/build.sh docker-binaries
+          bash scripts/build.sh docker-binaries --prebuilt-frontend
 
       - name: Docker meta (Debian)
         id: meta-debian

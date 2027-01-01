@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,18 +29,25 @@ type workflow struct {
 		Group  string `yaml:"group"`
 		Cancel bool   `yaml:"cancel-in-progress"`
 	} `yaml:"concurrency"`
-	Jobs map[string]struct {
-		If      string            `yaml:"if"`
-		Outputs map[string]string `yaml:"outputs"`
-		Steps   []struct {
-			Name  string         `yaml:"name"`
-			ID    string         `yaml:"id"`
-			Uses  string         `yaml:"uses"`
-			Shell string         `yaml:"shell"`
-			Run   string         `yaml:"run"`
-			With  map[string]any `yaml:"with"`
-		} `yaml:"steps"`
-	} `yaml:"jobs"`
+	Jobs map[string]workflowJob `yaml:"jobs"`
+}
+
+type workflowJob struct {
+	If      string            `yaml:"if"`
+	Needs   []string          `yaml:"needs"`
+	Outputs map[string]string `yaml:"outputs"`
+	Steps   []workflowStep    `yaml:"steps"`
+}
+
+type workflowStep struct {
+	Name  string            `yaml:"name"`
+	ID    string            `yaml:"id"`
+	Uses  string            `yaml:"uses"`
+	Shell string            `yaml:"shell"`
+	Run   string            `yaml:"run"`
+	Dir   string            `yaml:"working-directory"`
+	Env   map[string]string `yaml:"env"`
+	With  map[string]any    `yaml:"with"`
 }
 
 // loadFutureBuild 解析真实 workflow，并返回 digest 表达式已替换为真实值的 Promote 脚本。
@@ -80,65 +88,119 @@ func TestFutureBuildPublishingContract(t *testing.T) {
 		t.Fatalf("concurrency 必须按 ref 取消旧构建: %+v", w.Concurrency)
 	}
 	image := w.Jobs["image"]
-	if !strings.Contains(image.If, "pull_request") || !strings.Contains(image.If, "refs/heads/future") {
-		t.Fatalf("image job 必须排除 PR 并限定 future 分支: %q", image.If)
+	for _, guard := range []string{"github.event_name != 'pull_request'", "github.ref == 'refs/heads/future'", "needs.validate.outputs.build_image == 'true'"} {
+		if !strings.Contains(image.If, guard) || strings.Contains(image.If, "||") {
+			t.Fatalf("image job 必须同时排除 PR、限定 future 分支并检查范围: %q", image.If)
+		}
 	}
+	metadata := map[string]bool{}
 	for _, step := range image.Steps {
-		if tags, ok := step.With["tags"].(string); ok && !strings.Contains(tags, "outputs.tags") &&
-			(!strings.Contains(tags, "type=sha") || strings.Contains(tags, "type=raw")) {
-			t.Fatalf("构建阶段只允许 per-commit 的 sha 标签: %q", tags)
+		if strings.HasPrefix(step.Uses, "docker/metadata-action@") {
+			tags := strings.TrimSpace(fmt.Sprint(step.With["tags"]))
+			if !strings.HasPrefix(tags, "type=sha,") || strings.ContainsAny(tags, "\r\n") {
+				t.Fatalf("构建阶段只允许 per-commit 的 sha 标签: %q", tags)
+			}
+			metadata[fmt.Sprintf("${{ steps.%s.outputs.tags }}", step.ID)] = true
+		}
+		if strings.HasPrefix(step.Uses, "docker/build-push-action@") && !metadata[fmt.Sprint(step.With["tags"])] {
+			t.Fatalf("%s 必须使用 sha 标签", step.Name)
 		}
 	}
 }
 
 func TestFutureBuildValidationAndImageScopeContract(t *testing.T) {
 	w, _ := loadFutureBuild(t)
-	validate := w.Jobs["validate"]
-	if validate.Outputs["build_image"] != "${{ steps.image_scope.outputs.build_image }}" ||
-		validate.Outputs["upstream_version"] != "${{ steps.upstream_version.outputs.version }}" {
-		t.Fatalf("validate 输出契约不符: %v", validate.Outputs)
+	validate, web := w.Jobs["validate"], w.Jobs["validate-web"]
+	if len(validate.Needs) != 0 || len(web.Needs) != 0 {
+		t.Fatal("Go 和前端验证必须能并行启动")
+	}
+	if validate.Outputs["build_image"] != "${{ steps.image_scope.outputs.build_image }}" || web.Outputs["version"] != "${{ steps.version.outputs.version }}" {
+		t.Fatalf("验证输出契约不符: %v / %v", validate.Outputs, web.Outputs)
+	}
+	var checkout, scope, projectMap, placeholder, vet, tests bool
+	for _, step := range validate.Steps {
+		switch {
+		case strings.HasPrefix(step.Uses, "actions/checkout@"):
+			checkout = fmt.Sprint(step.With["fetch-depth"]) == "0"
+		case step.ID == "image_scope":
+			scope = step.Shell == "bash" && step.Env["BEFORE"] == "${{ github.event.before }}"
+		case strings.Contains(step.Run, "touch static/out/.keep"):
+			placeholder = true
+		case strings.TrimSpace(step.Run) == "python3 -B scripts/gen_project_map.py --check":
+			projectMap = true
+		case strings.TrimSpace(step.Run) == "go vet ./...":
+			vet = placeholder
+		case strings.TrimSpace(step.Run) == "go test -count=1 ./...":
+			tests = placeholder
+		case strings.HasPrefix(step.Uses, "actions/upload-artifact@"):
+			t.Error("不能发布含占位前端的二进制")
+		}
+	}
+	if !checkout || !scope || !projectMap || !vet || !tests {
+		t.Fatal("validate 须检出完整历史、检查范围和项目地图，并用占位前端执行 vet 与全量 Go 测试")
+	}
+
+	var installed, regressions, typeChecked, built, exported bool
+	var frontendArtifact string
+	for _, step := range web.Steps {
+		switch strings.TrimSpace(step.Run) {
+		case "pnpm install --frozen-lockfile":
+			installed = step.Dir == "web"
+		case "pnpm test":
+			regressions = installed && step.Dir == "web"
+		case "pnpm run type-check":
+			typeChecked = installed && step.Dir == "web"
+		}
+		if strings.Contains(step.Run, "pnpm run build") {
+			built = regressions && typeChecked && step.Dir == "web" && strings.Contains(step.Run, "steps.version.outputs.version")
+		}
+		if strings.Contains(step.Run, "mv web/out static/out") {
+			exported = built
+		}
+		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && exported && step.With["path"] == "static/out" &&
+			step.With["include-hidden-files"] == true && step.With["if-no-files-found"] == "error" {
+			frontendArtifact, _ = step.With["name"].(string)
+		}
+	}
+	builds := 0
+	for _, job := range w.Jobs {
+		for _, step := range job.Steps {
+			builds += strings.Count(step.Run, "pnpm run build")
+		}
+	}
+	if builds != 1 || !strings.Contains(frontendArtifact, "${{ github.sha }}") {
+		t.Fatal("validate-web 必须在回归和类型检查通过后构建一次，按提交上传完整 static/out")
+	}
+	for _, name := range []string{"binary", "image"} {
+		job := w.Jobs[name]
+		if !slices.Contains(job.Needs, "validate") || !slices.Contains(job.Needs, "validate-web") {
+			t.Fatalf("%s 必须等待两路验证", name)
+		}
+		var downloaded, compiled, uploaded bool
+		for _, step := range job.Steps {
+			switch {
+			case strings.HasPrefix(step.Uses, "actions/setup-node@"), strings.HasPrefix(step.Uses, "pnpm/action-setup@"):
+				t.Errorf("%s 不应重新安装前端工具链", name)
+			case strings.HasPrefix(step.Uses, "actions/download-artifact@"):
+				downloaded = step.With["name"] == frontendArtifact && step.With["path"] == "static/out" && step.With["run-id"] == nil
+			case strings.Contains(step.Run, "needs.validate-web.outputs.version"):
+				compiled = downloaded && ((name == "image" && strings.Contains(step.Run, "bash scripts/build.sh docker-binaries --prebuilt-frontend")) ||
+					(name == "binary" && strings.Contains(step.Run, "go build") && strings.Contains(step.Run, "-o build/moxia-future")))
+			case strings.HasPrefix(step.Uses, "actions/upload-artifact@"):
+				uploaded = compiled && step.With["path"] == "build/moxia-future" && fmt.Sprint(step.With["retention-days"]) == "7"
+			}
+		}
+		if !compiled || (name == "binary" && !uploaded) {
+			t.Errorf("%s 必须下载同次运行的已验证前端，再构建发布产物", name)
+		}
 	}
 	found := map[string]bool{}
-	positions := map[string]int{}
-	for i, step := range validate.Steps {
-		positions[step.Name] = i
+	for _, step := range w.Jobs["image"].Steps {
 		switch step.Name {
-		case "Checkout":
-			found[step.Name] = step.Uses == "actions/checkout@v5" && fmt.Sprint(step.With["fetch-depth"]) == "0"
-		case "Check project map":
-			found[step.Name] = strings.TrimSpace(step.Run) == "python3 -B scripts/gen_project_map.py --check"
-		case "Run go vet":
-			found[step.Name] = strings.TrimSpace(step.Run) == "go vet ./..."
-		case "Upload artifact":
-			found[step.Name] = step.Uses == "actions/upload-artifact@v7" && fmt.Sprint(step.With["retention-days"]) == "7"
-		case "Detect image build scope":
-			found[step.Name] = step.ID == "image_scope" && step.Shell == "bash" && step.Run != ""
-		}
-	}
-	for _, name := range []string{"Checkout", "Check project map", "Run go vet", "Upload artifact", "Detect image build scope"} {
-		if !found[name] {
-			t.Errorf("validate 缺少或配置错误: %s", name)
-		}
-	}
-	embed, hasEmbed := positions["Embed frontend output"]
-	vet, hasVet := positions["Run go vet"]
-	tests, hasTests := positions["Run Go tests"]
-	if !hasEmbed || !hasVet || !hasTests || !(embed < vet && vet < tests) {
-		t.Error("go vet 必须在嵌入前端后、Go 测试前执行")
-	}
-	image := w.Jobs["image"]
-	if !strings.Contains(image.If, "needs.validate.outputs.build_image == 'true'") {
-		t.Fatalf("image 缺少 build_image 守卫: %s", image.If)
-	}
-	for _, step := range image.Steps {
-		switch step.Name {
-		case "Build release artifacts":
-			found[step.Name] = strings.Contains(step.Run, "bash scripts/build.sh docker-binaries") &&
-				!strings.Contains(step.Run, "bash scripts/build.sh release")
 		case "Build and push (Alpine)", "Build and push (Debian)":
-			found[step.Name] = true
+			found[step.Name] = strings.HasPrefix(step.Uses, "docker/build-push-action@") && step.With["push"] == true
 			platforms := fmt.Sprint(step.With["platforms"])
-			if platforms != "linux/amd64,linux/arm64" || strings.Contains(platforms, "linux/386") || strings.Contains(platforms, "linux/arm/v7") {
+			if platforms != "linux/amd64,linux/arm64" {
 				t.Errorf("%s 平台不符: %s", step.Name, platforms)
 			}
 			scope := "moxia-debian"
@@ -150,7 +212,7 @@ func TestFutureBuildValidationAndImageScopeContract(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"Build release artifacts", "Build and push (Alpine)", "Build and push (Debian)"} {
+	for _, name := range []string{"Build and push (Alpine)", "Build and push (Debian)"} {
 		if !found[name] {
 			t.Errorf("image 缺少或配置错误: %s", name)
 		}
@@ -211,16 +273,14 @@ func TestFutureBuildImageScopeScript(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			rendered := strings.NewReplacer("${{ github.event_name }}", tc.event,
-				"${{ github.ref }}", tc.ref, "${{ github.event.before }}", tc.before).Replace(script)
-			if strings.Contains(rendered, "${{") {
+			if strings.Contains(script, "${{") {
 				t.Fatal("存在未替换的 GitHub 表达式")
 			}
 			// Bash 将每个参数作为一个文件名输出，避免环境变量无法携带 NUL。
-			cmd := exec.Command("bash", append([]string{"-c", "scope_files=(\"$@\")\n" + imageScopeStubs + rendered, "image-scope"}, tc.files...)...)
+			cmd := exec.Command("bash", append([]string{"-c", "scope_files=(\"$@\")\n" + imageScopeStubs + script, "image-scope"}, tc.files...)...)
 			cmd.Dir = dir
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GITHUB_OUTPUT=result", "GITHUB_SHA=" + runSHA,
-				"STUB_BEFORE=" + tc.before}
+				"STUB_BEFORE=" + tc.before, "BEFORE=" + tc.before, "GITHUB_EVENT_NAME=" + tc.event, "GITHUB_REF=" + tc.ref}
 			if tc.invalid {
 				cmd.Env = append(cmd.Env, "STUB_INVALID=1")
 			}
@@ -240,6 +300,74 @@ func TestFutureBuildImageScopeScript(t *testing.T) {
 			got, err := os.ReadFile(filepath.Join(dir, "result"))
 			if err != nil || string(got) != "build_image="+tc.want+"\n" {
 				t.Fatalf("输出=%q err=%v，期望 build_image=%s", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// Exercise the reusable workflow's real path classifier, including failed diffs and renames.
+func TestRaceChangeScopeScript(t *testing.T) {
+	requireWorkflowBash(t)
+	raw, err := os.ReadFile(".github/workflows/race-test.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var race struct {
+		Jobs map[string]struct {
+			Steps []workflowStep `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(raw, &race); err != nil {
+		t.Fatal(err)
+	}
+	var script string
+	for _, step := range race.Jobs["static"].Steps {
+		if step.ID == "scope" {
+			script = step.Run
+		}
+	}
+	if script == "" {
+		t.Fatal("missing race change scope script")
+	}
+	for _, tc := range []struct {
+		name, event, base, stub string
+		files                   []string
+		wantRace, wantWeb       bool
+	}{
+		{"web", "push", otherSHA, "", []string{"web/a b\nc.tsx", "docs/x", "README.md"}, false, true},
+		{"metadata", "push", otherSHA, "", []string{"LICENSE", "NOTICE", ".gitignore", ".gitattributes"}, false, false},
+		{"PR", "pull_request", otherSHA, "", []string{"web/test.ts"}, false, true},
+		{"renamed into web", "push", otherSHA, "", []string{"internal/x.go", "web/x.txt"}, true, true},
+		{"Go under docs", "push", otherSHA, "", []string{"docs/demo.go"}, true, false},
+		{"nested module", "push", otherSHA, "", []string{"web/go.mod", "web/go.sum"}, true, true},
+		{"scripts", "push", otherSHA, "", []string{"scripts/readme.md"}, true, true},
+		{"workflow", "push", otherSHA, "", []string{".github/workflows/readme.md"}, true, true},
+		{"other path", "push", otherSHA, "", []string{"static/asset"}, true, false},
+		{"manual", "workflow_dispatch", otherSHA, "", []string{"README.md"}, true, true},
+		{"first push", "push", strings.Repeat("0", 40), "", []string{"README.md"}, true, true},
+		{"unavailable base", "push", otherSHA, "STUB_INVALID=1", []string{"README.md"}, true, true},
+		{"diff failed", "push", otherSHA, "STUB_DIFF_FAIL=1", nil, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command("bash", append([]string{"-c", "scope_files=(\"$@\")\n" + imageScopeStubs + script, "scope"}, tc.files...)...)
+			cmd.Dir = t.TempDir()
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GITHUB_OUTPUT=result", "GITHUB_SHA=" + runSHA, "RUNNER_TEMP=" + cmd.Dir,
+				"STUB_BEFORE=" + tc.base, "BASE=" + tc.base, "GITHUB_EVENT_NAME=" + tc.event}
+			if tc.stub != "" {
+				cmd.Env = append(cmd.Env, tc.stub)
+			}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("scope: %v\n%s", err, out)
+			}
+			data, err := os.ReadFile(filepath.Join(cmd.Dir, "result"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Fields(string(data))
+			for _, want := range []string{fmt.Sprintf("run_go_race=%t", tc.wantRace), fmt.Sprintf("run_web_static=%t", tc.wantWeb)} {
+				if !slices.Contains(lines, want) {
+					t.Errorf("missing %s in %s", want, data)
+				}
 			}
 		})
 	}
@@ -274,6 +402,7 @@ func runPromote(t *testing.T, script string, stubEnv ...string) (string, bool) {
 
 // 行为契约：head 匹配才发布两个变体；head 前进则零发布；查询/发布/校验失败都不是成功。
 func TestFutureBuildPromoteScript(t *testing.T) {
+	requireWorkflowBash(t)
 	_, script := loadFutureBuild(t)
 	for _, tc := range []struct {
 		name        string
@@ -293,6 +422,20 @@ func TestFutureBuildPromoteScript(t *testing.T) {
 			out, failed := runPromote(t, script, tc.env...)
 			if creates := strings.Count(out, "CREATE "); failed != tc.wantFail || creates != tc.wantCreates {
 				t.Fatalf("failed=%v creates=%d，期望 %v/%d\n%s", failed, creates, tc.wantFail, tc.wantCreates, out)
+			}
+			if tc.wantCreates == 2 {
+				const image = "ghcr.io/example/moxia"
+				for tag, digest := range map[string]string{"future": debianDigest, "future-debian": debianDigest, "future-alpine": alpineDigest} {
+					matched := false
+					for _, line := range strings.Split(out, "\n") {
+						if strings.Contains(line, "--tag "+image+":"+tag+" ") && strings.HasSuffix(line, image+"@"+digest) {
+							matched = true
+						}
+					}
+					if !matched {
+						t.Errorf("%s 未按对应 digest 发布: %s", tag, out)
+					}
+				}
 			}
 		})
 	}
