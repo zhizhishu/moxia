@@ -1405,7 +1405,7 @@
         "model": "Model",
         "source": "Source",
         "allSources": "All sources",
-        "sourceMcp": "From MCP",
+        "sourceMcp": "MCP IMAGE",
         "retriedOnly": "Retried",
         "userHistory": "All users",
         "keyHistory": "All API keys",

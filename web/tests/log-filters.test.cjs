@@ -49,7 +49,7 @@ const ENDPOINT_GROUPS = ['core', 'media', 'extended', 'internal'];
 const NEW_KEYS = {
     'log.list.filters.source': ['来源', '來源', 'Source'],
     'log.list.filters.allSources': ['全部来源', '全部來源', 'All sources'],
-    'log.list.filters.sourceMcp': ['来自 MCP', '來自 MCP', 'From MCP'],
+    'log.list.filters.sourceMcp': ['MCP IMAGE', 'MCP IMAGE', 'MCP IMAGE'],
     'keys.drawer.familyModeAll': ['全部协议（含未来新增）', '全部協議（含未來新增）', 'All protocols (incl. future)'],
     'keys.drawer.familyModeAllowlist': ['仅限所选协议', '僅限所選協議', 'Selected protocols only'],
     'keys.drawer.familyModeAllHint': [
