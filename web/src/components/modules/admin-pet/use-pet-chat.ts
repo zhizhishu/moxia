@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import type { ChatProgress } from './chat-stream';
 import { defaultScope, memoryScope, petAPI, petPreference, targetKey,
     type PetContext, type PetDraft, type PetEvidence, type PetMemory, type PetTarget, type Pin } from './assistant';
 import { addPair, attached, detachMemory, forModel, freshThread, loadPins, mentioned, ordinaryOnly, pageObject, pinKey, savePins } from './session';
@@ -10,6 +12,7 @@ function sameObject(a: PetContext, b: PetContext) {
 }
 
 export function usePetChat(userID: number, route: string, open: boolean) {
+    const t = useTranslations('adminPet.stream');
     const [selection, setSelection] = useState(() => petPreference(userID, 'model'));
     const [targets, setTargets] = useState<PetTarget[]>();
     const [context, setContext] = useState<PetContext>(() => ({ scope: defaultScope(route) }));
@@ -21,6 +24,8 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     const [thread, setThread] = useState(freshThread);
     const [input, setInput] = useState('');
     const [pending, setPending] = useState('');
+    const [progress, setProgress] = useState<ChatProgress>();
+    const [stopped, setStopped] = useState(false);
     const [failure, setFailure] = useState('');
     const [sourceError, setSourceError] = useState(false);
     const [targetError, setTargetError] = useState(false);
@@ -31,13 +36,16 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     const sending = useRef<AbortController | null>(null);
     const reading = useRef<AbortController | null>(null);
     const target = targets?.find(t => targetKey(t) === selection);
-    const stop = useCallback(() => {
+    const stop = useCallback((announce = true) => {
+        // A context change silently revokes this turn. A manual stop keeps the question editable.
+        setStopped(announce && sending.current !== null);
         sending.current?.abort();
         sending.current = null;
+        setProgress(undefined);
         setPending('');
     }, []);
     const discard = useCallback(() => {
-        stop();
+        stop(false);
         reading.current?.abort();
         setEvidence(undefined);
         setSourceError(false);
@@ -56,7 +64,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
         setContext({ scope: defaultScope(route) });
     }, [discard, route]);
     const changeMemory = useCallback(() => {
-        stop();
+        stop(false);
         setDraft(undefined); setUndo(undefined); setReceipt(''); setFailure('');
         setThread(detachMemory);
     }, [stop]);
@@ -171,6 +179,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     const send = async () => {
         const text = input.trim();
         if (!target || !text || sending.current || (context.include_sample && !evidence)) return;
+        setStopped(false);
         if (Array.from(text).length > 4000) { setFailure('单条消息最多 4000 字。'); return; }
         const mentions = text.match(/(?:审查记录|请求日志|请求|渠道|提示词规则|提示词)\s*[#＃]\s*\d+/g);
         const named = site && !temporary ? (mentions && mentions.length > 1 ? { scope: 'none' as const } : mentioned(text)) : undefined;
@@ -188,6 +197,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
             setEvidence(undefined);
             setContext({ ...effective, include_sample: false });
         }
+        setProgress(undefined);
         setPending(text);
         setFailure('');
         setReceipt('');
@@ -211,6 +221,8 @@ export function usePetChat(userID: number, route: string, open: boolean) {
                 ...(!temporary && site ? { on_demand: true } : {}),
                 ...(used.length && Object.keys(versions).length === used.length ? { memory_versions: versions } : {}),
                 ...(earlier.length ? { earlier } : {}),
+            }, next => {
+                if (!request.signal.aborted && sending.current === request) setProgress(next);
             });
             if (request.signal.aborted) return;
             if (!result.reply?.trim()) throw new Error('empty');
@@ -231,14 +243,14 @@ export function usePetChat(userID: number, route: string, open: boolean) {
                 const status = e.status ?? e.code;
                 if (status === 409 && (e.error_code === 'assistant_memory_changed' || e.message?.includes('记忆'))) {
                     pin([]); setMemories([]); setFailure('记忆已变化，请重新勾选后再发送。');
-                } else setFailure(status === 429 ? '小墨正在忙，请稍后再发。' : status === 504 ? '模型等待超时，没有自动重发。'
+                } else setFailure(status === 429 ? '小墨正在忙，请稍后再发。' : status === 504 ? t('timeout')
                     : status === 403 ? '需要管理员权限。' : status === 404 ? '找不到这条记录，可能已过期。'
                     : status === 400 && e.message?.includes('凭据') ? '消息或上下文里可能含有凭据。请去掉实际密钥或密码再发。'
                     : status === 400 ? '请检查本次查询条件或所选模型。' : status === 409 ? '配置已发生变化，请重新核对。'
-                    : '没有收到完整回复。可在小墨设置里关闭站内工具后再试。');
+                    : t('interrupted'));
             }
         } finally {
-            if (sending.current === request) { sending.current = null; setPending(''); }
+            if (sending.current === request) { sending.current = null; setPending(''); setProgress(undefined); }
         }
     };
     function applied(message: string, reverse?: PetDraft) {
@@ -249,7 +261,7 @@ export function usePetChat(userID: number, route: string, open: boolean) {
     }
     return { input, setInput, targets, selection, target, pickModel, context, pickContext, recordID: context.record_id,
         messages: thread.visible, thread, clear, dismiss, newChat, temporary, site, toggleSite, pins, pin, draft, setDraft,
-        receipt, undo, restore, applied, memories, pickMemories, evidence, sourceError, targetError, failure, pending, stop, send,
+        receipt, undo, restore, applied, memories, pickMemories, evidence, sourceError, targetError, failure, pending, progress, stopped, stop, send,
         refresh: () => setRevision(n => n + 1) };
 }
 

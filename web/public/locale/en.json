@@ -222,6 +222,17 @@
       "noContent": "Nothing to copy"
     }
   },
+  "adminPet": {
+    "stream": {
+      "waiting": "Waiting for the model…",
+      "summarizing": "Summarizing results…",
+      "reads": "{count, plural, one {# lookup completed} other {# lookups completed}}",
+      "stop": "Stop reply",
+      "stopped": "Reply stopped. Your question is still in the input box.",
+      "interrupted": "The reply was incomplete. Your message was not resent.",
+      "timeout": "The model timed out. Your message was not resent."
+    }
+  },
   "home": {
     "activity": {
       "requestCount": "Requests",

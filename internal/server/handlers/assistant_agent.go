@@ -53,6 +53,7 @@ type assistantRun struct {
 	revision      string
 	draft         *agentDraft
 	reads         []string
+	onRead        func(string) error
 }
 
 const agentSystemPrompt = assistantSystemPrompt + "\n日常聊天不调用工具。只在用户要查站内资料时查询，当前页面或工具名本身不是用户要求；不凭状态或最高分猜原因。区分本地、审查模型、风控复判、上游和客户端。只能为本次明确要求准备修改：先读当前值，再用 draft 工具；不能推测目标、执行修改或声称已写入。"
@@ -221,6 +222,14 @@ func (a *assistantRun) call(ctx context.Context, name string, args json.RawMessa
 		return "", false, err
 	}
 	a.reads = append(a.reads, name)
+	if a.onRead != nil {
+		if err := ctx.Err(); err != nil {
+			return "", false, err
+		}
+		if err := a.onRead(name); err != nil {
+			return "", false, err
+		}
+	}
 	return string(payload), false, nil
 }
 
@@ -266,20 +275,20 @@ func (a *assistantRun) respond(c *gin.Context, ctx context.Context, req assistan
 		system += "\n" + failureInstruction
 	}
 	system += "\n<untrusted_site_data>\n" + string(payload) + "\n</untrusted_site_data>"
-	out, err := assistant.RunAgent(ctx, req.ChannelID, modelName, system, turns, a.tools, a.call)
-	if err != nil {
-		if errors.Is(err, adminchannel.ErrMappingStale) || errors.Is(err, adminchannel.ErrMappingInvalid) {
-			mappingError(c, err)
-			return
-		}
-		writeAssistantError(c, err, "未完成本次查询，没有执行修改")
-		return
+	response := assistantChatResponse{c: c, stream: req.Stream}
+	var out assistant.Completion
+	var err error
+	if req.Stream {
+		a.onRead = response.read
+		out, err = assistant.RunAgentStream(ctx, req.ChannelID, modelName, system, turns, a.tools, a.call, response.delta)
+	} else {
+		out, err = assistant.RunAgent(ctx, req.ChannelID, modelName, system, turns, a.tools, a.call)
 	}
-	resp.Success(c, struct {
+	response.finish(ctx, struct {
 		assistant.Completion
 		Reads []string    `json:"reads,omitempty"`
 		Draft *agentDraft `json:"draft,omitempty"`
-	}{out, a.reads, a.draft})
+	}{out, a.reads, a.draft}, err, "未完成本次查询，没有执行修改")
 }
 
 func mappingError(c *gin.Context, err error) {

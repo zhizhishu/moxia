@@ -94,6 +94,7 @@ type assistantChatMessage struct {
 }
 
 type assistantChatRequest struct {
+	Stream         bool                   `json:"stream,omitempty"`
 	OnDemand       bool                   `json:"on_demand,omitempty"`
 	Earlier        []string               `json:"earlier,omitempty"`
 	MemoryVersions map[string]time.Time   `json:"memory_versions,omitempty"`
@@ -323,12 +324,15 @@ func chatWithAssistant(c *gin.Context) {
 		run.respond(c, ctx, req, modelName, turns, evidence)
 		return
 	}
-	completion, err := assistantComplete(ctx, req.ChannelID, modelName, buildAssistantSystemPrompt(evidence), turns)
-	if err != nil {
-		writeAssistantError(c, err, "assistant chat failed")
-		return
+	response := assistantChatResponse{c: c, stream: req.Stream}
+	system := buildAssistantSystemPrompt(evidence)
+	var completion assistant.Completion
+	if req.Stream {
+		completion, err = assistant.CompleteStream(ctx, req.ChannelID, modelName, system, turns, response.delta)
+	} else {
+		completion, err = assistantComplete(ctx, req.ChannelID, modelName, system, turns)
 	}
-	resp.Success(c, completion)
+	response.finish(ctx, completion, err, "assistant chat failed")
 }
 
 // writeAssistantError 把 assistant 的哨兵错误映射为固定状态与固定文案。

@@ -220,8 +220,11 @@ func relayChatCompletion(ctx context.Context, channel dbmodel.Channel, modelName
 }
 
 func relayAssistantRequest(ctx context.Context, channel dbmodel.Channel, body []byte) (*relay.ChannelTestReceipt, *transformermodel.InternalLLMResponse) {
-	recorder := httptest.NewRecorder()
-	ginCtx, _ := gin.CreateTestContext(recorder)
+	return relayAssistantTo(ctx, channel, body, httptest.NewRecorder())
+}
+
+func relayAssistantTo(ctx context.Context, channel dbmodel.Channel, body []byte, writer http.ResponseWriter) (*relay.ChannelTestReceipt, *transformermodel.InternalLLMResponse) {
+	ginCtx, _ := gin.CreateTestContext(writer)
 	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("User-Agent", assistantUserAgent)

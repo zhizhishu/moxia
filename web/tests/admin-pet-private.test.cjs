@@ -54,6 +54,7 @@ function runtime(t, apiClient) {
         react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, '@/api/client': { apiClient, getSharedQueryClient: () => null },
         '@/components/ui/button': { Button: 'button' }, '@/components/ui/input': { Input: 'input' },
         '@/components/ui/searchable-select': { SearchableSelect: 'choice' },
+        'next-intl': { useTranslations: namespace => key => `${namespace}.${key}` },
     };
     return {
         window, storage, load: file => load(root + file, mocks),
@@ -103,6 +104,8 @@ test('selection is passive, revokes sample and preferences and cancels stale inf
     await old;
     const next = render();
     assert.deepEqual(next.context, { scope: 'audit_record', record_id: 42 });
+    assert.equal(next.stopped, false);
+    assert.equal(next.progress, undefined);
     assert.deepEqual(next.messages, []);
     assert.deepEqual(next.memories, []);
     assert.equal(next.input, '');
@@ -154,6 +157,53 @@ test('object, page and sample changes keep only unsent text, not an authorizatio
     render().newChat(true);
     assert.equal(render().input, '');
     assert.equal(render().temporary, true);
+});
+
+test('a manual stop and a failed stream are distinct; neither commits a partial turn or retries', async t => {
+    const calls = [];
+    const ui = runtime(t, {
+        async get() { return [{ channel_id: 1, model: 'demo', protocol: 'openai-chat' }]; },
+        async post(path, body, _, { signal, readSuccess }) {
+            const source = new ReadableStream({ start(controller) { calls.push({ body, signal, controller }); } });
+            return readSuccess(new Response(source, { headers: { 'Content-Type': 'application/x-ndjson' } }));
+        },
+    });
+    const { usePetChat } = ui.load('use-pet-chat.ts');
+    const render = () => ui.render(() => usePetChat(2, 'home', true));
+    const emit = event => calls.at(-1).controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'));
+    render().pickModel(JSON.stringify([1, 'demo']));
+    await tick();
+    const question = '查一下当前页';
+    render().setInput(question);
+    const first = render().send();
+    emit({ type: 'read', label: '已读取当前页摘要' });
+    emit({ type: 'delta', text: '片段' });
+    await tick();
+    assert.deepEqual(render().progress, { text: '片段', reads: ['已读取当前页摘要'] });
+    render().stop();
+    await first;
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].signal.aborted, true);
+    assert.equal(render().stopped, true);
+    assert.equal(render().failure, '');
+    assert.equal(render().input, question);
+    assert.equal(render().progress, undefined);
+    assert.deepEqual(render().messages, []);
+
+    const second = render().send();
+    emit({ type: 'delta', text: '不完整' });
+    emit({ type: 'error', message: 'private failure detail' });
+    await second;
+    const failed = render();
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1].body.messages, [{ role: 'user', content: question }]);
+    assert.equal(failed.stopped, false);
+    assert.equal(failed.failure, 'adminPet.stream.interrupted');
+    assert.equal(failed.pending, '');
+    assert.equal(failed.input, question);
+    assert.equal(failed.progress, undefined);
+    assert.equal(failed.draft, undefined);
+    assert.deepEqual(failed.messages, []);
 });
 
 test('switching preferences, data or models does not replay earlier turns or selections', async t => {

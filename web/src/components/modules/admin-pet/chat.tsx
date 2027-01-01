@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { ArrowUp, Check, ChevronDown, ChevronRight, Copy, Loader2, Square, Undo2, X } from 'lucide-react';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { targetKey } from './assistant';
@@ -33,14 +34,15 @@ export function ModelChoice({ chat }: Props) {
     </div>;
 }
 
-function Reads({ reads, latest }: { reads: string[]; latest: boolean }) {
+function Reads({ reads, latest, live = false }: { reads: string[]; latest: boolean; live?: boolean }) {
+    const t = useTranslations('adminPet.stream');
     const [expanded, setExpanded] = useState(true);
     const [reopened, setReopened] = useState(false);
     return <details className="ink-rail" open={latest ? expanded : reopened}>
         <summary onClick={e => { e.preventDefault(); if (latest) setExpanded(!expanded); else setReopened(!reopened); }}>
-            <span className="ink-check"><Check /></span>已完成 {reads.length} 步查询<ChevronDown className="ml-auto size-4" />
+            <span className="ink-check"><Check /></span>{t('reads', { count: reads.length })}<ChevronDown className="ml-auto size-4" />
         </summary>
-        {reads.map((step, i) => <div key={i} className="ink-step"><span className="ink-check"><Check /></span>{readLabels[step] ?? '读取站内资料'}</div>)}
+        {reads.map((step, i) => <div key={i} className="ink-step"><span className="ink-check"><Check /></span>{live ? step : readLabels[step] ?? '读取站内资料'}</div>)}
     </details>;
 }
 
@@ -53,10 +55,12 @@ function Answer({ content }: { content: string }) {
 export function PetChat({ chat, busy, setBusy, remember, manage }: Props & {
     busy: boolean; setBusy: (busy: boolean) => void; remember: (s: string) => void; manage: () => void;
 }) {
+    const t = useTranslations('adminPet.stream');
     const log = useRef<HTMLDivElement>(null);
     const input = useRef<HTMLTextAreaElement>(null);
     const [copied, setCopied] = useState('');
-    const { messages, draft, pending, target, failure, context, temporary } = chat;
+    const { messages, draft, pending, progress, stopped, target, failure, context, temporary } = chat;
+    const following = useRef(true);
     const label = chat.site && !temporary ? targetLabel(context) : '';
     const count = temporary ? 0 : attached(context, chat.pins, chat.memories).length;
     const question = chat.input.trim();
@@ -64,9 +68,12 @@ export function PetChat({ chat, busy, setBusy, remember, manage }: Props & {
     const canSend = !busy && !!question && !pending && (!!note && !temporary || !!target && (!context.include_sample || !!chat.evidence));
     const last = messages.at(-1);
     useEffect(() => {
+        if (pending) following.current = true;
+    }, [pending]);
+    useEffect(() => {
         const el = log.current;
-        if (el) el.scrollTop = el.scrollHeight;
-    }, [messages, draft, pending, failure, chat.receipt, chat.evidence]);
+        if (el && following.current) el.scrollTop = el.scrollHeight;
+    }, [messages, draft, pending, progress, stopped, failure, chat.receipt, chat.evidence]);
     const submit = () => {
         if (pending) { chat.stop(); return; }
         if (!canSend) return;
@@ -79,7 +86,11 @@ export function PetChat({ chat, busy, setBusy, remember, manage }: Props & {
         catch { setCopied('请长按选择文字复制'); }
     };
     return <>
-        <div ref={log} className="ink-scroll ink-dialog" aria-live="polite" role="log" aria-label="小墨对话">
+        <div ref={log} className="ink-scroll ink-dialog" aria-live="polite" role="log" aria-label="小墨对话"
+            onScroll={event => {
+                const el = event.currentTarget;
+                following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            }}>
             {!target ? <ModelChoice chat={chat} /> : !messages.length && !pending && <div className="space-y-1 py-2">
                 <p className="text-lg font-medium">{temporary ? '临时对话' : '想聊点什么？'}</p>
                 {temporary && <p className="ink-note">不带个人记忆和站内资料，不保留到下一次对话。</p>}
@@ -92,7 +103,12 @@ export function PetChat({ chat, busy, setBusy, remember, manage }: Props & {
                     <Answer content={item.content} />
                 </Fragment>)}
             {pending && <><div className="ink-query">{pending}</div>
-                <div className="ink-note-line" role="status"><Loader2 className="size-4 motion-safe:animate-spin" />正在等模型回复…</div></>}
+                {!!progress?.reads.length && <Reads reads={progress.reads} latest live />}
+                {progress?.text ? <div aria-live="off" data-pet-stream><Answer content={progress.text} /></div>
+                    : <div className="ink-note-line" role="status"><Loader2 className="size-4 motion-safe:animate-spin" />
+                        {progress?.reads.length ? t('summarizing') : t('waiting')}</div>}
+            </>}
+            {stopped && <p className="ink-note-line" role="status">{t('stopped')}</p>}
             {failure && <p className="text-sm text-destructive" role="alert">{failure}</p>}
             {draft && <RuleChange draft={draft} onBusy={setBusy} apply={chat.applied} cancel={() => chat.applied('草稿已取消。')}
                 recheck={() => {
@@ -104,7 +120,7 @@ export function PetChat({ chat, busy, setBusy, remember, manage }: Props & {
             {chat.receipt && <div role="status" className="space-y-1"><p className="ink-note-line">{chat.receipt}</p>
                 {chat.undo && <button type="button" className="ink-link" onClick={chat.restore}><Undo2 className="size-4" />准备还原</button>}
             </div>}
-            {last && !pending && !draft && !chat.receipt && <div className="ink-detail gap-x-3">
+            {last && !pending && !stopped && !failure && !draft && !chat.receipt && <div className="ink-detail gap-x-3">
                 <button type="button" onClick={copy}><Copy className="size-4" />{copied || '复制'}</button>
                 {!temporary && <button type="button" onClick={() => remember(last.content)}>存为记忆<ChevronRight className="size-4" /></button>}
             </div>}
@@ -121,14 +137,14 @@ export function PetChat({ chat, busy, setBusy, remember, manage }: Props & {
             </div>}
             <form className="ink-composer" onSubmit={e => { e.preventDefault(); submit(); }}>
                 <textarea rows={1} aria-label="给小墨发消息" ref={input} autoComplete="off" disabled={busy || !!pending}
-                    value={chat.input} onChange={e => chat.setInput(e.currentTarget.value)}
-                    placeholder={!target ? '先选一个模型…' : draft ? '想怎么改，直接说…' : messages.length ? '继续聊…' : '给小墨发消息…'}
+                    value={pending ? '' : chat.input} onChange={e => chat.setInput(e.currentTarget.value)}
+                    placeholder={pending ? '' : !target ? '先选一个模型…' : draft ? '想怎么改，直接说…' : messages.length ? '继续聊…' : '给小墨发消息…'}
                     onKeyDown={e => {
                         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) {
                             e.preventDefault(); submit();
                         }
                     }} />
-                <button className="ink-send" type="submit" aria-label={pending ? '停止回答' : note && !temporary ? '核对记忆' : '发送给所选模型'} disabled={!pending && !canSend}>
+                <button className="ink-send" type="submit" aria-label={pending ? t('stop') : note && !temporary ? '核对记忆' : '发送给所选模型'} disabled={!pending && !canSend}>
                     <span>{pending ? <Square className="fill-current" /> : <ArrowUp />}</span>
                 </button>
             </form>

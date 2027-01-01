@@ -222,6 +222,17 @@
       "noContent": "无可复制内容"
     }
   },
+  "adminPet": {
+    "stream": {
+      "waiting": "正在等模型回复…",
+      "summarizing": "正在整理结果…",
+      "reads": "已完成 {count} 步查询",
+      "stop": "停止回答",
+      "stopped": "已停止回答，问题已保留在输入框。",
+      "interrupted": "没有收到完整回复，未自动重发。",
+      "timeout": "等待模型回复超时，未自动重发。"
+    }
+  },
   "home": {
     "activity": {
       "requestCount": "请求次数",

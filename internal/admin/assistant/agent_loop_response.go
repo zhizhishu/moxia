@@ -10,7 +10,7 @@ import (
 )
 
 // Unlike plain chat, a tool-capable turn requires an unambiguous, complete
-// non-streaming message. All supplied terminal signals must agree with it.
+// message (including the relay's stream aggregate). All terminal signals must agree.
 func extractAgentTurn(resp *transformermodel.InternalLLMResponse) (string, *agentToolCall, error) {
 	if err := checkAssistantResponse(resp); err != nil {
 		return "", nil, err
@@ -32,15 +32,8 @@ func extractAgentTurn(resp *transformermodel.InternalLLMResponse) (string, *agen
 			return "", nil, err
 		}
 	}
-	if len(msg.ToolCalls) > 1 || hasUnsupportedAssistantTool(msg) || len(msg.ResponsesImageItems) != 0 ||
-		len(msg.Images) != 0 || msg.Audio != nil || len(msg.ResponsesCompactionItems) != 0 {
-		return "", nil, errToolCallRejected
-	}
-	for _, part := range msg.Content.MultipleContent {
-		if (part.Type != "" && part.Type != "text" && part.Type != "output_text") ||
-			part.ImageURL != nil || part.Audio != nil || part.File != nil || part.ResponsesImage != nil {
-			return "", nil, errToolCallRejected
-		}
+	if err := checkAgentMessage(msg); err != nil {
+		return "", nil, err
 	}
 	text, _ := visibleAssistantText(msg)
 	text = strings.TrimSpace(text)
@@ -56,6 +49,22 @@ func extractAgentTurn(resp *transformermodel.InternalLLMResponse) (string, *agen
 		return "", nil, errToolCallRejected
 	}
 	return "", &agentToolCall{ID: call.ID, Type: "function", Function: call.Function}, nil
+}
+
+// Check fragments as well as aggregates: some fields (e.g. function_call)
+// are not retained when the Chat adapter merges deltas.
+func checkAgentMessage(msg *transformermodel.Message) error {
+	if len(msg.ToolCalls) > 1 || hasUnsupportedAssistantTool(msg) || len(msg.ResponsesImageItems) != 0 ||
+		len(msg.Images) != 0 || msg.Audio != nil || len(msg.ResponsesCompactionItems) != 0 {
+		return errToolCallRejected
+	}
+	for _, part := range msg.Content.MultipleContent {
+		if (part.Type != "" && part.Type != "text" && part.Type != "output_text") ||
+			part.ImageURL != nil || part.Audio != nil || part.File != nil || part.ResponsesImage != nil {
+			return errToolCallRejected
+		}
+	}
+	return nil
 }
 
 // Compare canonical JSON, but give the handler and Chat history the original
