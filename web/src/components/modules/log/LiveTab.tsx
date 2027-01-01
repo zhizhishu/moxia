@@ -435,13 +435,13 @@ export function LiveTab() {
                     </DialogHeader>
                     <div className="flex min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain">
                         <div className="flex min-w-0 flex-col gap-2">{filterFields}</div>
-                        <div className="flex items-center gap-2 border-t border-border pt-3">
+                        <div className="grid grid-cols-2 items-center gap-2 border-t border-border pt-3">
                             <Button
                                 type="button"
                                 variant="outline"
                                 onClick={clearFilters}
                                 disabled={activeFilterCount === 0}
-                                className="h-11 shrink-0 gap-1 rounded-lg px-4 text-sm font-medium"
+                                className="h-11 w-full gap-1 rounded-lg px-4 text-sm font-medium shadow-none"
                             >
                                 <RotateCcw className="size-3.5" />
                                 <span>{tLog('list.reset')}</span>
@@ -449,7 +449,7 @@ export function LiveTab() {
                             <Button
                                 type="button"
                                 onClick={() => setMobileFiltersOpen(false)}
-                                className="h-11 flex-1 rounded-lg text-sm font-medium"
+                                className="h-11 w-full rounded-lg text-sm font-medium shadow-none"
                             >
                                 {tLog('list.confirmFilters')}
                             </Button>

@@ -47,7 +47,7 @@ export type LogFilterBarState = {
 
 // 手机弹层 2 列（每个控件满格）；44px 触控底线显式写在每个 trigger 上，不靠控件内部默认值。
 // 桌面 md:contents 后每个控件固定 8.5rem，不挤压搜索框的最小宽度。
-const triggerClass = 'min-h-11 w-full min-w-0 rounded-lg bg-background md:min-h-9 md:gap-1 md:px-2';
+const triggerClass = 'h-11 min-h-11 w-full min-w-0 rounded-lg border-input bg-background px-3 shadow-none md:h-9 md:min-h-9 md:gap-1 md:px-3 dark:bg-background';
 
 export type LogFilterBarGroup = 'all' | 'primary' | 'advanced';
 

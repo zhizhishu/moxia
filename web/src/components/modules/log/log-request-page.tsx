@@ -55,7 +55,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                 }}
                 placeholder={isAdmin ? t('list.searchPlaceholder') : t('list.searchPlaceholderUser')}
                 title={isAdmin ? t('list.searchTitle') : t('list.searchTitleUser')}
-                className="h-12 w-full text-ellipsis rounded-lg border border-input bg-background pl-9 pr-12 text-base text-foreground placeholder:text-muted-foreground placeholder-shown:pr-3 focus:outline-none focus:ring-1 focus:ring-ring md:h-9 md:pr-8 md:text-sm md:placeholder-shown:pr-3"
+                className="h-12 w-full text-ellipsis rounded-lg border border-input bg-background pl-9 pr-12 text-base text-foreground shadow-none placeholder:text-muted-foreground placeholder-shown:pr-3 focus:outline-none focus:ring-1 focus:ring-ring md:h-9 md:pr-8 md:text-sm md:placeholder-shown:pr-3"
             />
             {searchKeyword && (
                 <button
@@ -75,7 +75,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
     const renderDateSeverityBlock = ({ showSeverityLabels }: { showSeverityLabels: boolean }) => (
         <div className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
             <div className="flex min-w-0 items-center gap-2 md:shrink-0">
-                <div className="flex min-w-0 flex-1 items-center gap-1 rounded-lg bg-muted/60 p-1 md:flex-none">
+                <div data-log-date-track className="flex min-w-0 flex-1 items-center gap-1 rounded-lg bg-muted/60 p-1 max-md:min-h-[3.25rem] md:h-8 md:flex-none">
                     {dateRangeShortcuts.map((shortcut) => {
                         const active = activeDateShortcut === shortcut.id;
                         return (
@@ -85,7 +85,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                                 aria-pressed={active}
                                 onClick={() => applyDateRangeShortcut(shortcut.id)}
                                 className={cn(
-                                    'inline-flex h-11 flex-1 items-center justify-center rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-8 md:flex-none md:px-3',
+                                    'inline-flex h-11 flex-1 items-center justify-center rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-6 md:min-h-0 md:flex-none md:px-3',
                                     active
                                         ? 'bg-background text-foreground shadow-sm'
                                         : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
@@ -101,10 +101,11 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                         <Button
                             variant="outline"
                             size="icon"
+                            data-log-calendar-btn
                             title={startDate && endDate ? `${startDate} ~ ${endDate}` : t('list.dateRangeTitle', { days: DATE_RANGE_MAX_DAYS })}
                             aria-label={t('list.dateRangeAria')}
                             className={cn(
-                                'h-11 w-11 shrink-0 rounded-lg md:h-8 md:w-8',
+                                'size-[3.25rem] shrink-0 rounded-lg border-border bg-background shadow-none md:size-8 dark:bg-card',
                                 !activeDateShortcut && startDate ? 'border-foreground/25 bg-foreground/[0.06]' : ''
                             )}
                         >
@@ -121,8 +122,8 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     </PopoverContent>
                 </Popover>
             </div>
-            <div className={cn('min-w-0 items-center gap-1 rounded-lg bg-muted/60 p-1',
-                showSeverityLabels ? 'grid grid-cols-2' : 'flex max-w-full flex-wrap')}>
+            <div data-log-severity-track className={cn('min-w-0 items-center gap-1 rounded-lg bg-muted/60 p-1',
+                showSeverityLabels ? 'grid grid-cols-2' : 'flex max-w-full flex-wrap md:h-8')}>
                 {severityFilters.filter((filter) => isAdmin || filter.id !== 'warn').map((filter) => {
                     const active = severityFilter === filter.id;
                     const dotColor = filter.id === 'success' ? 'bg-emerald-500'
@@ -138,7 +139,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                                 : `${t(`list.filters.${filter.id}`)} ${badgeCount(filter.id)}`}
                             onClick={() => { setSeverityFilter(filter.id); setCurrentPage(1); }}
                             className={cn(
-                                'inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-8 md:flex-none md:px-3',
+                                'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-6 md:min-h-0 md:flex-none md:px-3',
                                 active
                                     ? 'bg-background text-foreground shadow-sm'
                                     : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
@@ -231,13 +232,35 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
 
     const desktopActions = (
         <div className="flex shrink-0 flex-nowrap items-center gap-2">
+            <Button
+                type="button" variant="ghost" size="sm"
+                data-log-more-toggle
+                aria-expanded={desktopMoreOpen}
+                aria-label={desktopMoreOpen ? t('list.filtersToggleAriaOn') : t('list.filtersToggleAriaOff')}
+                onClick={() => setDesktopMoreOpen((open) => !open)}
+                className={cn(
+                    'h-8 shrink-0 gap-1 rounded-lg border px-3 text-xs font-medium shadow-none',
+                    desktopMoreOpen || advancedFilterCount > 0
+                        ? 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground dark:bg-card'
+                )}
+            >
+                <SlidersHorizontal className="size-3.5" />
+                <span>{desktopMoreOpen ? t('list.lessFilters') : t('list.moreFilters')}</span>
+                {advancedFilterCount > 0 && (
+                    <span className="grid size-4 place-items-center rounded-full bg-primary text-[10px] font-semibold leading-none text-primary-foreground tabular-nums">
+                        {advancedFilterCount}
+                    </span>
+                )}
+                <ChevronDown className={cn('size-3.5 transition-transform', desktopMoreOpen && 'rotate-180')} />
+            </Button>
             <Button variant="ghost" size="icon" onClick={() => setSensitiveVisible(!sensitiveVisible)}
                 title={sensitiveLabel} aria-label={sensitiveLabel}
-                className="h-8 w-8 rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground dark:bg-card">
+                className="h-8 w-8 rounded-lg border border-border bg-background text-muted-foreground shadow-none hover:text-foreground dark:bg-card">
                 {sensitiveVisible ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
             </Button>
             <Button variant="ghost" size="icon" onClick={toggleExport} title={exportLabel} aria-label={exportLabel}
-                className="relative h-8 w-8 rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground dark:bg-card">
+                className="relative h-8 w-8 rounded-lg border border-border bg-background text-muted-foreground shadow-none hover:text-foreground dark:bg-card">
                 {exportLogs.isPending ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
                 {exportLogs.isPending && (
                     <span className="pointer-events-none absolute -bottom-4 right-0 whitespace-nowrap text-[10px] tabular-nums text-muted-foreground">
@@ -310,47 +333,26 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     paused={autoRefresh.pauseReason !== null}
                 />
             </div>
-            {/* 桌面（md=768px 起）：参考 New API 渐进披露——首行仅保留搜索与高频主筛选，低频项行内展开不遮挡计数与操作区。 */}
+            {/* 桌面（md=768px 起）：参考 New API 渐进披露——上下两行共用同一套 4 列等宽网格（普通用户 3 列），低频项在文档流内对齐展开，控制条统一 32px 齐平。 */}
             <div className="@container/logbar hidden min-w-0 flex-none flex-col gap-2 rounded-2xl border border-border bg-card p-3 shadow-sm md:flex">
                 <div data-log-filters className={cn('grid min-w-0 items-center gap-2',
-                    isAdmin
-                        ? 'grid-cols-2 @min-[52rem]/logbar:grid-cols-[minmax(13rem,1.8fr)_repeat(3,minmax(0,1fr))_auto]'
-                        : 'grid-cols-2 @min-[40rem]/logbar:grid-cols-[minmax(13rem,2fr)_minmax(10rem,1fr)_auto]',
+                    isAdmin ? 'grid-cols-2 @min-[48rem]/logbar:grid-cols-4' : 'grid-cols-1 @min-[40rem]/logbar:grid-cols-3',
                 )}>
-                    <div className="col-span-2 flex min-w-0 @min-[40rem]/logbar:col-span-1">
+                    <div className={cn('flex min-w-0', !isAdmin && '@min-[40rem]/logbar:col-span-2')}>
                         {searchField}
                     </div>
                     <LogFilterBar state={state} group="primary" />
-                    <Button
-                        type="button" variant="outline" size="sm"
-                        aria-expanded={desktopMoreOpen}
-                        aria-label={desktopMoreOpen ? t('list.filtersToggleAriaOn') : t('list.filtersToggleAriaOff')}
-                        onClick={() => setDesktopMoreOpen((open) => !open)}
-                        className={cn(
-                            'h-9 shrink-0 gap-1 rounded-lg px-3 text-xs font-medium',
-                            (desktopMoreOpen || advancedFilterCount > 0) && 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary'
-                        )}
-                    >
-                        <SlidersHorizontal className="size-3.5" />
-                        <span>{desktopMoreOpen ? t('list.lessFilters') : t('list.moreFilters')}</span>
-                        {advancedFilterCount > 0 && (
-                            <span className="grid size-4 place-items-center rounded-full bg-primary text-[10px] font-semibold leading-none text-primary-foreground tabular-nums">
-                                {advancedFilterCount}
-                            </span>
-                        )}
-                        <ChevronDown className={cn('size-3.5 transition-transform', desktopMoreOpen && 'rotate-180')} />
-                    </Button>
                 </div>
                 {desktopMoreOpen && (
-                    <div data-log-more-filters className={cn('grid min-w-0 items-center gap-2 border-t border-border/60 pt-2',
-                        isAdmin ? 'grid-cols-2 @min-[48rem]/logbar:grid-cols-4' : 'grid-cols-3',
+                    <div data-log-more-filters className={cn('grid min-w-0 items-center gap-2',
+                        isAdmin ? 'grid-cols-2 @min-[48rem]/logbar:grid-cols-4' : 'grid-cols-1 @min-[40rem]/logbar:grid-cols-3',
                     )}>
                         <LogFilterBar state={state} group="advanced" />
                     </div>
                 )}
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                <div data-log-toolbar className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                     {renderDateSeverityBlock({ showSeverityLabels: false })}
-                    <div className="ml-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                    <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
                         {countStatusBlock}
                         {desktopPagination}
                         {desktopActions}
@@ -409,10 +411,10 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                                 {filterSelects}
                                 {activePillsBlock}
                             </div>
-                            <div className="grid grid-cols-2 gap-2 border-t border-border/60 pt-3">
+                            <div data-log-mobile-utils className="grid grid-cols-2 gap-2 border-t border-border/60 pt-3">
                                 <Button
                                     type="button" variant="ghost" onClick={toggleExport}
-                                    className="h-11 gap-2 rounded-lg bg-muted/50 px-3 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-foreground"
+                                    className="h-11 w-full gap-2 rounded-lg border border-border/60 bg-muted/40 px-3 text-xs font-normal text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
                                 >
                                     {exportLogs.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
                                     <span className="truncate">{exportLabel}</span>
@@ -421,24 +423,24 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                                 <Button
                                     type="button" variant="ghost" onClick={() => setSensitiveVisible(!sensitiveVisible)}
                                     aria-pressed={sensitiveVisible}
-                                    className="h-11 gap-2 rounded-lg bg-muted/50 px-3 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-foreground"
+                                    className="h-11 w-full gap-2 rounded-lg border border-border/60 bg-muted/40 px-3 text-xs font-normal text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
                                 >
                                     {sensitiveVisible ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
                                     <span className="truncate">{sensitiveLabel}</span>
                                 </Button>
                             </div>
                         </div>
-                        <DialogFooter className="shrink-0 flex-row items-center gap-2 border-t border-border/60 bg-card px-4 py-3">
+                        <DialogFooter className="grid shrink-0 grid-cols-2 items-center gap-2 border-t border-border/60 bg-card px-4 py-3 sm:grid sm:grid-cols-2">
                             <Button
                                 type="button" variant="outline" onClick={handleResetFilters} disabled={!hasActiveFilter}
-                                className="h-11 shrink-0 gap-1 rounded-lg px-4 text-sm font-medium"
+                                className="h-11 w-full gap-1 rounded-lg px-4 text-sm font-medium shadow-none"
                             >
                                 <RotateCcw className="size-3.5" />
                                 <span>{t('list.reset')}</span>
                             </Button>
                             <Button
                                 type="button" onClick={() => setMobileFiltersOpen(false)}
-                                className="h-11 flex-1 rounded-lg text-sm font-medium"
+                                className="h-11 w-full rounded-lg text-sm font-medium shadow-none"
                             >
                                 {t('list.confirmFilters')}
                             </Button>
