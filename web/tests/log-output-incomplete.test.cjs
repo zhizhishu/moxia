@@ -7,6 +7,7 @@ const { test } = require('node:test');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
+const { findElement, text, widgets } = require('./hlwy-harness.cjs');
 
 const { logOutputIncomplete, attemptShowsOutputIncomplete } = load('src/components/modules/log/output-incomplete.ts');
 
@@ -52,17 +53,28 @@ test('an explicit boolean wins over the attempt fallback', () => {
     assert.equal(logOutputIncomplete({ output_incomplete: true, attempts: [success(undefined)] }), true);
 });
 
-test('locales carry the badge and the neutral explanation in all three languages', () => {
-    const card = (name) => JSON.parse(readFileSync(path.join(__dirname, '..', 'public', 'locale', `${name}.json`), 'utf8')).log.card;
-    const zhHans = card('zh_hans');
-    const zhHant = card('zh_hant');
-    const en = card('en');
-    assert.equal(zhHans.outputIncomplete, '输出不完整');
-    assert.equal(zhHant.outputIncomplete, '輸出不完整');
-    assert.equal(en.outputIncomplete, 'Output incomplete');
-    assert.match(zhHans.outputIncompleteExplain, /回复可能不完整/);
-    for (const entry of [zhHans, zhHant, en]) {
-        assert.ok(entry.outputIncomplete, 'missing badge label -> MISSING_MESSAGE');
-        assert.ok(entry.outputIncompleteExplain, 'missing explanation -> MISSING_MESSAGE');
+test('only incomplete output gets a localized badge with an explanatory tooltip', async () => {
+    const { createTranslator } = await import('next-intl');
+    for (const [file, locale] of [['zh_hans', 'zh-Hans'], ['zh_hant', 'zh-Hant'], ['en', 'en']]) {
+        const messages = JSON.parse(readFileSync(path.join(__dirname, '..', 'public', 'locale', `${file}.json`), 'utf8'));
+        const t = createTranslator({ locale, messages, namespace: 'log.card', onError: (err) => { throw err; } });
+        const { LogRouteHeader } = load('src/components/modules/log/item/LogRouteHeader.tsx', {
+            'next-intl': { useTranslations: () => t },
+            '@/api/endpoints/user': { useAuthStore: (select) => select({}) },
+            '@/components/ui/badge': widgets('Badge'),
+            './RetryBadgeWithPopover': widgets('RetryBadgeWithPopover'),
+        });
+        const label = t('outputIncomplete');
+        const explanation = t('outputIncompleteExplain');
+        assert.ok(label.trim() && explanation.trim(), locale);
+        assert.notEqual(label, explanation, locale);
+        for (const variant of ['card', 'detail']) {
+            const badge = (outputIncomplete) => findElement(LogRouteHeader({
+                variant, outputIncomplete, attempts: [], upstreamPaths: [], StatusIcon: 'Icon',
+                log: { request_model_name: 'model', actual_model_name: 'model' },
+            }), (node) => node.type === 'Badge' && text(node) === label);
+            assert.equal(badge(false), undefined);
+            assert.equal(badge(true)?.props.title, explanation);
+        }
     }
 });

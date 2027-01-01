@@ -178,7 +178,7 @@ test('canvas source: stable dialog keys, guarded closes, collapsible minimap, mo
     assert.equal((src.match(/<UnsavedChangesConfirm/g) || []).length, 3, 'route quick edit, plan basics, plan settings');
     assert.ok(src.includes('data-testid="minimap-toggle"'));
     assert.ok(!src.includes('className="!hidden sm:!block"'), 'minimap is collapsible, not just hidden on phones');
-    assert.ok(src.includes('h-[max(360px,calc(100dvh-16rem))]'));
+    assert.match(src, /\bh-\S*dvh/, 'canvas height follows viewport changes');
     assert.ok(src.includes('applyFrozenOrder(sortedCanvasRows, frozenOrder)'));
     assert.ok(src.includes('createLatestSaveQueue'));
 });
@@ -190,7 +190,7 @@ test('route dialog source: two modes, drag order in 优先, numbers in 轮询, t
     assert.ok(src.includes("isDragDisabled={editingSimpleMode !== 'first'}"));
     assert.ok(src.includes('setRotatePriority(group, own, priority)'));
     assert.ok(src.includes('sm:max-w-[min(72rem,calc(100vw-3rem))]'), 'wide dialog on desktop');
-    assert.ok(src.includes('top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)]'), 'no translate centering (breaks dnd fixed positioning)');
+    assert.match(src, /\bm-auto\b/, 'center the dialog without a transform that breaks fixed-position dragging');
     assert.ok(src.includes('translate-none'), 'CSS translate (even 0 0) makes the dialog the containing block for position:fixed');
     assert.ok(!src.includes('renderClone='), 'renderClone unmounts the source node and breaks touch drag');
     assert.ok(!src.includes('modeSpreadTiered'), 'only 优先 / 轮询 in the UI');

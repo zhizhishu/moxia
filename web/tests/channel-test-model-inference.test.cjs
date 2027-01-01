@@ -5,8 +5,7 @@ const assert = require('node:assert/strict');
 const { load } = require('./load-typescript.cjs');
 
 // Model → dedicated endpoint inference, Scheme A planning, unified mismatch helper,
-// and endpoint label contract. Split from channel-test-endpoint.test.cjs to stay
-// under the physical-line cap; endpoint/identity assertions stay in that suite.
+// and endpoint label contract. Endpoint/identity assertions live in channel-test-endpoint.test.cjs.
 const ChannelType = {
     OpenAIChat: 0,
     OpenAIResponse: 1,

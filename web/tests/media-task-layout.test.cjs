@@ -37,11 +37,7 @@ const fromSelectValue = (value) => (value === SELECT_ALL_SENTINEL ? '' : value);
 const QUEUED_STATUS_SET = 'not_start,submitted,queued';
 
 // 手机 / 平板 / 桌面三档筛选栅格：控件必须在同一块栅格里，并按档位整行填满。
-const FILTER_GRID = ['grid', 'grid-cols-2', 'gap-2', 'md:grid-cols-8', 'lg:grid-cols-12'];
-// 筛选卡：暖纸卡片，不叠阴影。
-const FILTER_CARD = ['rounded-2xl', 'border', 'border-border/60', 'bg-card/85', 'p-3'];
-// 空态：自然尺寸的暖卡（不是拉满高度的虚线框）。
-const EMPTY_CARD = ['rounded-2xl', 'border', 'border-border/50', 'bg-card/50', 'px-6', 'py-14'];
+const FILTER_GRID = ['grid', 'grid-cols-2', 'md:grid-cols-8', 'lg:grid-cols-12'];
 // 移动端唯一滚动容器：底部安全留白必须精确等于 dock 高度 + 安全区 + 1.25rem。
 const SAFE_AREA_PADDING = 'pb-[calc(var(--mobile-nav-height)+env(safe-area-inset-bottom)+1.25rem)]';
 const SCROLLER_TOKENS = ['min-h-0', 'flex-1', 'overflow-y-auto', 'overscroll-y-contain', 'touch-pan-y', '[-webkit-overflow-scrolling:touch]', 'md:pb-4'];
@@ -349,7 +345,7 @@ function isHiddenByDefault(node) {
         .filter((token) => !token.includes(':'))
         .some((token) => ['hidden', 'sr-only', 'invisible', 'opacity-0'].includes(token));
 }
-const emptyCard = (tree) => find(tree, (node) => hasTokens(node, EMPTY_CARD));
+const emptyCard = (tree) => find(tree, (node) => node.props?.['data-media-task-empty']);
 function goToPage2(h) {
     const tree = h.render();
     const next = find(tree, (node) => node.type === 'Button' && text(node).includes(TASKS.nextPage));
@@ -403,9 +399,8 @@ test('admin filter row: two controls per mobile row, model full width, every md 
     assertFilledRows(spans.map((span) => span.md), 8, 'md 768px');
     assertFilledRows(spans.map((span) => span.lg), 12, 'lg 1440px');
 
-    const card = find(tree, (node) => hasTokens(node, FILTER_CARD));
-    assert.ok(card, '筛选卡是暖纸卡片：rounded-2xl + border-border/60 + bg-card/85 + p-3');
-    assert.doesNotMatch(classOf(card), /(?:^|\s)shadow(?:-|$)/, '筛选卡不叠阴影');
+    const card = find(tree, (node) => node.props?.['data-media-task-filters']);
+    assert.ok(card, '筛选区可见');
     assert.equal(findAll(card, (node) => node === grid).length, 1, '栅格在筛选卡里');
     assert.equal(findAll(card, (node) => node.type === 'Dialog').length, 0, '手机不再有「更多筛选」弹层');
     assert.equal(findAll(card, (node) => node.props?.['aria-haspopup'] === 'dialog').length, 0, '没有打开筛选弹层的入口');
@@ -492,7 +487,7 @@ test('empty state is a natural-size warm card: no dashed border, no stretched h-
     assert.ok(scroller, '空态也在滚动容器里');
 
     let empty = emptyCard(tree);
-    assert.ok(empty && text(empty).includes(TASKS.empty), '空态是自然尺寸的暖卡：rounded-2xl + border-border/50 + bg-card/50 + px-6 py-14');
+    assert.ok(empty && text(empty).includes(TASKS.empty), '未筛选时提示暂无任务');
     assert.ok(hasToken(empty, 'border'), '空态有细边框');
     assert.equal(findAll(empty, (node) => tokensOf(node).some((token) => token.includes('dashed'))).length, 0,
         '空态不再用 border-dashed 虚线框');

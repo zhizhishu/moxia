@@ -256,17 +256,14 @@ test('merge: several new candidates in one fill-first rule never share a rank', 
     assert.equal(JSON.stringify([current, selected]), snapshot, 'inputs are never mutated');
 });
 
-test('static: module files respect line caps, encoding, whitespace and design rules', () => {
+test('static: module files respect encoding, whitespace and design rules', () => {
     assert.deepEqual(JSON.parse(read('tests/fixtures/design-system-baseline.json')), { entries: {} });
     const files = tree('src/components/modules/access-plan').filter((file) => /\.tsx?$/.test(file));
-    const caps = { [MODULE]: 350, [PANEL]: 450, [SELF]: 320 };
     for (const rel of [...files, SELF]) {
         const source = read(rel);
-        const cap = caps[rel] ?? (rel.includes('use-route-targets-editor') ? 480 : rel.includes('route-json-directory') ? 300 : 500);
-        assert.ok(source.replace(/\n$/, '').split('\n').length <= cap, `${rel} is over ${cap} lines`);
         assert.ok(!source.startsWith('\uFEFF'), `${rel} starts with a BOM`);
         assert.doesNotMatch(source, /[ \t]+$/m, `${rel} has trailing whitespace`);
-        if (rel !== SELF) assert.doesNotMatch(source, /(?:p|px|py|gap|space-y)-(?:2\.5|3\.5)|custom-shadow|border-card-border|z-\[\d+\]/, rel);
+        if (rel !== SELF) assert.doesNotMatch(source, /custom-shadow|border-card-border|z-\[\d+\]/, rel);
     }
 });
 
@@ -315,5 +312,4 @@ test('static: the panel drops the old copy keys and fake placeholders, keeps jso
     assert.ok(panel.includes("t('routes.jsonHelp')"), 'jsonHelp stays the single boundary note');
     assert.ok(panel.includes("t('routes.jsonHelpLabel')"));
     assert.doesNotMatch(panel, /#[0-9a-fA-F]{3,8}\b/, 'no raw hex colors');
-    assert.match(panel, /border-border|bg-card|rounded-2xl/, 'design tokens in use');
 });

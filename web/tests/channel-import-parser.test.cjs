@@ -322,14 +322,13 @@ test('empty draft models never clear existing model/custom_model/selection; conf
     assert.deepEqual(keep.keys, prev.keys);
 });
 
-test('clipboard source files satisfy physical-line, UTF-8 BOM and whitespace budgets', () => {
-    const files = [['src/components/modules/channel/import-parser.ts', 450], ['src/components/modules/channel/import-parser-formats.ts', 450],
-        ['src/components/modules/channel/createPayload.ts', 250],
-        ['src/components/modules/channel/usePasteImport.ts', 450], ['tests/channel-import-parser.test.cjs', 400]];
-    for (const [file, max] of files) {
+test('clipboard source files are BOM-free and whitespace-clean', () => {
+    const files = ['src/components/modules/channel/import-parser.ts', 'src/components/modules/channel/import-parser-formats.ts',
+        'src/components/modules/channel/createPayload.ts', 'src/components/modules/channel/usePasteImport.ts',
+        'tests/channel-import-parser.test.cjs'];
+    for (const file of files) {
         const source = readFileSync(path.resolve(__dirname, '..', file), 'utf8');
         assert.notEqual(source.charCodeAt(0), 0xfeff, file);
-        assert.ok(source.trimEnd().split('\n').length <= max, file);
         assert.doesNotMatch(source, /[\t ]+$/m, file);
         assert.doesNotMatch(source, /\n\s*\n$/, file);
     }

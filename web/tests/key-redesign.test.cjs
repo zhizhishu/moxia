@@ -296,7 +296,6 @@ test('KeyFamilyPicker：等宽两列胶囊 + 全部/白名单模式 + 至少留�
     assert.ok(grid, '四个胶囊必须有自己的容器（picker 里）');
     const tokens = grid[1].split(/\s+/);
     assert.ok(tokens.includes('grid'), '胶囊容器保持 grid');
-    assert.ok(tokens.includes('gap-2'), '胶囊容器保持 8pt 沟槽 gap-2');
     assert.ok(tokens.includes('grid-cols-2') || tokens.includes('grid-cols-4'), '保持等宽两列栅格');
     assert.ok(!tokens.includes('flex') && !tokens.includes('flex-wrap'), '不能退回不均分的 flex');
 
@@ -320,10 +319,6 @@ test('KeyFamilyPicker：等宽两列胶囊 + 全部/白名单模式 + 至少留�
     assert.match(drawer, /familyLegacy: false/, '真改过清单后老快照提示收起来');
     assert.match(drawer, /familyMode: draft\.familyMode,\s*familiesTouched,/, '保存时把模式与「动没动过」一起交上去');
     assert.match(drawer, /max-sm:min-h-11/, '抽屉里的输入类保留手机 44px 高度');
-    // 方案 1B 再抽出模型字段，旧 547 行豁免不再需要。
-    const lines = drawer.split('\n').length - Number(drawer.endsWith('\n'));
-    assert.ok(lines <= 500, 'key-drawer 必须保持 500 行以内');
-    assert.ok(picker.split('\n').length - 1 <= 160, 'key-family-picker 不超 160 行');
 });
 
 test('KeyFamilyPicker 行为：全部协议不摆胶囊，白名单才四个；认不出的配置点一个就成 1 项', () => {

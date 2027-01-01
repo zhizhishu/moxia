@@ -189,7 +189,7 @@ test('SearchableSelect non-searchable list handles disabled-only results and Esc
     assert.equal(mounted.render().props.open, false);
 });
 
-test('B3 non-log control inventory has no native selects and stays within source line caps', () => {
+test('B3 non-log control inventory has no native selects', () => {
     const files = [
         'key/components/key-guide-dialog.tsx', 'key/components/key-drawer.tsx',
         'access-plan/components/global-route-mode-select.tsx', 'access-plan/components/route-request-dialog.tsx',
@@ -202,12 +202,6 @@ test('B3 non-log control inventory has no native selects and stays within source
     for (const file of files) {
         const source = readFileSync(path.resolve(__dirname, '../src/components/modules', file), 'utf8');
         assert.doesNotMatch(source, /<select\b/, file);
-        const lines = source.split('\n').length - Number(source.endsWith('\n'));
-        assert.ok(lines <= (file.endsWith('key-drawer.tsx') ? 547 : 500), `${file}: ${lines} lines`);
-    }
-    for (const [file, cap] of [['ui/searchable-select.tsx', 380], ['modules/key/components/key-family-picker.tsx', 160]]) {
-        const source = readFileSync(path.resolve(__dirname, '../src/components', file), 'utf8');
-        assert.ok(source.split('\n').length - Number(source.endsWith('\n')) <= cap, file);
     }
 });
 

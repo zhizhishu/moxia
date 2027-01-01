@@ -124,11 +124,9 @@ test('运行时渲染：药丸组自身可收缩换行（max-w-full / flex-wrap 
 test('源码结构：列表档徽章贴在渠道名同一行，网格档排在主模型之后', () => {
     const card = read('src/components/modules/channel/Card.tsx');
     // 列表档：title row 里 h3 渠道名与 {!isGridLayout && <ChannelPlanBadges …/>} 同一个 flex 容器
-    const titleOpen = card.indexOf("cn('flex min-w-0 items-center gap-2'");
-    const nameAt = card.indexOf('<h3', titleOpen);
+    const nameAt = card.indexOf('{channel.name}</h3>');
     const listBadgeAt = card.indexOf('{!isGridLayout && <ChannelPlanBadges');
-    assert.ok(titleOpen > 0, 'title row 必须存在');
-    assert.ok(nameAt > titleOpen, '渠道名在 title row 里');
+    assert.ok(nameAt > 0, '标题显示渠道名');
     assert.ok(listBadgeAt > nameAt, '列表档方案徽章紧跟渠道名');
     assert.ok(!card.slice(nameAt, listBadgeAt).includes('</div>'), '徽章与渠道名必须在同一个容器内（中间不许闭合 div）');
     // 网格档：primaryModel 之后、实时 RPM 之前，同一行 metadata 里

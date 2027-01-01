@@ -76,7 +76,8 @@ test('desktop: full bounded list still displays every choice without a disclosur
     const view = modelsHarness(false).render();
     assert.equal(view.rows.length, 61);
     assert.equal(view.expand, undefined);
-    assert.match(view.list.props.className, /md:max-h-64 md:overflow-y-auto/);
+    assert.match(view.list.props.className, /\bmd:max-h-\S+/, 'desktop list has a height limit');
+    assert.match(view.list.props.className, /\bmd:overflow-y-auto\b/);
 });
 
 test('open phone frame follows a panning, shrinking keyboard; desktop has no size override', (t) => {

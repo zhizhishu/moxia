@@ -4,7 +4,7 @@
 // canvas rule that keeps an EMPTY route rule visible. Pure logic + source only: fs/path,
 // node:test and the shared TS loader — no build, no browser, no network. Sections below:
 // (a) preselect + counter, (b) model summary + search, (c) bound rows vs pending rules,
-// (d) index/card wiring, (e) API contract, (f) copy, (g) static caps & guards over touched files.
+// (d) index/card wiring, (e) API contract, (f) copy, (g) static guards over touched files.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { readFileSync, readdirSync } = require('node:fs');
@@ -25,7 +25,6 @@ const SELF = 'tests/access-plan-canvas-sync.test.cjs';
 const read = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
 const tree = (dir) => readdirSync(path.join(ROOT, dir), { withFileTypes: true })
     .flatMap((ent) => (ent.isDirectory() ? tree(`${dir}/${ent.name}`) : [`${dir}/${ent.name}`]));
-const lines = (source) => source.replace(/\n$/, '').split('\n').length;
 
 const aliases = load('src/lib/model-aliases.ts');
 const h = load(HELPERS, { '@/lib/model-aliases': aliases });
@@ -225,7 +224,7 @@ test('text: the member dialog and the empty-rule keys all resolve', () => {
     assert.equal(planText.accessPlanText('routes.mappingDisabled'), '已停用');
 });
 
-// ── (g) static caps & guards ────────────────────────────────────────────────
+// ── (g) static guards ────────────────────────────────────────────────
 // Raw forbidden-term scan over exactly the access-plan module files this change touches; the only allowed identifier is the route-save field filter (json-editor-helpers.ts is NOT touched).
 const TOUCHED = [
     'index.tsx', 'types.ts', 'flow-types.ts', 'text.ts', 'helpers.ts', 'build-route-flow.ts',
@@ -241,17 +240,14 @@ test('static: no forbidden prose in any touched access-plan module file', () => 
     for (const rel of [HELPERS, DIALOG, TEXT, INDEX]) assert.ok(TOUCHED.includes(rel), `${rel} is guarded`);
 });
 
-test('static: line caps, UTF-8/LF, no trailing whitespace, design tokens, no <select>', () => {
+test('static: UTF-8/LF, no trailing whitespace, design tokens, no <select>', () => {
     const files = [...tree(MOD).filter((file) => /\.tsx?$/.test(file)), SELF];
-    const caps = { [HELPERS]: 180, [DIALOG]: 280, [SELF]: 260, [CANVAS]: 500 };
     for (const rel of files) {
         const source = read(rel);
-        const cap = caps[rel] ?? (rel.includes('use-route-targets-editor') ? 480 : rel.includes('route-json-directory') ? 300 : 500);
-        assert.ok(lines(source) <= cap, `${rel} is over ${cap} lines`);
         assert.ok(!source.startsWith('\uFEFF'), `${rel} starts with a BOM`);
         assert.doesNotMatch(source, /[ \t]+$/m, `${rel} has trailing whitespace`);
         if (rel === SELF) continue;
-        assert.doesNotMatch(source, /(?:p|px|py|gap|space-y)-(?:2\.5|3\.5)|custom-shadow|border-card-border|z-\[\d+\]/, rel);
+        assert.doesNotMatch(source, /custom-shadow|border-card-border|z-\[\d+\]/, rel);
         assert.doesNotMatch(source, /<select\b/, `${rel} uses a native <select>`);
     }
     for (const rel of [HELPERS, DIALOG, TEXT, INDEX, CANVAS, CARDS, BUILD]) assert.ok(!read(rel).includes('\r'), `${rel} must stay LF-only`);

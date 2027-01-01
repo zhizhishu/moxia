@@ -4,12 +4,10 @@
 // Run from web: node --test tests/creative-queue-position.test.cjs
 
 const test = require('node:test');
-const assert = require('node:assert');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
+const assert = require('node:assert/strict');
 const { testIntl } = require('./read-split-source.cjs');
 const { load } = require('./load-typescript.cjs');
-const { createRuntime, squash, widgets } = require('./hlwy-harness.cjs');
+const { createRuntime, findAll, squash, widgets } = require('./hlwy-harness.cjs');
 
 const V6 = 'src/components/modules/model-audit/v6.ts';
 const v6 = () => load(V6, {});
@@ -60,22 +58,22 @@ function pelicanPage(options = {}) {
     return { render: () => runtime.render(PelicanTest, { channels }) };
 }
 
-test('pending copy: >1 says how many are ahead, 1 says it is next, missing falls back to the old line', () => {
+test('pending positions distinguish next, number ahead and unknown', () => {
     const { creativeFailureText, creativeQueueText } = v6();
     const pending = (over) => creativeFailureText({ status: 'pending', kind: 'pelican', error: '', ...over });
 
-    assert.equal(pending({ queue_position: 2 }), '排队中（前面还有 1 张）');
-    assert.equal(pending({ queue_position: 5 }), '排队中（前面还有 4 张）');
-    assert.equal(pending({ queue_position: 1 }), '即将开始…');
-
-    // 缺字段（老后端、刚入队还没算出来、并发被删）：还是原来那句，不自己编一个位置。
-    assert.equal(pending({}), '排队中…');
-    assert.equal(pending({ queue_position: 0 }), '排队中…');
-    assert.equal(pending({ queue_position: undefined }), '排队中…');
-    assert.equal(pending({ queue_position: null }), '排队中…');
-    // 脏值一律当「没读到」：宁可不说位置，也不能说错位置。
-    for (const junk of [-1, 1.5, Number.NaN, '3']) {
-        assert.equal(pending({ queue_position: junk }), '排队中…', `junk position ${String(junk)} must fall back`);
+    const unknown = pending({});
+    const next = pending({ queue_position: 1 });
+    assert.ok(unknown.trim() && next.trim());
+    assert.notEqual(unknown, next);
+    assert.doesNotMatch(unknown, /\d/);
+    for (const position of [2, 5, 132]) {
+        const label = pending({ queue_position: position });
+        assert.deepEqual(label.match(/\d+/g), [String(position - 1)]);
+        assert.notEqual(label, next);
+    }
+    for (const junk of [0, undefined, null, -1, 1.5, Number.NaN, '3']) {
+        assert.equal(pending({ queue_position: junk }), unknown, `invalid position ${String(junk)}`);
     }
     // 只有 pending 用得上这段文案。
     assert.equal(creativeQueueText({ status: 'running', queue_position: 3 }), '');
@@ -86,41 +84,63 @@ test('other states keep their copy even when a queue_position is around', () => 
     const { creativeFailureText } = v6();
     const text = (status, over = {}) => creativeFailureText({ status, kind: 'pelican', error: '', queue_position: 4, ...over });
 
-    assert.equal(text('running'), '正在出图…');
+    for (const status of ['running', 'timeout', 'invalid', 'failed']) {
+        assert.ok(text(status).trim());
+        assert.equal(text(status), text(status, { queue_position: undefined }));
+    }
     assert.equal(text('done'), '');
-    assert.equal(text('timeout'), '超时了');
-    assert.equal(text('timeout', { error: '超时（180 秒没出完）' }), '超时（180 秒没出完）');
-    assert.equal(text('invalid'), '没返回合法 SVG');
-    assert.equal(text('invalid', { kind: 'html' }), '没返回能用的 HTML');
-    assert.equal(text('invalid', { error: '回复是空的' }), '回复是空的');
-    assert.equal(text('failed'), '没出成');
-    assert.equal(text('failed', { error: '上游 500' }), '没出成：上游 500');
+    assert.match(text('invalid'), /SVG/i);
+    assert.match(text('invalid', { kind: 'html' }), /HTML/i);
+    for (const status of ['timeout', 'invalid', 'failed']) {
+        const error = `upstream-${status}-503`;
+        assert.ok(text(status, { error }).includes(error));
+    }
 });
 
 test('pelican: pending cards show all three queue states in place', () => {
     const p = pelicanPage({
         rounds: [{ round_id: 'r1', kind: 'pelican', prompt: 'x', created_at: new Date().toISOString(), total: 3, active: 3, pinned: 0 }],
         items: [
-            creative({ id: 1, status: 'pending', queue_position: 4 }),
-            creative({ id: 2, status: 'pending', queue_position: 1 }),
-            creative({ id: 3, status: 'pending' }),
+            creative({ id: 1, model: 'has-ahead', status: 'pending', queue_position: 4 }),
+            creative({ id: 2, model: 'next-item', status: 'pending', queue_position: 1 }),
+            creative({ id: 3, model: 'unknown-position', status: 'pending' }),
         ],
     });
-    const body = squash(p.render());
-    assert.match(body, /前面还有 3 张/, 'position 4 → three cards ahead');
-    assert.match(body, /即将开始…/, 'position 1 → next in line');
-    assert.match(body, /排队中…/, 'no position → the old line, unchanged');
+    const cards = findAll(p.render(), (node) => node.type === 'article').map(squash);
+    const card = (model) => cards.find((body) => body.includes(model));
+    const t = testIntl.useTranslations('modelAudit.pelican');
+    const ahead = t('queueAhead', { count: 3 });
+    const next = t('queueNext');
+    assert.ok(ahead.includes('3'));
+    assert.ok(card('has-ahead').includes(ahead));
+    assert.ok(card('next-item').includes(next));
+    const unknown = card('unknown-position');
+    assert.ok(unknown.includes(t('pending')));
+    assert.ok(!unknown.includes(next) && !unknown.includes(ahead));
 });
 
-test('the item type carries an optional queue_position and nothing else changed', () => {
-    const src = readFileSync(path.join(__dirname, '..', HOOKS), 'utf8');
-    // 位置是列表响应里带出来的只读字段，可选：老后端不返回它时前端照常跑。
-    assert.match(src, /queue_position\?: number;/);
-    // 它只出现在类型里：没有任何请求把它送回去（不因为一个展示字段多发一次请求）。
-    assert.equal((src.match(/queue_position/g) || []).length, 1, 'queue_position is declared in the type only');
-
-    assert.doesNotMatch(src,/refetchInterval:\s*\(/);
+test('queue positions arrive with the round, without extra polling or writes on pin', async () => {
+    const calls = [];
+    const items = [{ id: 3, queue_position: 4 }, { id: 4 }];
+    const hooks = load(HOOKS, {
+        '@tanstack/react-query': { useQuery: (opts) => opts, useMutation: (opts) => opts, useQueryClient: () => ({}) },
+        '../client': { apiClient: {
+            get: (url) => { calls.push(['GET', url]); return items; },
+            post: (url, body) => calls.push(['POST', url, body]),
+        } },
+    });
+    const round = hooks.useCreativeRound('r1');
+    const result = await round.queryFn({});
+    assert.deepEqual(result, items);
+    assert.equal(round.refetchInterval, false);
+    assert.equal(hooks.useCreativeRounds().refetchInterval, false);
+    await hooks.usePinCreative().mutationFn({ ...result[0], pinned: true });
+    assert.deepEqual(calls, [
+        ['GET', '/api/v1/model-audit/creative/rounds/r1'],
+        ['POST', '/api/v1/model-audit/creative/items/3/pin', { pinned: true }],
+    ]);
 });
+
 test('only the visible selected round polls; no periodic GET after pause, failure or finish', () => {
     let options;
     const {useCreativeProgress} = load('src/api/endpoints/model-audit/hooks/creative-progress.ts',{

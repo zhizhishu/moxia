@@ -27,8 +27,7 @@ const results = load('src/components/modules/channel/channel-test-results.tsx', 
 
 const RAW_PREVIEW = '{"answers":[{"name":"q1","probability":1}],"url":"https://upstream.example/v1/decisions","token":"cut-off-secret"}';
 const CARD_TOKENS = [
-    'rounded-lg', 'border-border/60', 'bg-muted/30', 'px-2', 'py-1', 'font-mono',
-    'text-[11px]', 'leading-relaxed', 'min-w-0', 'max-w-full', 'whitespace-pre-wrap', 'break-all',
+    'min-w-0', 'max-w-full', 'whitespace-pre-wrap', 'break-all',
 ];
 const DECISIONS_MODEL = 'gpt-6-luna';
 

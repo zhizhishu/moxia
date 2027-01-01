@@ -41,8 +41,7 @@ test('the stats card reads the confirmed value and saves only 0..36500 integers'
 test('log card: request-log retention says it leaves usage/overview stats alone', () => {
     const source = read('web/src/components/modules/setting/Log.tsx');
     assert.match(source, /t\('log\.keepPeriod\.hint'\)/);
-    assert.match(source, /className="space-y-4 rounded-2xl bg-surface-region p-4" data-slot="region"/);
-    assert.doesNotMatch(source, /bg-background/);
+    assert.match(source, /data-slot="region"|<Region\b/);
 });
 
 test('dashboard truncation notice points at the usage & overview retention period', () => {

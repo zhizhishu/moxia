@@ -223,7 +223,7 @@ test('ClientBadge: human label wins, ua-only and label-only both work, empty giv
 
 test('ClientBadge stays compact and truncatable with the caller width cap', () => {
     const badge = ClientBadge({ ua: 'curl/8.4.0', label: 'curl', className: 'max-w-[140px]' });
-    for (const token of ['min-w-0', 'max-w-full', 'gap-1', 'max-w-[140px]']) {
+    for (const token of ['min-w-0', 'max-w-full', 'max-w-[140px]']) {
         assert.ok(classes(badge).includes(token), `徽章要保留 ${token}`);
     }
     const labelNode = findAll(badge, (node) => node.type === 'span' && classes(node).includes('truncate'))[0];

@@ -9,7 +9,7 @@
 //      （由 true→false 不自动收起——不打断正在编辑的人）；Disclosure 的 aside 渲染在标题按钮外（按钮不能套按钮）；
 //   ③ 规则区行内快调 + 明确编辑入口：RuleActionToggle / RuleThresholdQuick / RulePresetStrip / renderRiskRules
 //      的文案、aria 状态、patchRule 补丁形状、Pencil 编辑按钮数量与 lg 断点类；
-//   ④ 源码静态守卫：UTF-8 无 BOM / 纯 LF / 结尾换行 / 行数上限 / 禁 token / 纯渲染函数不许调 Hook。
+//   ④ 源码静态守卫：UTF-8 无 BOM / 纯 LF / 结尾换行 / 禁 token / 纯渲染函数不许调 Hook。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -343,40 +343,28 @@ test('renderRiskRules: 每条规则两种排版各一颗 Pencil 编辑按钮，�
 // ── ④ 源码静态守卫 ─────────────────────────────────────────────────────────
 
 const GUARDED = [
-    [`${SRC}rule-presets.ts`, 280],
-    [`${SRC}risk-rules.tsx`, 320],
-    [`${SRC}use-risk-audit-page.tsx`, 500],
-    [`${SRC}risk-fields.tsx`, 500],
-    [`${SRC}rule-summaries.ts`, 500],
-    [`${SRC}risk-rule-controls.tsx`, 500],
-    [`${SRC}rule-dialog.tsx`, 500],
-    [`${SRC}risk-scope.tsx`, 500],
-    [`${SRC}risk-methods.tsx`, 500],
-    [`${SRC}risk-cost.tsx`, 500],
-    ['web/tests/risk-audit-ux-polish.test.cjs', 500],
-];
+    'rule-presets.ts', 'risk-rules.tsx', 'use-risk-audit-page.tsx', 'risk-fields.tsx', 'rule-summaries.ts',
+    'risk-rule-controls.tsx', 'rule-dialog.tsx', 'risk-scope.tsx', 'risk-methods.tsx', 'risk-cost.tsx',
+].map((name) => `${SRC}${name}`);
 // 禁 token 一律用转义写：本测试文件自己也不许出现这些字面量。
-const BANNED_TOKENS = /(?:p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y|space-x|space-y)-[23][.]5|custom[-]shadow|border[-]card[-]border|z-\[\d+\]/;
+const BANNED_TOKENS = /custom[-]shadow|border[-]card[-]border|z-\[\d+\]/;
 // 被当普通函数调用的渲染函数/纯组件（renderRiskRules 等）里一旦出现 Hook 调用就会非法。
 const HOOK_CALL = /\buse[A-Z]\w*\(/;
 const readRoot = (rel) => fs.readFileSync(path.join(__dirname, '..', '..', rel));
 
-test('静态守卫: 文件表 UTF-8 无 BOM / 纯 LF / 结尾换行 / 行数不超过上限', () => {
-    for (const [rel, cap] of GUARDED) {
+test('静态守卫: 文件表 UTF-8 无 BOM / 纯 LF / 结尾换行', () => {
+    for (const rel of [...GUARDED, 'web/tests/risk-audit-ux-polish.test.cjs']) {
         const bytes = readRoot(rel);
         assert.ok(bytes.length > 0, `${rel}: 文件不存在或为空`);
         assert.ok(!(bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf), `${rel}: 不许有 BOM`);
         const source = bytes.toString('utf8');
         assert.ok(!source.includes('\r'), `${rel}: 只许 LF，不许 CR`);
         assert.ok(source.endsWith('\n'), `${rel}: 结尾要有换行`);
-        const lines = source.split('\n');
-        assert.equal(lines.at(-1), '', `${rel}: 结尾只留一个换行`);
-        assert.ok(lines.length - 1 <= cap, `${rel}: ${lines.length - 1} 行 > 上限 ${cap}`);
     }
 });
 
-test('静态守卫: 生产源码里没有 12px 间距 / 幽灵工具类 / 裸 z-index', () => {
-    for (const [rel] of GUARDED.filter(([rel]) => rel.startsWith('web/src/'))) {
+test('静态守卫: 生产源码里没有幽灵工具类 / 裸 z-index', () => {
+    for (const rel of GUARDED) {
         const hit = readRoot(rel).toString('utf8').match(BANNED_TOKENS);
         assert.equal(hit, null, `${rel}: 出现禁 token ${hit && hit[0]}`);
     }

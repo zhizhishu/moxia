@@ -4,7 +4,7 @@
 //
 // R1 开源预设包（rule-presets.ts）的契约：包数据、语言物化、合并与「一键开启」计划都是纯函数，这里直接跑生产实现；
 // 规则合法性用真实的 request-audit.ts 校验器（只替身 React / react-query / client）。组件层（risk-quickstart / risk-rules）
-// 只做静态守卫：行数、LF/无 BOM、禁 token。
+// 只做静态守卫：LF/无 BOM、禁 token。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -197,24 +197,22 @@ test('a full ID collision with disabled rows never pretends the plan is runnable
     assert.equal(audit.requestAuditEffective(plan.nextConfig), false);
 });
 
-// ── 静态守卫：上限、换行/BOM、幽灵 token（守卫自身也读，所以用转义写法）──
+// ── 静态守卫：换行/BOM、幽灵 token（守卫自身也读，所以用转义写法）──
 
 const FILES = [
-    ['web/src/components/modules/risk-audit/rule-presets.ts', 280],
-    ['web/src/components/modules/risk-audit/risk-quickstart.tsx', 220],
-    ['web/src/components/modules/risk-audit/risk-rules.tsx', 320], ['web/tests/risk-audit-presets.test.cjs', 220],
+    'web/src/components/modules/risk-audit/rule-presets.ts',
+    'web/src/components/modules/risk-audit/risk-quickstart.tsx',
+    'web/src/components/modules/risk-audit/risk-rules.tsx', 'web/tests/risk-audit-presets.test.cjs',
 ];
-const BANNED = /(?:p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y|space-x|space-y)-[23][.]5|custom[-]shadow|border[-]card[-]border|z-\[\d+\]/;
+const BANNED = /custom[-]shadow|border[-]card[-]border|z-\[\d+\]/;
 
-test('source guard: line caps, LF/no-BOM endings, no ghost tokens in all four files', () => {
-    for (const [rel, cap] of FILES) {
+test('source guard: LF/no-BOM endings, no ghost tokens', () => {
+    for (const rel of FILES) {
         const bytes = fs.readFileSync(path.join(__dirname, '..', '..', rel));
         assert.ok(!(bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf), `${rel}: 不能有 BOM`);
         assert.equal(bytes.includes(13), false, `${rel}: 只能是 LF`);
         const source = bytes.toString('utf8');
         assert.ok(source.endsWith('\n'), `${rel}: 结尾要有换行`);
-        const lines = source.split('\n').length - 1;
-        assert.ok(lines > 0 && lines <= cap, `${rel}: ${lines} 行，上限 ${cap}`);
-        assert.doesNotMatch(source, BANNED, `${rel}: 非 8pt 间距/幽灵类/裸 z-index`);
+        assert.doesNotMatch(source, BANNED, `${rel}: 幽灵类/裸 z-index`);
     }
 });

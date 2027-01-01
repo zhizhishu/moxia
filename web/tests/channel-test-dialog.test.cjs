@@ -429,11 +429,11 @@ test('390px layout: no oversized fixed widths; mismatch alert and switch button 
     }
 
     // 模型胶囊行：必须能换行，胶囊自己不许 nowrap（长名字不许把行顶宽）。
-    const pillRow = find(h.tree(), (node) => /\bmax-h-40\b/.test(String(node.props?.className ?? '')))[0];
-    assert.ok(pillRow, '模型胶囊行必须存在');
-    assert.match(String(pillRow.props.className), /\bflex-wrap\b/, '模型胶囊行必须能换行');
     const longPill = h.choice(LONG_EMBEDDING_MODEL);
     assert.ok(longPill, '长厂商模型也是可选胶囊');
+    const pillRow = find(h.tree(), (node) => [node.props?.children].flat(Infinity).includes(longPill))[0];
+    assert.ok(pillRow, '模型胶囊行必须存在');
+    assert.match(String(pillRow.props.className), /\bflex-wrap\b/, '模型胶囊行必须能换行');
     assert.doesNotMatch(String(longPill.props.className), /\bwhitespace-nowrap\b/, '模型胶囊不许 nowrap');
 
     // 审查 D4：上面这些只保证「整颗胶囊能换行」，断不了胶囊内部的单 token。

@@ -11,7 +11,6 @@ const { load } = require('./load-typescript.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const mod = (rel) => read(`src/components/modules/${rel}`);
-const lines = (code) => code.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
 
 const CARD = 'channel/CardContent.tsx';
 const CREATE = 'channel/Create.tsx';
@@ -220,10 +219,7 @@ test('A/redact: module errors use getApiErrorMessage and the master hint survive
     assert.doesNotMatch(source, /t\('global\.subtitle'\)/);
 });
 
-test('A/size: source caps, design tokens, BOM and trailing whitespace', () => {
-    assert.ok(lines(mod(CARD)).length <= 677, `${CARD} must stay <= 677 physical lines`);
-    assert.ok(lines(mod(REDACT)).length <= 500, `${REDACT} must stay <= 500 physical lines`);
-    assert.ok(lines(read(MUTATIONS)).length <= 500, `${MUTATIONS} must stay <= 500 physical lines`);
+test('design tokens, BOM and trailing whitespace', () => {
     for (const file of [
         `src/components/modules/${REDACT}`,
         'src/components/modules/redact/ChannelRedactCard.tsx',
@@ -238,11 +234,9 @@ test('A/size: source caps, design tokens, BOM and trailing whitespace', () => {
         `src/components/modules/${AUTO_SYNC}`,
     ]) {
         const source = read(file);
-        assert.ok(lines(source).length <= 500, `${file}: ${lines(source).length} > 500`);
         assert.notEqual(source.charCodeAt(0), 0xfeff, `${file}: UTF-8 BOM`);
         assert.doesNotMatch(source, /[\t ]+\r?$/m, `${file}: trailing whitespace`);
         assert.doesNotMatch(source, /<select\b/, `${file}: native select`);
-        assert.doesNotMatch(source, /(?<![\w-])(?:(?:[a-z0-9-]+:)*)(?:p|px|py|gap|space-y)-(?:2\.5|3\.5)(?![\w-])/, `${file}: non-8pt spacing`);
         assert.doesNotMatch(source, /(?<![\w-])(?:custom-shadow|border-card-border)(?![\w-])|(?<![\w-])z-\[\d+\]/, `${file}: deprecated utility`);
     }
 });

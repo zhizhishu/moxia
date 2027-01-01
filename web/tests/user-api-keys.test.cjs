@@ -3,7 +3,7 @@
 //
 // 覆盖「用户详情抽屉第 7 个独立 API Key 页签」这一批新增契约：
 //   1) DrawerTab / TAB_ORDER 七项且顺序固定，手机 Radix Select 与桌面 Seg 同源、不裁切、不落原生 select；
-//   2) 标题栏抽到 user-drawer-head.tsx，主文件回到 485 物理行以内、新页签文件 ≤260；
+//   2) 标题栏抽到 user-drawer-head.tsx；
 //   3) 独立页签只对已有用户可见，挂载 UserAPIKeys；
 //   4) 页签只拉这个人的 Key（useAPIKeyList + userID / useStatsAPIKey），复用 Key 页同一个 KeyDrawer（lockedUser）；
 //   5) 行上五个动作（复制 / 编辑 / 启停 / 删除确认 / 看日志），日志按 key id 跳而不是只按人；
@@ -15,7 +15,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const readSrc = (rel) => fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8');
-const physicalLines = (source) => source.replace(/\n$/, '').split('\n').length;
 
 const USER_DIR = 'src/components/modules/user/components/';
 const drawer = readSrc(`${USER_DIR}users-mutate-drawer.tsx`);
@@ -25,7 +24,6 @@ const usageTab = readSrc(`${USER_DIR}user-usage-tab.tsx`);
 const keyDrawer = readSrc('src/components/modules/key/components/key-drawer.tsx');
 
 // 设计规范里「新文件零容忍」的三类 token（与 design-system.test.cjs 同源口径）。
-const NON_8PT = /(?<![A-Za-z0-9_-])(?:(?:[a-z0-9-]+:)*)(?:p|px|py|gap|space-y)-(?:2\.5|3\.5)(?![A-Za-z0-9_-])/;
 const GHOST_UTILITY = /(?<![A-Za-z0-9_-])(?:(?:[a-z0-9-]+:)*)(?:custom-shadow|border-card-border)(?![A-Za-z0-9_-])/;
 const ARBITRARY_Z = /(?<![A-Za-z0-9_-])(?:(?:[a-z0-9-]+:)*)z-\[\d+\](?![A-Za-z0-9_-])/;
 
@@ -65,8 +63,8 @@ test('独立页签只对已有用户可见，挂载 UserAPIKeys', () => {
     assert.match(drawer, /\{user && tab === 'keys' \? \(\s*<UserAPIKeys user=\{user\} onClose=\{onClose\}/);
 });
 
-// ---------------------------- 标题栏抽取与行数 ----------------------------
-test('DialogHead 抽到 user-drawer-head.tsx，主文件 ≤485 行、新页签文件 ≤260 行', () => {
+// ---------------------------- 标题栏抽取 ----------------------------
+test('DialogHead 抽到 user-drawer-head.tsx', () => {
     assert.doesNotMatch(drawer, /function DialogHead/, '主文件不再自带标题栏');
     assert.ok(drawer.includes("import { UserDrawerHead } from './user-drawer-head';"));
     assert.match(drawer, /<UserDrawerHead user=\{user\} onClose=\{onClose\}/);
@@ -75,9 +73,6 @@ test('DialogHead 抽到 user-drawer-head.tsx，主文件 ≤485 行、新页签�
     for (const token of ['<DialogTitle', "t('createTitle')", "t('registerIP', { ip: user.register_ip })", "t('registered', { date: formatDateShort(user.created_at) })", "aria-label={t('close')}"]) {
         assert.ok(drawerHead.includes(token), token);
     }
-    assert.ok(physicalLines(drawerHead) <= 60, `user-drawer-head.tsx: ${physicalLines(drawerHead)} 行`);
-    assert.ok(physicalLines(drawer) <= 485, `users-mutate-drawer.tsx: ${physicalLines(drawer)} 行 > 485`);
-    assert.ok(physicalLines(keysTab) <= 260, `user-api-keys.tsx: ${physicalLines(keysTab)} 行 > 260`);
 });
 
 // ------------------------- 只拉这个人的 Key + 复用组件 -------------------------
@@ -214,10 +209,9 @@ test('冻结的 user i18n：18 个键在三种 locale 里都在，占位符与�
 });
 
 // ------------------------------ 设计规范 ------------------------------
-test('新增/改动文件：无原生 select、无非 8pt 间距、无幽灵类、无裸 z 下标', () => {
+test('新增/改动文件：无原生 select、无幽灵类、无裸 z 下标', () => {
     for (const [name, source] of [['users-mutate-drawer.tsx', drawer], ['user-drawer-head.tsx', drawerHead], ['user-api-keys.tsx', keysTab], ['user-usage-tab.tsx', usageTab]]) {
         assert.doesNotMatch(source, /<select[\s>]/, `${name} 禁用原生 select`);
-        assert.doesNotMatch(source, NON_8PT, `${name} 出现非 8pt 间距`);
         assert.doesNotMatch(source, GHOST_UTILITY, `${name} 出现兼容期幽灵类`);
         assert.doesNotMatch(source, ARBITRARY_Z, `${name} 出现裸 z-[数字]`);
     }

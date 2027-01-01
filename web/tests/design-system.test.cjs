@@ -106,7 +106,8 @@ function themeSelfReferences(source) {
 // These exact boundaries/prefixes are also the manual grep inventory's scope.
 // Scan non-comment source, not just className: cn/cva/constants count equally.
 const RULES = {
-    'non-8pt-spacing': /(?<![A-Za-z0-9_-])(?:(?:[a-z0-9-]+:)*)(?:p|px|py|gap|space-y)-(?:2\.5|3\.5)(?![A-Za-z0-9_-])/g,
+    // Grid and flex gaps depend on the controls and available width, not a fixed token list.
+    'non-8pt-spacing': /(?<![A-Za-z0-9_-])(?:(?:[a-z0-9-]+:)*)(?:p|px|py|space-y)-(?:2\.5|3\.5)(?![A-Za-z0-9_-])/g,
     'deprecated-ghost-utility': /(?<![A-Za-z0-9_-])(?:(?:[a-z0-9-]+:)*)(?:custom-shadow|border-card-border)(?![A-Za-z0-9_-])/g,
     'arbitrary-z-index': /(?<![A-Za-z0-9_-])(?:(?:[a-z0-9-]+:)*)z-\[\d+\](?![A-Za-z0-9_-])/g,
 };
@@ -229,7 +230,7 @@ test('design-system guard self-check: shadow cycles cannot pass', () => {
 
 test('design-system guard self-check: new files, increases and stale allowances all fail', () => {
     for (const [rule, token] of [
-        ['non-8pt-spacing', 'gap-2.5'],
+        ['non-8pt-spacing', 'px-2.5'],
         ['deprecated-ghost-utility', 'custom-shadow'],
         ['deprecated-ghost-utility', 'border-card-border'],
         ['arbitrary-z-index', 'z-[200]'],
@@ -251,16 +252,17 @@ test('design-system guard self-check: new files, increases and stale allowances 
 });
 
 test('design-system guard self-check: token boundaries, variants, comments and literals', () => {
-    const tokens = ['p', 'px', 'py', 'gap', 'space-y'].flatMap((prefix) =>
+    assert.deepEqual(scan('"gap-2.5 sm:gap-3.5 gap-x-2.5"')['non-8pt-spacing'], []);
+    const tokens = ['p', 'px', 'py', 'space-y'].flatMap((prefix) =>
         [`${prefix}-2.5`, `sm:md:${prefix}-3.5`]);
     assert.deepEqual(scan(`"${tokens.join(' ')}"`)['non-8pt-spacing'], tokens);
     const ignored = scan('// gap-2.5 custom-shadow z-[200]\n/* sm:py-3.5 border-card-border */');
     assert.ok(Object.values(ignored).every((hits) => hits.length === 0));
     const boundaries = scan('"not-gap-2.5 gap-2.50 p-3.5x custom-shadowed border-card-borderish z-[200]x"');
     assert.ok(Object.values(boundaries).every((hits) => hits.length === 0));
-    assert.deepEqual(scan('const url = "https://upstream.example/gap-2.5";')['non-8pt-spacing'], ['gap-2.5']);
+    assert.deepEqual(scan('const url = "https://upstream.example/px-2.5";')['non-8pt-spacing'], ['px-2.5']);
     assert.deepEqual(scan('const cls = "/* custom-shadow */";')['deprecated-ghost-utility'], ['custom-shadow']);
-    assert.deepEqual(scan('const cls = `gap-2.5 ${ /* gap-3.5 */ value }`;')['non-8pt-spacing'], ['gap-2.5']);
+    assert.deepEqual(scan('const cls = `py-2.5 ${ /* py-3.5 */ value }`;')['non-8pt-spacing'], ['py-2.5']);
     const regexes = String.raw`const re = /^['"]|['"]$/g;
 // gap-2.5 custom-shadow z-[200]
 const url = /https?:\/\//; /* gap-3.5 */

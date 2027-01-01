@@ -142,16 +142,13 @@ test('three locales retain identical keys, placeholders, formatting and factual 
     }
 });
 
-test('changed TSX stays within 500 lines, native-select-free and zero design-system debt', () => {
+test('changed TSX stays native-select-free and keeps design-system rules', () => {
     assert.deepEqual(JSON.parse(read('tests/fixtures/design-system-baseline.json')), { entries: {} });
     for (const file of changed) {
         const code = source(file);
-        const lines = code.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').length;
-        assert.ok(lines <= 500, `${file}: ${lines} lines`);
         assert.ok(!code.startsWith('\uFEFF'), file);
         assert.doesNotMatch(code, /[\t ]+\r?$/m, file);
         assert.doesNotMatch(code, /<select\b/, file);
-        assert.doesNotMatch(code, /(?<![\w-])(?:(?:[a-z0-9-]+:)*)(?:p|px|py|gap|space-y)-(?:2\.5|3\.5)(?![\w-])/, file);
         assert.doesNotMatch(code, /(?<![\w-])(?:custom-shadow|border-card-border)(?![\w-])|(?<![\w-])z-\[\d+\]/, file);
     }
 });

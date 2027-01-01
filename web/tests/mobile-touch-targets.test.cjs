@@ -124,7 +124,7 @@ test('Switch: Root is a real 44x44 mobile target; painted rail stays 32x18; no n
     // Desktop Root keeps its original compact footprint.
     assert.match(root.props.className, /h-\[1\.15rem\] w-8/);
 
-    const rail = find(root, (n) => n.props?.className?.includes('rounded-full border border-transparent'))[0];
+    const rail = find(root, (n) => n.type === 'span' && n.props['aria-hidden'] === true)[0];
     assert.ok(rail, 'painted rail span must exist');
     assert.equal(rail.type, 'span');
     assert.match(rail.props.className, /pointer-events-none/);
@@ -161,7 +161,7 @@ test('Checkbox: real mobile button 44, 16px painted box, mixed + stopPropagation
     assert.match(el.props.className, /max-md:size-11/);
 
     // The painted 16px box is a noninteractive decoration inside the button.
-    const box = find(el, (n) => n.props?.className?.includes('rounded-[4px] border'))[0];
+    const box = find(el, (n) => n.type === 'span' && n.props['aria-hidden'] === true)[0];
     assert.ok(box, 'painted box must exist');
     assert.equal(box.type, 'span');
     assert.match(box.props.className, /size-4/);
@@ -177,11 +177,21 @@ test('Checkbox: real mobile button 44, 16px painted box, mixed + stopPropagation
     assert.equal(off.props['aria-checked'], false);
 });
 
-test('CheckMark stays purely decorative (16px, not inflated)', () => {
-    const s = src('src/components/modules/user/components/ui-bits.tsx');
-    assert.match(s, /export function CheckMark[\s\S]*?size-4[\s\S]*?rounded-\[4px\] border/);
-    const checkMark = s.slice(s.indexOf('export function CheckMark'), s.indexOf('export function Seg'));
-    assert.doesNotMatch(checkMark, /max-(?:sm|md):size-11/);
+test('CheckMark is decorative and only paints a check in the selected state', () => {
+    const { CheckMark } = load('src/components/modules/user/components/ui-bits.tsx', {
+        'react/jsx-runtime': JSX_RUNTIME,
+        'lucide-react': { Check: 'Check' },
+        '@/components/ui/popover': {},
+        'next-intl': { useTranslations: () => (key) => key },
+        '@/lib/utils': { cn: cnMock },
+    });
+    for (const checked of [false, true]) {
+        const mark = CheckMark({ checked });
+        assert.equal(mark.type, 'span');
+        assert.equal(mark.props['aria-hidden'], true);
+        assert.equal(mark.props.onClick, undefined);
+        assert.equal(find(mark, (n) => n.type === 'Check').length, Number(checked));
+    }
 });
 
 test('HelpTip: compact inline button and portaled popover do not inflate form labels', () => {
@@ -291,7 +301,7 @@ test('NavBar: admin dock is fixed full-width five slots; sidebar and dock routes
     let picked;
     const nav = renderNav('admin', 'dashboard', (id) => { picked = id; });
     const dock = find(nav, (n) => n.props?.['aria-label'] === 'Mobile Navigation')[0];
-    for (const token of ['fixed', 'inset-x-0', 'bottom-0', 'grid-cols-5', 'gap-0', 'bg-background', 'border-t', 'md:hidden']) {
+    for (const token of ['fixed', 'inset-x-0', 'bottom-0', 'grid-cols-5', 'bg-background', 'border-t', 'md:hidden']) {
         assert.ok(dock.props.className.split(' ').includes(token), token);
     }
     assert.match(dock.props.className, /z-\[var\(--z-dock\)\]/);
@@ -354,7 +364,7 @@ test('More drawer: all 17 routes in five groups, four columns, complete labels a
     redact.props.onClick();
     assert.deepEqual(events, ['redact', false]);
     assert.equal(find(drawer, (n) => n.type === 'CommandSearchButton').length, 1);
-    assert.match(src('src/components/modules/navbar/nav-more-drawer.tsx'), /grid grid-cols-4 gap-2/);
+    assert.ok(find(drawer, (n) => n.props?.className?.split(/\s+/).includes('grid-cols-4')).length > 0);
 });
 
 // ------------------------ Log page (source-level locks) ----------------------
@@ -386,8 +396,8 @@ test('Log page: 48px tabs and single mobile search/filter/live row; advanced act
     assert.match(dialog, /setSensitiveVisible/);
     assert.match(dialog, /toggleExport/);
     assert.match(dialog, /t\('list\.confirmFilters'\)/, 'phone filter dialog provides an explicit primary confirm button');
-    assert.match(dialog, /max-md:rounded-2xl/, 'phone filter dialog uses centered rounded panel per D-UI-05');
-    assert.doesNotMatch(dialog, /max-md:bottom-0|max-md:rounded-t-2xl/, 'phone filter dialog no longer uses bottom pull-up drawer');
+    assert.match(dialog, /overflow-y-auto/, 'phone filters can scroll inside the dialog');
+    assert.doesNotMatch(dialog, /max-md:bottom-0/, 'phone filter dialog is not pinned to the bottom');
     assert.match(page, /data-log-more-filters/, 'desktop filter bar folds secondary filters into an inline collapsible row');
     const controls = src('src/components/modules/log/use-log-page-controls.tsx');
     assert.match(controls, /data-log-pagination/);
@@ -430,8 +440,8 @@ test('User drawer: six full mobile sections, aligned month inputs and Safari scr
     assert.match(s, /TAB_ORDER\.map/);
     assert.match(s, /bodyRef\.current\.scrollTop = 0/);
     assert.match(s, /min-h-0 flex-auto overflow-y-auto/);
-    assert.match(s, /h-\[calc\(100dvh-2rem\)\]/);
-    assert.match(s, /grid grid-cols-3 gap-2/);
+    assert.match(s, /\bh-\S*dvh/, 'drawer responds to the visible viewport');
+    assert.match(s, /\bgrid-cols-3\b/);
     assert.match(s, /grid grid-cols-2/);
     assert.match(s, /<p[^>]+>[\s\S]*?drawer.applyOnSave/);
 });

@@ -61,7 +61,7 @@ const runningState = (overrides = {}) => ({
     round: 1, sending: true, rescuable: false,
     ...overrides,
 });
-function renderRow(state, { isAdmin = true, onToggle } = {}) {
+function renderRow(state, { isAdmin = true, onToggle, ...options } = {}) {
     const mod = load(`${LOG_DIR}/live-state-row.tsx`, {
         react: {},
         'react/jsx-runtime': jsxRuntime,
@@ -71,10 +71,14 @@ function renderRow(state, { isAdmin = true, onToggle } = {}) {
         '@/components/ui/button': { Button: 'Button' },
         'lucide-react': new Proxy({}, { get: (_target, key) => String(key) }),
     });
-    return mod.renderLiveStateRow(state, rowOptions(isAdmin, onToggle));
+    return mod.renderLiveStateRow(state, { ...rowOptions(isAdmin, onToggle), ...options });
 }
-// 身份行（用户名 / Key 名的两个槽所在的那一行）：text-[11px] 且 gap-1——行内唯一的组合。
-const identityRowOf = (tree) => findAll(tree, (node) => hasToken(classNameOf(node), 'text-[11px]') && hasToken(classNameOf(node), 'gap-1'))[0];
+// Identify the group of titled identity slots, not the model/status badge.
+function identityRowOf(tree) {
+    const summary = findAll(tree, (node) => node.type === 'summary')[0];
+    return childElements(summary).find((row) => childElements(row).some((n) => n.props?.title)
+        && !childElements(row).some((n) => n.type === 'Badge'));
+}
 
 test('live row: 身份段是两个独立槽（各自 truncate 与完整 title），两边都在才有 ·，只有一个就独占', () => {
     const longUser = 'a'.repeat(200);
@@ -141,13 +145,26 @@ test('live row: 中止 × 在 details 之外；详情里的「转自动救援」
     for (const token of ['size-11', 'sm:size-8', 'self-start', 'shrink-0']) {
         assert.ok(hasToken(classNameOf(abort), token), `中止按钮必须保留 ${token}`);
     }
-    const rowRoot = findAll(admin, (node) => node.type === 'div' && hasToken(classNameOf(node), 'items-start gap-2') && childElements(node).length === 2)[0];
-    assert.deepEqual(childElements(rowRoot).map((child) => child.type), ['details', 'Button'], '卡片两段：details + 中止按钮共享边界');
+    assert.deepEqual(childElements(admin).map((child) => child.type), ['details', 'Button'], '卡片两段：details + 中止按钮共享边界');
 
     const user = renderRow(runningState({ user_id: 7, rescuable: true }), { isAdmin: false });
     assert.equal(findAll(user, (node) => node.type === 'Button').length, 0, '无权限用户既没有救援也没有中止');
-    const userRoot = findAll(user, (node) => node.type === 'div' && hasToken(classNameOf(node), 'items-start gap-2'))[0];
-    assert.deepEqual(childElements(userRoot).map((child) => child.type), ['details'], '无权限时卡片里只有 details');
+    assert.deepEqual(childElements(user).map((child) => child.type), ['details'], '无权限时卡片里只有 details');
+});
+
+test('live row: 中止只操作当前请求，不触发展开；提交中禁用', () => {
+    const state = runningState({ id: 81 });
+    const calls = [];
+    const stop = (abortingIDs) => findAll(renderRow(state, {
+        abortingIDs, abortRunning: (row) => calls.push(row.id), onToggle: assert.fail,
+    }), (node) => node.props['aria-label'] === 'log.live.stop')[0];
+    const button = stop(new Set([82]));
+    assert.equal(button.props.disabled, false);
+    button.props.onClick({ stopPropagation: () => calls.push('stop') });
+    assert.deepEqual(calls, ['stop', 81]);
+    const pending = stop(new Set([81]));
+    assert.equal(pending.props.disabled, true);
+    assert.equal(pending.props['aria-busy'], true);
 });
 
 test('live row: 主行与中止按钮同高同顶（手机 44 / 桌面 32），summary 不加纵向内距', () => {
@@ -207,7 +224,6 @@ test('live tab: 下拉选项可读名＋(#id)、去重、同名不同 ID 分得�
 test('live panel/tab: 没有 scoped 动画样式、面板实底、手机黏性顶栏实高 48', () => {
     const panel = read(`${LOG_DIR}/LiveActivityPanel.tsx`);
     assert.doesNotMatch(panel, /<style[\s>]|slideDown|@keyframes|animation:|color-mix|active:scale|hover:scale|backdrop-blur/, '整块 scoped 动画/混色样式已移除，且不换写法放回来');
-    assert.match(panel, /rounded-2xl border border-border bg-secondary dark:bg-card'/, '面板是暖石实底托盘 + 实体边界（暗色才用 bg-card）');
     assert.equal((panel.match(/overflow-y-auto/g) || []).length, 1, '整页仍只有一个滚动主人（嵌入形态那一个）');
 
     const tab = read(`${LOG_DIR}/LiveTab.tsx`);
@@ -219,32 +235,28 @@ test('live panel/tab: 没有 scoped 动画样式、面板实底、手机黏性�
     assert.match(chrome[1], /\[box-shadow:inset_0_-1px_0_0_var\(--border\)\]/, '1px inset 边线：桌面/手机同一道整宽边界，不占布局');
     assert.ok(!/(^|\s)border(-[\w/]+)?(\s|$)/.test(chrome[1]), '不再用占布局高度的 border-b');
     assert.deepEqual(chrome[1].split(/\s+/).filter((token) => /^p[yt]-/.test(token) && !token.startsWith('md:')), [], '手机档没有纵向内距：48 = h-12 那一行');
-    assert.match(tab, /"flex h-12 min-w-0 max-w-full items-center gap-2 md:hidden"/, '手机那一行仍是固定 h-12');
+    assert.match(tab, /<div className="[^"]*\bh-12\b[^"]*md:hidden[^"]*">\s*<span data-live-count/, '手机计数栏保留触控高度');
 });
 
 test('live panel/rows: 暖石托盘与米纸在途行不带裸 bg-card / 亮色透明填充', () => {
     const panel = read(`${LOG_DIR}/LiveActivityPanel.tsx`);
-    const trayClass = panel.match(/'([^'\n]*rounded-2xl border border-border bg-secondary dark:bg-card[^'\n]*)'/)?.[1];
+    const trayClass = panel.match(/'([^'\n]*\blive-activity-panel\b[^'\n]*)'/)?.[1];
     assert.ok(trayClass, '托盘根节点用的是暖石实底 + 实体边界');
-    for (const token of ['flex', 'min-h-0', 'flex-col', 'rounded-2xl', 'border', 'border-border', 'bg-secondary', 'dark:bg-card']) {
+    for (const token of ['flex', 'min-h-0', 'flex-col', 'bg-secondary', 'dark:bg-card']) {
         assert.ok(hasToken(trayClass, token), `托盘必须保留 ${token}`);
     }
     assert.ok(!hasToken(trayClass, 'bg-card'), '托盘只允许 dark:bg-card，亮色下用暖石 bg-secondary');
-    assert.match(panel, /collapsed \? 'px-4 py-1' : 'gap-2 p-4'/, '展开 gap-2 + p-4，折叠收紧');
 
     // 亮色实底只许用主题实体色；半透明的高饱和色块会把米纸卡重新拉回高眩光。
     const BRIGHT_TRANSLUCENT_FILL = /(?:^|\s)(?:[a-z-]+:)*bg-(?:sky|amber|emerald|rose|red|orange|yellow|lime|green|teal|cyan|blue|indigo|violet|purple|fuchsia|pink)-\d{2,3}\/\d+(?:\s|$)/;
-    const rowRootOf = (tree) => findAll(tree, (node) => node.type === 'div' && hasToken(classNameOf(node), 'items-start gap-2') && childElements(node).length === 2)[0];
     const cases = [
         ['普通在途', runningState({ user_id: 7, api_key_id: 8 }), 'border-l-primary', 'bg-sky-600'],
         ['自动救援', runningState({ user_id: 7, intervention_id: 'iv-1', round: 2 }), 'border-l-amber-500', 'bg-amber-500'],
     ];
     for (const [label, state, statusLine, badgeFill] of cases) {
         const tree = renderRow(state);
-        const root = rowRootOf(tree);
-        assert.ok(root, `${label}: 行根仍在`);
-        const rootClass = classNameOf(root);
-        for (const token of ['flex', 'min-w-0', 'max-w-full', 'items-start', 'gap-2', 'rounded-xl', 'border', 'border-border', 'border-l-[3px]', 'bg-background', 'dark:bg-muted', statusLine]) {
+        const rootClass = classNameOf(tree);
+        for (const token of ['flex', 'min-w-0', 'max-w-full', 'items-start', 'bg-background', 'dark:bg-muted', statusLine]) {
             assert.ok(hasToken(rootClass, token), `${label}: 行根必须保留 ${token}`);
         }
         assert.ok(!hasToken(rootClass, 'bg-card'), `${label}: 米纸行根不允许裸 bg-card（暗色用 dark:bg-muted）`);
@@ -258,10 +270,10 @@ test('live panel/rows: 暖石托盘与米纸在途行不带裸 bg-card / 亮色�
         const badgeClass = classNameOf(findAll(tree, (node) => node.type === 'Badge')[0]);
         assert.ok(hasToken(badgeClass, badgeFill) && !badgeClass.includes('/'), `${label}: 徽章是实底可读色（${badgeFill}）`);
 
-        // 详情网格与尝试列表：暖石底（暗色米纸）、8pt 间距，数字列 tabular-nums。
+        // 详情网格与尝试列表：暖石底（暗色米纸），数字列 tabular-nums。
         const detailGrid = findAll(tree, (node) => node.type === 'div' && hasToken(classNameOf(node), 'grid-cols-2') && hasToken(classNameOf(node), 'sm:grid-cols-4'))[0];
         assert.ok(detailGrid, `${label}: 详情网格仍在`);
-        for (const token of ['bg-secondary', 'dark:bg-background', 'gap-2', 'p-2']) {
+        for (const token of ['bg-secondary', 'dark:bg-background']) {
             assert.ok(hasToken(classNameOf(detailGrid), token), `${label}: 详情网格必须保留 ${token}`);
         }
         const attempts = findAll(tree, (node) => node.type === 'div' && hasToken(classNameOf(node), 'divide-y'))[0];

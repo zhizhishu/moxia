@@ -355,8 +355,8 @@ test('live tab + panel: exactly one native scroll owner, one filter definition f
     assert.equal(findAll(grid[0], (node) => node.props?.['data-live-count'] === true).length, 0, '计数不在栅格里（是同一行的兄弟）');
     assert.equal(findAll(tree, (node) => node.props?.['data-live-count'] === true).length, 2, '手机与 md 各一处计数');
     const content = findAll(sheet, (node) => node.type === 'DialogContent', true)[0];
-    assert.ok(hasToken(classNameOf(content), 'max-md:rounded-2xl') && hasToken(classNameOf(content), 'max-md:w-[calc(100vw-2rem)]'), '手机弹层按 D-UI-05 居中弹窗');
-    assert.ok(!['max-md:bottom-0', 'max-md:rounded-t-2xl', 'max-md:translate-y-0'].some((token) => hasToken(classNameOf(content), token)), '手机弹层不再贴底上拉');
+    assert.match(classNameOf(content), /\bmax-md:(?:max-)?w-\S*vw/, '手机弹层宽度受视口约束');
+    assert.ok(!['max-md:bottom-0', 'max-md:translate-y-0'].some((token) => hasToken(classNameOf(content), token)), '手机弹层不再贴底上拉');
 });
 
 test('live tab interactions: drawer opens, badge 4→3→0, filter values follow', () => {
@@ -451,14 +451,14 @@ test('live panel !fullPage: empty returns null, collapsed hides the list but kee
     const open = openPanel.render({ ...base, requestStates: runningStates(2) });
     const openHeader = findAll(open, (node) => node.type === 'button' && node.props['aria-expanded'] !== undefined)[0];
     assert.deepEqual(
-        [findAll(open, (node) => hasToken(classNameOf(node), 'max-h-60')).length, findAll(open, (node) => node.type === 'details').length, openHeader.props['aria-expanded']],
+        [findAll(open, (node) => hasToken(classNameOf(node), 'overflow-y-auto')).length, findAll(open, (node) => node.type === 'details').length, openHeader.props['aria-expanded']],
         [1, 2, true],
-        '嵌入形态自带 max-h 视口、两行都渲染、表头展开'
+        '嵌入形态自带滚动视口、两行都渲染、表头展开'
     );
 
     const collapsed = loadLivePanel({ state: [undefined, undefined, undefined, true] }).render({ ...base, requestStates: runningStates(2) });
     assert.equal(findAll(collapsed, (node) => node.type === 'details').length, 0, '收起时不渲染任何行');
-    assert.equal(findAll(collapsed, (node) => hasToken(classNameOf(node), 'max-h-60')).length, 0, '收起时连滚动视口都不渲染');
+    assert.equal(findAll(collapsed, (node) => hasToken(classNameOf(node), 'overflow-y-auto')).length, 0, '收起时连滚动视口都不渲染');
     assert.equal(findAll(collapsed, (node) => node.type === 'button' && node.props['aria-expanded'] !== undefined)[0].props['aria-expanded'], false, 'aria-expanded 跟着折叠状态');
     assert.deepEqual([countText(collapsed, 'log.live.activeActivity'), countText(collapsed, 2)], [1, 1], '收起后表头标题与计数仍在');
 
@@ -477,7 +477,8 @@ test('live panel !fullPage: empty returns null, collapsed hides the list but kee
         '管理员看到救援行 + 未被接管的在途行，各有一个中止按钮'
     );
     // 中止按钮独立于 summary：每行 = [details, Button]，summary 里没有中止按钮。
-    const rows = findAll(adminTree, (node) => node.type === 'div' && hasToken(classNameOf(node), 'items-start gap-2') && childElements(node).length === 2);
+    const rows = findAll(adminTree, (node) => node.type === 'div' && childElements(node)[0]?.type === 'details'
+        && childElements(node)[1]?.type === 'Button');
     assert.equal(rows.length, 2, '救援行与在途行都是「details + 中止按钮」的兄弟结构');
     for (const row of rows) {
         const [details, abortButton] = childElements(row);

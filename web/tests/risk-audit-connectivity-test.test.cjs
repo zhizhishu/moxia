@@ -206,8 +206,11 @@ test('B: 390px 折行契约：结果行与动作容器都能断行（路径是�
     assert.ok(note, '决策卡 note 要在');
     assert.ok(hasToken(note[1], 'break-words'), 'decision.note 要 break-words，390px 下才不会被长 URL 顶宽');
 
-    const actionRows = [...methods.matchAll(/className="flex min-w-0 max-w-full flex-wrap items-center gap-2"/g)];
-    assert.equal(actionRows.length, 2, '两张卡的「测试按钮 + 开关」容器都要 flex-wrap（长文案换行而不是撑宽卡片）');
+    for (const card of ['risk-methods.tsx', 'decision-base-card.tsx']) {
+        const rows = [...readSource(card).matchAll(/<div className="([^"]+)"/g)];
+        assert.ok(rows.some(([, cls]) => hasToken(cls, 'flex-wrap') && hasToken(cls, 'max-w-full')),
+            `${card}: 长文案换行而不是撑宽卡片`);
+    }
 });
 
 // ── C. 行为：真实 hook + 真实组件，useModelTest 全替身 ───────────────────────

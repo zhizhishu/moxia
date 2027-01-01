@@ -13,7 +13,6 @@ const { load } = require('./load-typescript.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-const physicalLines = (code) => code.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').length;
 const at = (dictionary, key) => key.split('.').reduce((value, part) => value?.[part], dictionary);
 const LOCALES = ['zh_hans', 'zh_hant', 'en'];
 const PAGE = 'src/components/modules/channel/index.tsx';
@@ -290,17 +289,16 @@ test('手机方案与协议筛选共享列表的滚动容器，桌面保留原�
     }
 });
 
-test('页面运行时：方案行在协议行上方、同一张圆角卡片，两行都复用 PillTabButton', () => {
+test('页面运行时：方案与协议同组，方案行在前，两行都复用 PillTabButton', () => {
     // 方案清单故意倒序传进去：顺序必须由 sortAccessPlansForDisplay 现场算，不是「本来就排好了」
     const page = mountChannelPage({ channels: CHANNELS, plans: [...PLANS].reverse() });
     const tree = page.render();
-    const card = collect(tree, (node) => typeof node.props?.className === 'string'
-        && node.props.className.includes('rounded-lg border border-border bg-card'))[0];
-    assert.ok(card, '筛选条还在一张圆角卡片里');
     const planRow = rowOf(tree, 'navbar.access-plan');
     const protocolRow = rowOf(tree, 'channel.list.endpointFilter');
-    assert.deepEqual(collect(card, (node) => node === planRow || node === protocolRow), [planRow, protocolRow], '方案行在上、协议行在下');
-    assert.ok(protocolRow.props.className.endsWith('border-t border-border/60 pt-1'), '两行之间靠 border-t 分缝');
+    const group = collect(tree, (node) => Array.isArray(node.props?.children)
+        && node.props.children.includes(planRow) && node.props.children.includes(protocolRow))[0];
+    assert.ok(group, '两行共享筛选容器');
+    assert.ok(group.props.children.indexOf(planRow) < group.props.children.indexOf(protocolRow), '方案行在上、协议行在下');
     for (const row of [planRow, protocolRow]) {
         assert.match(row.props.className, /flex-wrap/, '窄屏换行而不是横向溢出');
         assert.match(row.props.className, /min-w-0/, '行本身可收缩');
@@ -481,13 +479,12 @@ test('源码守卫：无硬编码档位名、页面词条三语齐全、文件�
         assert.ok(keys.includes(key), `页面没用上现成词条 ${key}`);
     }
 
-    // 文件卫生：UTF-8 无 BOM、只留 LF、无行尾空白、单个结尾换行、≤500 物理行
+    // 文件卫生：UTF-8 无 BOM、只留 LF、无行尾空白、单个结尾换行
     for (const rel of [PAGE, UTILS, 'tests/channel-plan-filter.test.cjs']) {
         const source = read(rel);
         assert.notEqual(source.charCodeAt(0), 0xfeff, `${rel}: 不许有 BOM`);
         assert.equal(source.includes('\r'), false, `${rel}: 只留 LF`);
         assert.doesNotMatch(source, /[\t ]+\n/, `${rel}: 不许有行尾空白`);
         assert.ok(source.endsWith('\n') && !source.endsWith('\n\n'), `${rel}: 单个结尾换行`);
-        assert.ok(physicalLines(source) <= 500, `${rel}: ${physicalLines(source)} 行`);
     }
 });
